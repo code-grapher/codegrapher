@@ -19,8 +19,8 @@ var binaryPath string
 func TestMain(m *testing.M) {
 	bin, err := buildBinary()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "parity: skipping — binary build failed: %v\n", err)
-		os.Exit(0)
+		fmt.Fprintf(os.Stderr, "parity: binary build failed: %v\n", err)
+		os.Exit(1)
 	}
 	binaryPath = bin
 	defer func() { _ = os.Remove(bin) }()
@@ -196,7 +196,7 @@ var fixtures = []fixture{
 // TestParityGoldens runs the binary against all goldens and asserts full-value parity.
 func TestParityGoldens(t *testing.T) {
 	if binaryPath == "" {
-		t.Skip("binary not available")
+		t.Fatal("binary not available")
 	}
 
 	root := repoRoot()

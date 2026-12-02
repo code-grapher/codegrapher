@@ -13,7 +13,7 @@ import (
 // across two exports (determinism).
 func TestCoverageExportRoundTrip(t *testing.T) {
 	if binaryPath == "" {
-		t.Skip("binary not available")
+		t.Fatal("binary not available")
 	}
 	root := repoRoot()
 	srcFixture := filepath.Join(root, "testdata", "fixtures", "go-small")
