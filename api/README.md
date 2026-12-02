@@ -79,3 +79,5 @@ Production origins `https://codegrapher.com` and `https://codegrapher.dev` are
 allowed by default. Add exact local-development origins with repeatable
 `serve --cors-origin` flags or the comma-separated
 `CODEGRAPH_BROWSER_CORS_ORIGINS` environment variable (also used by the daemon).
+
+The `compare` capability reads two Git states through the same authenticated repository service. See [the comparison contract and example](../docs/comparing-states.md).

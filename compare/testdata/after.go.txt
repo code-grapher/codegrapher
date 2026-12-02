@@ -1,0 +1,18 @@
+package orders
+
+type Order struct{ Total int }
+
+func Total(order Order) int {
+	return subtotal(order) + serviceFee(order)
+}
+
+func subtotal(order Order) int {
+	return order.Total
+}
+
+func serviceFee(order Order) int {
+	if order.Total < 100 {
+		return 5
+	}
+	return 0
+}

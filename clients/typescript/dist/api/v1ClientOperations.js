@@ -1,6 +1,6 @@
 import { parse } from "uri-template";
 import { createRestError } from "../helpers/error.js";
-import { jsonApiStatusToApplicationTransform, jsonFileResponseToApplicationTransform, jsonGraphResponseToApplicationTransform, jsonRepositoryListToApplicationTransform, jsonRepositorySummaryToApplicationTransform, jsonSearchResponseToApplicationTransform, jsonSymbolResponseToApplicationTransform, jsonTreeResponseToApplicationTransform, } from "../models/internal/serializers.js";
+import { jsonApiStatusToApplicationTransform, jsonCompareResponseToApplicationTransform, jsonFileResponseToApplicationTransform, jsonGraphResponseToApplicationTransform, jsonRepositoryListToApplicationTransform, jsonRepositorySummaryToApplicationTransform, jsonSearchResponseToApplicationTransform, jsonSymbolResponseToApplicationTransform, jsonTreeResponseToApplicationTransform, } from "../models/internal/serializers.js";
 export async function getStatus(client, options) {
     const path = parse("/status").expand({});
     const httpRequestOptions = {
@@ -144,6 +144,25 @@ export async function getSymbolGraph(client, repositoryId, revision, symbolId, o
     }
     if (+response.status === 200 && response.headers["content-type"]?.includes("application/json")) {
         return jsonGraphResponseToApplicationTransform(response.body);
+    }
+    throw createRestError(response);
+}
+;
+export async function compareRepository(client, repositoryId, options) {
+    const path = parse("/repositories/{repositoryId}/compare{?base,head}").expand({
+        repositoryId: repositoryId,
+        ...(options?.base && { base: options.base }),
+        ...(options?.head && { head: options.head })
+    });
+    const httpRequestOptions = {
+        headers: {},
+    };
+    const response = await client.pathUnchecked(path).get(httpRequestOptions);
+    if (typeof options?.operationOptions?.onResponse === "function") {
+        options?.operationOptions?.onResponse(response);
+    }
+    if (+response.status === 200 && response.headers["content-type"]?.includes("application/json")) {
+        return jsonCompareResponseToApplicationTransform(response.body);
     }
     throw createRestError(response);
 }

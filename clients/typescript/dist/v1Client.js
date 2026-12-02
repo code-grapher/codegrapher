@@ -2,7 +2,7 @@
 if (!('process' in globalThis))
     Object.defineProperty(globalThis, 'process', { value: {}, configurable: true });
 import { createV1ClientContext, } from "./api/v1ClientContext.js";
-import { getFile, getRepository, getStatus, getSymbol, getSymbolGraph, getTree, listRepositories, searchSymbols, } from "./api/v1ClientOperations.js";
+import { compareRepository, getFile, getRepository, getStatus, getSymbol, getSymbolGraph, getTree, listRepositories, searchSymbols, } from "./api/v1ClientOperations.js";
 export class V1Client {
     #context;
     constructor(credential, options) {
@@ -38,6 +38,10 @@ export class V1Client {
     ;
     async getSymbolGraph(repositoryId, revision, symbolId, options) {
         return getSymbolGraph(this.#context, repositoryId, revision, symbolId, options);
+    }
+    ;
+    async compareRepository(repositoryId, options) {
+        return compareRepository(this.#context, repositoryId, options);
     }
 }
 //# sourceMappingURL=v1Client.js.map

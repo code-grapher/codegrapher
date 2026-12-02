@@ -443,4 +443,166 @@ export function jsonGraphEdgeToApplicationTransform(input_) {
         sourceId: input_.sourceId, targetId: input_.targetId, kind: input_.kind, line: input_.line, column: input_.column, metadata: jsonRecordUnknownToApplicationTransform(input_.metadata), provenance: input_.provenance
     };
 }
+export function jsonCompareResponseToTransportTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        schemaVersion: input_.schemaVersion, base: jsonCompareStateToTransportTransform(input_.base), head: jsonCompareStateToTransportTransform(input_.head), files: jsonArrayCompareFileToTransportTransform(input_.files), symbols: jsonArrayCompareSymbolChangeToTransportTransform(input_.symbols), relationships: jsonArrayCompareRelationshipToTransportTransform(input_.relationships), warnings: jsonArrayStringToTransportTransform(input_.warnings)
+    };
+}
+export function jsonCompareResponseToApplicationTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        schemaVersion: input_.schemaVersion, base: jsonCompareStateToApplicationTransform(input_.base), head: jsonCompareStateToApplicationTransform(input_.head), files: jsonArrayCompareFileToApplicationTransform(input_.files), symbols: jsonArrayCompareSymbolChangeToApplicationTransform(input_.symbols), relationships: jsonArrayCompareRelationshipToApplicationTransform(input_.relationships), warnings: jsonArrayStringToApplicationTransform(input_.warnings)
+    };
+}
+export function jsonCompareStateToTransportTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        ref: input_.ref, commit: input_.commit
+    };
+}
+export function jsonCompareStateToApplicationTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        ref: input_.ref, commit: input_.commit
+    };
+}
+export function jsonArrayCompareFileToTransportTransform(items_) {
+    if (!items_) {
+        return items_;
+    }
+    const _transformedArray = [];
+    for (const item of items_ ?? []) {
+        const transformedItem = jsonCompareFileToTransportTransform(item);
+        _transformedArray.push(transformedItem);
+    }
+    return _transformedArray;
+}
+export function jsonArrayCompareFileToApplicationTransform(items_) {
+    if (!items_) {
+        return items_;
+    }
+    const _transformedArray = [];
+    for (const item of items_ ?? []) {
+        const transformedItem = jsonCompareFileToApplicationTransform(item);
+        _transformedArray.push(transformedItem);
+    }
+    return _transformedArray;
+}
+export function jsonCompareFileToTransportTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        path: input_.path, status: input_.status
+    };
+}
+export function jsonCompareFileToApplicationTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        path: input_.path, status: input_.status
+    };
+}
+export function jsonArrayCompareSymbolChangeToTransportTransform(items_) {
+    if (!items_) {
+        return items_;
+    }
+    const _transformedArray = [];
+    for (const item of items_ ?? []) {
+        const transformedItem = jsonCompareSymbolChangeToTransportTransform(item);
+        _transformedArray.push(transformedItem);
+    }
+    return _transformedArray;
+}
+export function jsonArrayCompareSymbolChangeToApplicationTransform(items_) {
+    if (!items_) {
+        return items_;
+    }
+    const _transformedArray = [];
+    for (const item of items_ ?? []) {
+        const transformedItem = jsonCompareSymbolChangeToApplicationTransform(item);
+        _transformedArray.push(transformedItem);
+    }
+    return _transformedArray;
+}
+export function jsonCompareSymbolChangeToTransportTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        status: input_.status, before: jsonCompareSymbolToTransportTransform(input_.before), after: jsonCompareSymbolToTransportTransform(input_.after)
+    };
+}
+export function jsonCompareSymbolChangeToApplicationTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        status: input_.status, before: jsonCompareSymbolToApplicationTransform(input_.before), after: jsonCompareSymbolToApplicationTransform(input_.after)
+    };
+}
+export function jsonCompareSymbolToTransportTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        name: input_.name, qualifiedName: input_.qualifiedName, kind: input_.kind, filePath: input_.filePath, startLine: input_.startLine, endLine: input_.endLine, signature: input_.signature
+    };
+}
+export function jsonCompareSymbolToApplicationTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        name: input_.name, qualifiedName: input_.qualifiedName, kind: input_.kind, filePath: input_.filePath, startLine: input_.startLine, endLine: input_.endLine, signature: input_.signature
+    };
+}
+export function jsonArrayCompareRelationshipToTransportTransform(items_) {
+    if (!items_) {
+        return items_;
+    }
+    const _transformedArray = [];
+    for (const item of items_ ?? []) {
+        const transformedItem = jsonCompareRelationshipToTransportTransform(item);
+        _transformedArray.push(transformedItem);
+    }
+    return _transformedArray;
+}
+export function jsonArrayCompareRelationshipToApplicationTransform(items_) {
+    if (!items_) {
+        return items_;
+    }
+    const _transformedArray = [];
+    for (const item of items_ ?? []) {
+        const transformedItem = jsonCompareRelationshipToApplicationTransform(item);
+        _transformedArray.push(transformedItem);
+    }
+    return _transformedArray;
+}
+export function jsonCompareRelationshipToTransportTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        status: input_.status, kind: input_.kind, source: input_.source, target: input_.target, filePath: input_.filePath, evidence: input_.evidence
+    };
+}
+export function jsonCompareRelationshipToApplicationTransform(input_) {
+    if (!input_) {
+        return input_;
+    }
+    return {
+        status: input_.status, kind: input_.kind, source: input_.source, target: input_.target, filePath: input_.filePath, evidence: input_.evidence
+    };
+}
 //# sourceMappingURL=serializers.js.map

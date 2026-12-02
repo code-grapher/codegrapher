@@ -176,4 +176,43 @@ export interface GraphEdge {
     metadata?: Record<string, unknown>;
     provenance?: string;
 }
+export interface CompareResponse {
+    schemaVersion: number;
+    base: CompareState;
+    head: CompareState;
+    files: Array<CompareFile>;
+    symbols: Array<CompareSymbolChange>;
+    relationships: Array<CompareRelationship>;
+    warnings: Array<string>;
+}
+export interface CompareState {
+    ref: string;
+    commit: string;
+}
+export interface CompareFile {
+    path: string;
+    status: "added" | "modified" | "removed";
+}
+export interface CompareSymbolChange {
+    status: "added" | "modified" | "removed";
+    before?: CompareSymbol;
+    after?: CompareSymbol;
+}
+export interface CompareSymbol {
+    name: string;
+    qualifiedName: string;
+    kind: string;
+    filePath: string;
+    startLine: number;
+    endLine: number;
+    signature?: string;
+}
+export interface CompareRelationship {
+    status: "added" | "removed";
+    kind: string;
+    source: string;
+    target: string;
+    filePath: string;
+    evidence: "extracted" | "reference";
+}
 //# sourceMappingURL=models.d.ts.map
