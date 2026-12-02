@@ -1,12 +1,12 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/specscore/codegrapher/compare"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/spf13/cobra"
 )
 
@@ -27,9 +27,7 @@ func newCompareCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if wantsJSON(format, jsonOutput) {
-				enc := json.NewEncoder(out)
-				enc.SetIndent("", "  ")
-				return enc.Encode(result)
+				return writeCompareJSON(out, result)
 			}
 			var summary strings.Builder
 			_, _ = fmt.Fprintf(&summary, "%s (%s) → %s (%s)\n", result.Base.Ref, result.Base.Commit, result.Head.Ref, result.Head.Commit)
@@ -58,4 +56,9 @@ func newCompareCmd() *cobra.Command {
 	cmd.Flags().StringVar(&head, "head", compare.Worktree, "Head Git ref, commit or WORKTREE")
 	addJSONOutputFlags(cmd, &format, &jsonOutput)
 	return cmd
+}
+
+// writeCompareJSON keeps the command's wire formatting independent of Git reads.
+func writeCompareJSON(out io.Writer, result compare.Result) error {
+	return json.EncodeIndent(out, result)
 }
