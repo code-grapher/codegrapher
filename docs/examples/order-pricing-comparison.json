@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "base": {
+    "ref": "main",
+    "commit": "b8b607a7040f14187f05d2928b6992f5c95a2671"
+  },
+  "head": {
+    "ref": "feature/service-fee",
+    "commit": "482b2c23b98f4a1240dbba5d2b149e3c023ddda7"
+  },
+  "files": [
+    {
+      "path": "price.go",
+      "status": "modified"
+    }
+  ],
+  "symbols": [
+    {
+      "status": "modified",
+      "before": {
+        "name": "Total",
+        "qualifiedName": "Total",
+        "kind": "function",
+        "filePath": "price.go",
+        "startLine": 5,
+        "endLine": 7,
+        "signature": "(order Order) int"
+      },
+      "after": {
+        "name": "Total",
+        "qualifiedName": "Total",
+        "kind": "function",
+        "filePath": "price.go",
+        "startLine": 5,
+        "endLine": 7,
+        "signature": "(order Order) int"
+      }
+    },
+    {
+      "status": "added",
+      "after": {
+        "name": "serviceFee",
+        "qualifiedName": "serviceFee",
+        "kind": "function",
+        "filePath": "price.go",
+        "startLine": 13,
+        "endLine": 18,
+        "signature": "(order Order) int"
+      }
+    },
+    {
+      "status": "added",
+      "after": {
+        "name": "subtotal",
+        "qualifiedName": "subtotal",
+        "kind": "function",
+        "filePath": "price.go",
+        "startLine": 9,
+        "endLine": 11,
+        "signature": "(order Order) int"
+      }
+    }
+  ],
+  "relationships": [
+    {
+      "status": "added",
+      "kind": "calls",
+      "source": "Total",
+      "target": "serviceFee",
+      "filePath": "price.go",
+      "evidence": "reference"
+    },
+    {
+      "status": "added",
+      "kind": "calls",
+      "source": "Total",
+      "target": "subtotal",
+      "filePath": "price.go",
+      "evidence": "reference"
+    },
+    {
+      "status": "added",
+      "kind": "contains",
+      "source": "price.go",
+      "target": "serviceFee",
+      "filePath": "price.go",
+      "evidence": "extracted"
+    },
+    {
+      "status": "added",
+      "kind": "contains",
+      "source": "price.go",
+      "target": "subtotal",
+      "filePath": "price.go",
+      "evidence": "extracted"
+    },
+    {
+      "status": "added",
+      "kind": "references",
+      "source": "serviceFee",
+      "target": "Order",
+      "filePath": "price.go",
+      "evidence": "reference"
+    },
+    {
+      "status": "added",
+      "kind": "references",
+      "source": "subtotal",
+      "target": "Order",
+      "filePath": "price.go",
+      "evidence": "reference"
+    }
+  ],
+  "warnings": []
+}

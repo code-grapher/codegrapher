@@ -7,6 +7,8 @@ import {
   type V1ClientOptions,
 } from "./api/v1ClientContext.js";
 import {
+  compareRepository,
+  type CompareRepositoryOptions,
   getFile,
   type GetFileOptions,
   getRepository,
@@ -84,5 +86,11 @@ export class V1Client {
       symbolId,
       options
     );
+  };
+  async compareRepository(
+    repositoryId: string,
+    options?: CompareRepositoryOptions,
+  ) {
+    return compareRepository(this.#context, repositoryId, options);
   }
 }

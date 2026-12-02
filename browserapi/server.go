@@ -42,6 +42,7 @@ type Server struct {
 	origins                            map[string]struct{}
 	freshness                          func() freshness.Status
 	beforeRevisionConfirm              func()
+	compareSlot                        chan struct{}
 	handler                            http.Handler
 }
 
@@ -70,7 +71,7 @@ func New(idx *indexer.Indexer, config Config) (*Server, error) {
 			origins[origin] = struct{}{}
 		}
 	}
-	server := &Server{root: idx.ProjectRoot(), repositoryID: id, token: config.Token, version: config.ServerVersion, idx: idx, limits: config.Limits, origins: origins, freshness: config.Freshness}
+	server := &Server{compareSlot: make(chan struct{}, 1), root: idx.ProjectRoot(), repositoryID: id, token: config.Token, version: config.ServerVersion, idx: idx, limits: config.Limits, origins: origins, freshness: config.Freshness}
 	server.handler = server.routes()
 	return server, nil
 }
@@ -130,6 +131,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET "+BasePath+"/status", s.getStatus)
 	mux.HandleFunc("GET "+BasePath+"/repositories", s.listRepositories)
 	mux.HandleFunc("GET "+BasePath+"/repositories/{repositoryId}", s.getRepository)
+	mux.HandleFunc("GET "+BasePath+"/repositories/{repositoryId}/compare", s.compare)
 	mux.HandleFunc("GET "+BasePath+"/repositories/{repositoryId}/revisions/{revision}/tree", s.getTree)
 	mux.HandleFunc("GET "+BasePath+"/repositories/{repositoryId}/revisions/{revision}/files", s.getFile)
 	mux.HandleFunc("GET "+BasePath+"/repositories/{repositoryId}/revisions/{revision}/symbols/{symbolId}", s.getSymbol)
@@ -184,7 +186,7 @@ func (s *Server) getStatus(w http.ResponseWriter, _ *http.Request) {
 		s.internalError(w)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, StatusResponse{APIVersion: "v1", ServerVersion: s.version, Capabilities: []string{"repositories", "tree", "files", "symbols", "search", "graph"}, RepositoryCount: 1, Freshness: publicFreshness(s.freshness(), snapshot.indexedAt), Limits: s.limits})
+	s.writeJSON(w, http.StatusOK, StatusResponse{APIVersion: "v1", ServerVersion: s.version, Capabilities: []string{"repositories", "tree", "files", "symbols", "search", "graph", "compare"}, RepositoryCount: 1, Freshness: publicFreshness(s.freshness(), snapshot.indexedAt), Limits: s.limits})
 }
 
 func (s *Server) listRepositories(w http.ResponseWriter, _ *http.Request) {

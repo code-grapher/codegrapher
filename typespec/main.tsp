@@ -250,3 +250,57 @@ op getSymbolGraph(
   @query maxNodes?: int32,
   @query maxEdges?: int32,
 ): GraphResponse | ApiErrorResponse;
+
+model CompareState {
+  ref: string;
+  commit: string;
+}
+
+model CompareFile {
+  path: string;
+  status: "added" | "modified" | "removed";
+}
+
+model CompareSymbol {
+  name: string;
+  qualifiedName: string;
+  kind: string;
+  filePath: string;
+  startLine: int32;
+  endLine: int32;
+  signature?: string;
+}
+
+model CompareSymbolChange {
+  status: "added" | "modified" | "removed";
+  before?: CompareSymbol;
+  after?: CompareSymbol;
+}
+
+model CompareRelationship {
+  status: "added" | "removed";
+  kind: string;
+  source: string;
+  target: string;
+  filePath: string;
+  evidence: "extracted" | "reference";
+}
+
+model CompareResponse {
+  schemaVersion: int32;
+  base: CompareState;
+  head: CompareState;
+  files: CompareFile[];
+  symbols: CompareSymbolChange[];
+  relationships: CompareRelationship[];
+  warnings: string[];
+}
+
+@get
+@route("/repositories/{repositoryId}/compare")
+@operationId("compareRepository")
+op compareRepository(
+  @path repositoryId: RepositoryId,
+  @query base?: string,
+  @query head?: string,
+): CompareResponse | ApiErrorResponse;

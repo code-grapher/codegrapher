@@ -1,4 +1,4 @@
-import type { ApiLimits, ApiStatus, FileResponse, Freshness, GraphEdge, GraphResponse, RepositoryList, RepositorySummary, SearchResponse, SearchResult, SourceRange, Symbol, SymbolResponse, TreeEntry, TreeResponse } from "../models.js";
+import type { ApiLimits, ApiStatus, CompareFile, CompareRelationship, CompareResponse, CompareState, CompareSymbol, CompareSymbolChange, FileResponse, Freshness, GraphEdge, GraphResponse, RepositoryList, RepositorySummary, SearchResponse, SearchResult, SourceRange, Symbol, SymbolResponse, TreeEntry, TreeResponse } from "../models.js";
 export declare function decodeBase64(value: string): Uint8Array | undefined;
 export declare function encodeUint8Array(value: Uint8Array | undefined | null, encoding: BufferEncoding): string | undefined;
 export declare function dateDeserializer(date?: string | null): Date;
@@ -51,4 +51,22 @@ export declare function jsonArrayGraphEdgeToTransportTransform(items_?: Array<Gr
 export declare function jsonArrayGraphEdgeToApplicationTransform(items_?: any): Array<GraphEdge>;
 export declare function jsonGraphEdgeToTransportTransform(input_?: GraphEdge | null): any;
 export declare function jsonGraphEdgeToApplicationTransform(input_?: any): GraphEdge;
+export declare function jsonCompareResponseToTransportTransform(input_?: CompareResponse | null): any;
+export declare function jsonCompareResponseToApplicationTransform(input_?: any): CompareResponse;
+export declare function jsonCompareStateToTransportTransform(input_?: CompareState | null): any;
+export declare function jsonCompareStateToApplicationTransform(input_?: any): CompareState;
+export declare function jsonArrayCompareFileToTransportTransform(items_?: Array<CompareFile> | null): any;
+export declare function jsonArrayCompareFileToApplicationTransform(items_?: any): Array<CompareFile>;
+export declare function jsonCompareFileToTransportTransform(input_?: CompareFile | null): any;
+export declare function jsonCompareFileToApplicationTransform(input_?: any): CompareFile;
+export declare function jsonArrayCompareSymbolChangeToTransportTransform(items_?: Array<CompareSymbolChange> | null): any;
+export declare function jsonArrayCompareSymbolChangeToApplicationTransform(items_?: any): Array<CompareSymbolChange>;
+export declare function jsonCompareSymbolChangeToTransportTransform(input_?: CompareSymbolChange | null): any;
+export declare function jsonCompareSymbolChangeToApplicationTransform(input_?: any): CompareSymbolChange;
+export declare function jsonCompareSymbolToTransportTransform(input_?: CompareSymbol | null): any;
+export declare function jsonCompareSymbolToApplicationTransform(input_?: any): CompareSymbol;
+export declare function jsonArrayCompareRelationshipToTransportTransform(items_?: Array<CompareRelationship> | null): any;
+export declare function jsonArrayCompareRelationshipToApplicationTransform(items_?: any): Array<CompareRelationship>;
+export declare function jsonCompareRelationshipToTransportTransform(input_?: CompareRelationship | null): any;
+export declare function jsonCompareRelationshipToApplicationTransform(input_?: any): CompareRelationship;
 //# sourceMappingURL=serializers.d.ts.map
