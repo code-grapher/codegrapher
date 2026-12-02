@@ -1,6 +1,12 @@
 import type {
   ApiLimits,
   ApiStatus,
+  CompareFile,
+  CompareRelationship,
+  CompareResponse,
+  CompareState,
+  CompareSymbol,
+  CompareSymbolChange,
   FileResponse,
   Freshness,
   GraphEdge,
@@ -522,5 +528,197 @@ export function decodeBase64(value: string): Uint8Array | undefined {
   }
     return {
     sourceId: input_.sourceId,targetId: input_.targetId,kind: input_.kind,line: input_.line,column: input_.column,metadata: jsonRecordUnknownToApplicationTransform(input_.metadata),provenance: input_.provenance
+  }!;
+}export function jsonCompareResponseToTransportTransform(
+  input_?: CompareResponse | null,
+): any {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    schemaVersion: input_.schemaVersion,base: jsonCompareStateToTransportTransform(input_.base),head: jsonCompareStateToTransportTransform(input_.head),files: jsonArrayCompareFileToTransportTransform(input_.files),symbols: jsonArrayCompareSymbolChangeToTransportTransform(input_.symbols),relationships: jsonArrayCompareRelationshipToTransportTransform(input_.relationships),warnings: jsonArrayStringToTransportTransform(input_.warnings)
+  }!;
+}export function jsonCompareResponseToApplicationTransform(
+  input_?: any,
+): CompareResponse {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    schemaVersion: input_.schemaVersion,base: jsonCompareStateToApplicationTransform(input_.base),head: jsonCompareStateToApplicationTransform(input_.head),files: jsonArrayCompareFileToApplicationTransform(input_.files),symbols: jsonArrayCompareSymbolChangeToApplicationTransform(input_.symbols),relationships: jsonArrayCompareRelationshipToApplicationTransform(input_.relationships),warnings: jsonArrayStringToApplicationTransform(input_.warnings)
+  }!;
+}export function jsonCompareStateToTransportTransform(
+  input_?: CompareState | null,
+): any {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    ref: input_.ref,commit: input_.commit
+  }!;
+}export function jsonCompareStateToApplicationTransform(
+  input_?: any,
+): CompareState {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    ref: input_.ref,commit: input_.commit
+  }!;
+}export function jsonArrayCompareFileToTransportTransform(
+  items_?: Array<CompareFile> | null,
+): any {
+  if(!items_) {
+    return items_ as any;
+  }
+  const _transformedArray = [];
+
+  for (const item of items_ ?? []) {
+    const transformedItem = jsonCompareFileToTransportTransform(item as any);
+    _transformedArray.push(transformedItem);
+  }
+
+  return _transformedArray as any;
+}export function jsonArrayCompareFileToApplicationTransform(
+  items_?: any,
+): Array<CompareFile> {
+  if(!items_) {
+    return items_ as any;
+  }
+  const _transformedArray = [];
+
+  for (const item of items_ ?? []) {
+    const transformedItem = jsonCompareFileToApplicationTransform(item as any);
+    _transformedArray.push(transformedItem);
+  }
+
+  return _transformedArray as any;
+}export function jsonCompareFileToTransportTransform(
+  input_?: CompareFile | null,
+): any {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    path: input_.path,status: input_.status
+  }!;
+}export function jsonCompareFileToApplicationTransform(
+  input_?: any,
+): CompareFile {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    path: input_.path,status: input_.status
+  }!;
+}export function jsonArrayCompareSymbolChangeToTransportTransform(
+  items_?: Array<CompareSymbolChange> | null,
+): any {
+  if(!items_) {
+    return items_ as any;
+  }
+  const _transformedArray = [];
+
+  for (const item of items_ ?? []) {
+    const transformedItem = jsonCompareSymbolChangeToTransportTransform(item as any);
+    _transformedArray.push(transformedItem);
+  }
+
+  return _transformedArray as any;
+}export function jsonArrayCompareSymbolChangeToApplicationTransform(
+  items_?: any,
+): Array<CompareSymbolChange> {
+  if(!items_) {
+    return items_ as any;
+  }
+  const _transformedArray = [];
+
+  for (const item of items_ ?? []) {
+    const transformedItem = jsonCompareSymbolChangeToApplicationTransform(item as any);
+    _transformedArray.push(transformedItem);
+  }
+
+  return _transformedArray as any;
+}export function jsonCompareSymbolChangeToTransportTransform(
+  input_?: CompareSymbolChange | null,
+): any {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    status: input_.status,before: jsonCompareSymbolToTransportTransform(input_.before),after: jsonCompareSymbolToTransportTransform(input_.after)
+  }!;
+}export function jsonCompareSymbolChangeToApplicationTransform(
+  input_?: any,
+): CompareSymbolChange {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    status: input_.status,before: jsonCompareSymbolToApplicationTransform(input_.before),after: jsonCompareSymbolToApplicationTransform(input_.after)
+  }!;
+}export function jsonCompareSymbolToTransportTransform(
+  input_?: CompareSymbol | null,
+): any {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    name: input_.name,qualifiedName: input_.qualifiedName,kind: input_.kind,filePath: input_.filePath,startLine: input_.startLine,endLine: input_.endLine,signature: input_.signature
+  }!;
+}export function jsonCompareSymbolToApplicationTransform(
+  input_?: any,
+): CompareSymbol {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    name: input_.name,qualifiedName: input_.qualifiedName,kind: input_.kind,filePath: input_.filePath,startLine: input_.startLine,endLine: input_.endLine,signature: input_.signature
+  }!;
+}export function jsonArrayCompareRelationshipToTransportTransform(
+  items_?: Array<CompareRelationship> | null,
+): any {
+  if(!items_) {
+    return items_ as any;
+  }
+  const _transformedArray = [];
+
+  for (const item of items_ ?? []) {
+    const transformedItem = jsonCompareRelationshipToTransportTransform(item as any);
+    _transformedArray.push(transformedItem);
+  }
+
+  return _transformedArray as any;
+}export function jsonArrayCompareRelationshipToApplicationTransform(
+  items_?: any,
+): Array<CompareRelationship> {
+  if(!items_) {
+    return items_ as any;
+  }
+  const _transformedArray = [];
+
+  for (const item of items_ ?? []) {
+    const transformedItem = jsonCompareRelationshipToApplicationTransform(item as any);
+    _transformedArray.push(transformedItem);
+  }
+
+  return _transformedArray as any;
+}export function jsonCompareRelationshipToTransportTransform(
+  input_?: CompareRelationship | null,
+): any {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    status: input_.status,kind: input_.kind,source: input_.source,target: input_.target,filePath: input_.filePath,evidence: input_.evidence
+  }!;
+}export function jsonCompareRelationshipToApplicationTransform(
+  input_?: any,
+): CompareRelationship {
+  if(!input_) {
+    return input_ as any;
+  }
+    return {
+    status: input_.status,kind: input_.kind,source: input_.source,target: input_.target,filePath: input_.filePath,evidence: input_.evidence
   }!;
 }

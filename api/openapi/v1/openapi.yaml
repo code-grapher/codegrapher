@@ -151,6 +151,94 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /repositories/{repositoryId}/compare:
+    get:
+      operationId: compareRepository
+      parameters:
+        - name: repositoryId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: base
+          in: query
+          required: false
+          schema:
+            type: string
+          explode: false
+        - name: head
+          in: query
+          required: false
+          schema:
+            type: string
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompareResponse'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '405':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '413':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /repositories/{repositoryId}/revisions/{revision}/files:
     get:
       operationId: getFile
@@ -761,6 +849,133 @@ components:
           $ref: '#/components/schemas/Freshness'
         limits:
           $ref: '#/components/schemas/ApiLimits'
+    CompareFile:
+      type: object
+      required:
+        - path
+        - status
+      properties:
+        path:
+          type: string
+        status:
+          type: string
+          enum:
+            - added
+            - modified
+            - removed
+    CompareRelationship:
+      type: object
+      required:
+        - status
+        - kind
+        - source
+        - target
+        - filePath
+        - evidence
+      properties:
+        status:
+          type: string
+          enum:
+            - added
+            - removed
+        kind:
+          type: string
+        source:
+          type: string
+        target:
+          type: string
+        filePath:
+          type: string
+        evidence:
+          type: string
+          enum:
+            - extracted
+            - reference
+    CompareResponse:
+      type: object
+      required:
+        - schemaVersion
+        - base
+        - head
+        - files
+        - symbols
+        - relationships
+        - warnings
+      properties:
+        schemaVersion:
+          type: integer
+          format: int32
+        base:
+          $ref: '#/components/schemas/CompareState'
+        head:
+          $ref: '#/components/schemas/CompareState'
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompareFile'
+        symbols:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompareSymbolChange'
+        relationships:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompareRelationship'
+        warnings:
+          type: array
+          items:
+            type: string
+    CompareState:
+      type: object
+      required:
+        - ref
+        - commit
+      properties:
+        ref:
+          type: string
+        commit:
+          type: string
+    CompareSymbol:
+      type: object
+      required:
+        - name
+        - qualifiedName
+        - kind
+        - filePath
+        - startLine
+        - endLine
+      properties:
+        name:
+          type: string
+        qualifiedName:
+          type: string
+        kind:
+          type: string
+        filePath:
+          type: string
+        startLine:
+          type: integer
+          format: int32
+        endLine:
+          type: integer
+          format: int32
+        signature:
+          type: string
+    CompareSymbolChange:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - added
+            - modified
+            - removed
+        before:
+          $ref: '#/components/schemas/CompareSymbol'
+        after:
+          $ref: '#/components/schemas/CompareSymbol'
     FileResponse:
       type: object
       required:

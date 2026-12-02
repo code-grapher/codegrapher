@@ -1,0 +1,7 @@
+package orders
+
+type Order struct{ Total int }
+
+func Total(order Order) int {
+	return order.Total
+}

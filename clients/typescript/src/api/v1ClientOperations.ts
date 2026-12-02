@@ -4,6 +4,7 @@ import { createRestError } from "../helpers/error.js";
 import type { OperationOptions } from "../helpers/interfaces.js";
 import {
   jsonApiStatusToApplicationTransform,
+  jsonCompareResponseToApplicationTransform,
   jsonFileResponseToApplicationTransform,
   jsonGraphResponseToApplicationTransform,
   jsonRepositoryListToApplicationTransform,
@@ -14,6 +15,7 @@ import {
 } from "../models/internal/serializers.js";
 import type {
   ApiStatus,
+  CompareResponse,
   FileResponse,
   GraphDirection,
   GraphResponse,
@@ -239,6 +241,35 @@ export async function getSymbolGraph(
   }
   if (+response.status === 200 && response.headers["content-type"]?.includes("application/json")) {
     return jsonGraphResponseToApplicationTransform(response.body)!;
+  }
+  throw createRestError(response);
+}
+;
+export interface CompareRepositoryOptions extends OperationOptions {
+  base?: string
+  head?: string
+}
+export async function compareRepository(
+  client: V1ClientContext,
+  repositoryId: string,
+  options?: CompareRepositoryOptions,
+): Promise<CompareResponse> {
+  const path = parse("/repositories/{repositoryId}/compare{?base,head}").expand({
+    repositoryId: repositoryId,
+    ...(options?.base && {base: options.base}),
+    ...(options?.head && {head: options.head})
+  });
+  const httpRequestOptions = {
+    headers: {},
+  };
+  const response = await client.pathUnchecked(path).get(httpRequestOptions);
+
+
+  if (typeof options?.operationOptions?.onResponse === "function") {
+    options?.operationOptions?.onResponse(response);
+  }
+  if (+response.status === 200 && response.headers["content-type"]?.includes("application/json")) {
+    return jsonCompareResponseToApplicationTransform(response.body)!;
   }
   throw createRestError(response);
 }

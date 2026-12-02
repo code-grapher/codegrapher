@@ -1,6 +1,6 @@
 import type { V1ClientContext } from "./v1ClientContext.js";
 import type { OperationOptions } from "../helpers/interfaces.js";
-import type { ApiStatus, FileResponse, GraphDirection, GraphResponse, RepositoryList, RepositorySummary, SearchResponse, SymbolResponse, TreeResponse } from "../models/models.js";
+import type { ApiStatus, CompareResponse, FileResponse, GraphDirection, GraphResponse, RepositoryList, RepositorySummary, SearchResponse, SymbolResponse, TreeResponse } from "../models/models.js";
 export interface GetStatusOptions extends OperationOptions {
 }
 export declare function getStatus(client: V1ClientContext, options?: GetStatusOptions): Promise<ApiStatus>;
@@ -31,4 +31,9 @@ export interface GetSymbolGraphOptions extends OperationOptions {
     maxEdges?: number;
 }
 export declare function getSymbolGraph(client: V1ClientContext, repositoryId: string, revision: string, symbolId: string, options?: GetSymbolGraphOptions): Promise<GraphResponse>;
+export interface CompareRepositoryOptions extends OperationOptions {
+    base?: string;
+    head?: string;
+}
+export declare function compareRepository(client: V1ClientContext, repositoryId: string, options?: CompareRepositoryOptions): Promise<CompareResponse>;
 //# sourceMappingURL=v1ClientOperations.d.ts.map

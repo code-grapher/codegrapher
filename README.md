@@ -55,6 +55,7 @@ codegrapher context <symbol...> Bounded test-writing bundle: source, types touch
                               (--coverage, --uncovered, --for test, --budget, --file, --line, --json)
 codegrapher coverage <profile...> Ingest and compose Go profiles (--merge, --ref, --out)
 codegrapher coverage targets   Rank functions by uncovered statements (--format json)
+codegrapher compare          Compare Git refs and worktrees       (--json)
 codegrapher affected [files] Test files affected by changed sources (--json)
 codegrapher watch [path]     Compatibility foreground watcher  (--verbose)
 codegrapher serve [path]     Composable foreground server       (--watch, --api, --mcp)
@@ -68,6 +69,8 @@ codegrapher version          Print version
 
 Global: --no-worktree-seed   Do not seed a linked worktree's index from the canonical clone
 ```
+
+[Compare two Git states](docs/comparing-states.md) to see which files, declarations and relationships changed.
 
 ### Coverage campaign
 
