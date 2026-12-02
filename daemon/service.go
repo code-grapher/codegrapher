@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/specscore/codegrapher/browserapi"
 	"github.com/specscore/codegrapher/freshness"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/watch"
 	"github.com/strongo/cli-helpers/daemonlifecycle"
 )
@@ -244,7 +244,7 @@ func (r *serviceRuntime) controlHandler() http.Handler {
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(writer).Encode(r.snapshot())
+		_ = json.Encode(writer, r.snapshot())
 	})
 	mux.HandleFunc("POST /control/v1/stop", func(writer http.ResponseWriter, request *http.Request) {
 		if !r.authenticate(request) {

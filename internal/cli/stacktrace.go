@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 	"github.com/spf13/cobra"
@@ -117,7 +117,7 @@ func newStacktraceCmd() *cobra.Command {
 				return fmt.Errorf("stack trace requires indexed revision %s, current index revision is %s", expectedRevision, result.Revision)
 			}
 			if wantsJSON(format, jsonOut) {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
+				return json.Encode(cmd.OutOrStdout(), result)
 			}
 			if sourceMode == "footer" {
 				return printStacktraceFooter(cmd.OutOrStdout(), result)
@@ -651,7 +651,7 @@ func printStacktraceFooter(w io.Writer, result StackTraceResult) error {
 	for i := range metadata.Frames {
 		metadata.Frames[i].Source = ""
 	}
-	b, err := json.MarshalIndent(metadata, "", "  ")
+	b, err := json.MarshalIndent(metadata)
 	if err != nil {
 		return err
 	}

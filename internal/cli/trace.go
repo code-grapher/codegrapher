@@ -1,12 +1,12 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/scope"
 	"github.com/specscore/codegrapher/store"
 	"github.com/specscore/codegrapher/trace"
@@ -48,7 +48,7 @@ func newTraceCmd() *cobra.Command {
 				return err
 			}
 			if wantsJSON(format, jsonOut) {
-				return json.NewEncoder(os.Stdout).Encode(result)
+				return json.Encode(os.Stdout, result)
 			}
 			fmt.Printf("%s (%s)\n", result.Reference, result.IndexedRevision)
 			fmt.Printf("implements: %d\nverifies: %d\nreferences: %d\n", len(result.Implements), len(result.Verifies), len(result.References))

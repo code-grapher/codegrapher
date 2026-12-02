@@ -2,11 +2,11 @@ package snapshot
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 
 	"github.com/specscore/codegrapher/coverage"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/store"
 )
 

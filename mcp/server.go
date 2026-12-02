@@ -3,8 +3,8 @@ package mcp
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"io"
 	"sync"
 )

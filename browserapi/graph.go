@@ -1,10 +1,10 @@
 package browserapi
 
 import (
-	"encoding/json"
 	"net/http"
 	"sort"
 
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 )
 

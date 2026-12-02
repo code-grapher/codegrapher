@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/specscore/codegrapher/daemon"
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/spf13/cobra"
 )
 
@@ -123,9 +123,7 @@ func newDaemonStatusCmd() *cobra.Command {
 				return err
 			}
 			if wantsJSON(format, jsonOut) {
-				encoder := json.NewEncoder(cmd.OutOrStdout())
-				encoder.SetIndent("", "  ")
-				return encoder.Encode(status)
+				return json.EncodeIndent(cmd.OutOrStdout(), status)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Lifecycle: %s\nPID: %d\nProject: %s\nBrowser API: %s\nLive: %t\nWatch ready: %t\nIndex current: %t\nPending paths: %d\nLast error: %s\nLog: %s\n",
 				status.Lifecycle, status.PID, status.ProjectPath, status.BrowserEndpoint,

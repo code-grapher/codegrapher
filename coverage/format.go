@@ -2,12 +2,12 @@ package coverage
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"sort"
 
 	"github.com/ingr-io/ingr-go/ingr"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 )
 
 func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }

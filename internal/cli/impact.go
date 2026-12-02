@@ -1,11 +1,11 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/spf13/cobra"
 )
 
@@ -51,9 +51,7 @@ func newImpactCmd() *cobra.Command {
 			}
 
 			if wantsJSON(format, jsonOut) {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				return enc.Encode(result)
+				return json.EncodeIndent(os.Stdout, result)
 			}
 
 			if result.NodeCount == 0 {
