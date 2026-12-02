@@ -1,11 +1,11 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/spf13/cobra"
 )
@@ -59,15 +59,13 @@ func newQueryCmd() *cobra.Command {
 			}
 
 			if wantsJSON(format, jsonOut) {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
 				if brief {
-					return enc.Encode(briefSearchResults(results))
+					return json.EncodeIndent(os.Stdout, briefSearchResults(results))
 				}
 				if results == nil {
 					results = []model.SearchResult{}
 				}
-				return enc.Encode(results)
+				return json.EncodeIndent(os.Stdout, results)
 			}
 
 			if len(results) == 0 {

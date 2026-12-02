@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/specscore/codegrapher/gomod"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/store"
 )
 

@@ -4,9 +4,9 @@ package daemon
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"os"
 	"path/filepath"
 	"time"
@@ -114,7 +114,7 @@ func writeState(dir string, state diskState) error {
 	}
 	state.SchemaVersion = stateSchemaVersion
 	state.ControlAPIVersion = controlAPIVersion
-	data, err := json.MarshalIndent(state, "", "  ")
+	data, err := json.MarshalIndent(state)
 	if err != nil {
 		return fmt.Errorf("encode daemon state: %w", err)
 	}

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/specscore/codegrapher/browserapi"
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 )
 
 const (
@@ -125,7 +125,7 @@ func (m *Manager) BrowserLink(ctx context.Context) (string, error) {
 	var repositories struct {
 		Repositories []browserapi.Repository `json:"repositories"`
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&repositories); err != nil {
+	if err := json.Decode(io.LimitReader(response.Body, 1<<20), &repositories); err != nil {
 		return "", fmt.Errorf("decode daemon browser repository: %w", err)
 	}
 	if len(repositories.Repositories) != 1 || repositories.Repositories[0].ID == "" || repositories.Repositories[0].Revision == "" {
@@ -467,7 +467,7 @@ func (m *Manager) controlRequest(ctx context.Context, state diskState, method, p
 		return fmt.Errorf("control endpoint returned %s", response.Status)
 	}
 	if result != nil {
-		if err := json.NewDecoder(response.Body).Decode(result); err != nil {
+		if err := json.Decode(response.Body, result); err != nil {
 			return fmt.Errorf("decode control response: %w", err)
 		}
 	}

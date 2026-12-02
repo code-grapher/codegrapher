@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/specscore/codegrapher/freshness"
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/query"
 	"github.com/strongo/buildinfo"
@@ -538,7 +538,7 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	_ = json.Encode(w, value)
 }
 func (s *Server) writeError(w http.ResponseWriter, status int, code, message string) {
 	s.writeJSON(w, status, ErrorResponse{Code: code, Message: message, RequestID: requestID()})

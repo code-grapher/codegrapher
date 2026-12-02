@@ -1,9 +1,9 @@
 // Package pkgjson parses package.json files into a typed structure. It is the
 // single package.json parser shared by the scope, mcp, and extract packages,
-// wrapping encoding/json.
+// preserving the existing JSON decoding contract.
 package pkgjson
 
-import "encoding/json"
+import json "github.com/specscore/codegrapher/internal/jsoncompat"
 
 // File is the parsed content of a package.json (only the fields we index).
 type File struct {

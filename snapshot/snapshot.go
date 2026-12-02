@@ -19,7 +19,6 @@ package snapshot
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -28,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/ingr-io/ingr-go/ingr"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/store"
 )
 

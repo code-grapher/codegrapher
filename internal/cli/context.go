@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -17,6 +16,7 @@ import (
 
 	covpkg "github.com/specscore/codegrapher/coverage"
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 	"github.com/spf13/cobra"
@@ -309,9 +309,7 @@ mid-item.`,
 
 			out := cmd.OutOrStdout()
 			if wantsJSON(format, jsonOut) {
-				enc := json.NewEncoder(out)
-				enc.SetIndent("", "  ")
-				return enc.Encode(result)
+				return json.EncodeIndent(out, result)
 			}
 			return printContextMarkdown(out, result)
 		},

@@ -1,13 +1,13 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 	"github.com/spf13/cobra"
@@ -90,7 +90,7 @@ func newPathCmd() *cobra.Command {
 				return err
 			}
 			if wantsJSON(format, jsonOut) {
-				if err := json.NewEncoder(cmd.OutOrStdout()).Encode(result); err != nil {
+				if err := json.Encode(cmd.OutOrStdout(), result); err != nil {
 					return err
 				}
 			} else if sourceMode == "footer" {
@@ -376,7 +376,7 @@ func printPathFooter(w io.Writer, result PathResult) error {
 	for i := range metadata.Steps {
 		metadata.Steps[i].Source = ""
 	}
-	b, err := json.MarshalIndent(metadata, "", "  ")
+	b, err := json.MarshalIndent(metadata)
 	if err != nil {
 		return err
 	}

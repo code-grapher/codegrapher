@@ -33,6 +33,14 @@ jobs:
       # push to main, via GoReleaser). This workflow only builds/lints/tests —
       # disable its bump so it does not create a competing tag.
       disable-version-bumping: true
+      # Exercise the static build separately and disable caching for the existing
+      # full test invocation. Keep GOFLAGS output modes unchanged for child tools.
+      build_command: |
+        CGO_ENABLED=0 go build ./...
+        printf 'GOFLAGS=%s\n' "${GOFLAGS:+$GOFLAGS }-count=1" >> "$GITHUB_ENV"
+      # Verbose output proves each immutable binary golden ran; this repeats only
+      # the parity subset, rather than running the entire suite twice.
+      additional_go_test_path: '-count=1 -v -run ^TestParityGoldens$ ./cmd/codegrapher'
 
     secrets:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

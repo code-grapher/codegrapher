@@ -1,12 +1,12 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"sort"
 
 	"github.com/specscore/codegrapher/coverage"
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 	"github.com/spf13/cobra"
@@ -147,9 +147,7 @@ func newCoverageTargetsCmd() *cobra.Command {
 			return err
 		}
 		if wantsJSON(format, jsonOut) {
-			enc := json.NewEncoder(cmd.OutOrStdout())
-			enc.SetIndent("", "  ")
-			return enc.Encode(coverageTargetsResult{Targets: targets, StaleFiles: staleFiles})
+			return json.EncodeIndent(cmd.OutOrStdout(), coverageTargetsResult{Targets: targets, StaleFiles: staleFiles})
 		}
 		for _, t := range targets {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%5d missed  %5d/%-5d  %5.1f%%  %-7s  %s:%d  %s\n", t.StatementsTotal-t.StatementsCovered, t.StatementsCovered, t.StatementsTotal, t.Percent, t.Freshness, t.FilePath, t.Line, t.QualifiedName); err != nil {

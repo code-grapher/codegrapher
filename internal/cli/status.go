@@ -1,12 +1,12 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"sort"
 
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/spf13/cobra"
 )
@@ -51,9 +51,7 @@ It also warns when .codegraph/ is not Git-ignored or is tracked.`,
 						"initialized": false,
 						"projectPath": projectPath,
 					}
-					enc := json.NewEncoder(os.Stdout)
-					enc.SetIndent("", "  ")
-					_ = enc.Encode(out)
+					_ = json.EncodeIndent(os.Stdout, out)
 					return nil
 				}
 				printBold("\nCodeGraph Status\n")
@@ -119,9 +117,7 @@ It also warns when .codegraph/ is not Git-ignored or is tracked.`,
 			}
 
 			if wantsJSON(format, jsonOut) {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				if err := enc.Encode(status); err != nil {
+				if err := json.EncodeIndent(os.Stdout, status); err != nil {
 					return err
 				}
 				return statusExit(upgrade)

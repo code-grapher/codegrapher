@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 	"sort"
 
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 	"github.com/spf13/cobra"
@@ -79,9 +79,7 @@ func newAffectedCmd() *cobra.Command {
 			sort.Strings(sortedTests)
 
 			if wantsJSON(format, jsonOut) {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				return enc.Encode(map[string]any{
+				return json.EncodeIndent(os.Stdout, map[string]any{
 					"changedFiles":             changedFiles,
 					"affectedTests":            sortedTests,
 					"totalDependentsTraversed": totalDependents,

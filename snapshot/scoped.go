@@ -1,13 +1,13 @@
 package snapshot
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
 
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/scope"
 	"github.com/specscore/codegrapher/store"
 )
@@ -173,7 +173,7 @@ func manifestScope(s *store.Store, sc scope.Scope) (ManifestScope, error) {
 }
 
 func writeManifest(baseOutDir string, m Manifest) error {
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := json.MarshalIndent(m)
 	if err != nil {
 		return err
 	}

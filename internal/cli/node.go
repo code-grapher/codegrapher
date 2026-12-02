@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/specscore/codegrapher/indexer"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 	"github.com/spf13/cobra"
@@ -131,11 +131,9 @@ func newNodeCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if wantsJSON(format, jsonOut) {
-				enc := json.NewEncoder(out)
-				enc.SetIndent("", "  ")
 				// Always an array: batches and one-symbol calls share one stable
 				// machine contract.
-				if err := enc.Encode(results); err != nil {
+				if err := json.EncodeIndent(out, results); err != nil {
 					return err
 				}
 				if incomplete {
@@ -548,7 +546,7 @@ func printNodeMarkdown(w io.Writer, result NodeResult, requestedSource bool) err
 		}
 	}
 	if len(s.Metadata) > 0 && (strings.HasPrefix(string(s.Kind), "meaning_") || strings.HasPrefix(string(s.Kind), "model_") || s.Kind == model.KindSemanticCode) {
-		metadata, err := json.MarshalIndent(s.Metadata, "", "  ")
+		metadata, err := json.MarshalIndent(s.Metadata)
 		if err != nil {
 			return err
 		}
@@ -628,9 +626,9 @@ func printNodeFooter(w io.Writer, results []NodeResult) error {
 	var data []byte
 	var err error
 	if len(metadata) == 1 {
-		data, err = json.MarshalIndent(metadata[0], "", "  ")
+		data, err = json.MarshalIndent(metadata[0])
 	} else {
-		data, err = json.MarshalIndent(metadata, "", "  ")
+		data, err = json.MarshalIndent(metadata)
 	}
 	if err != nil {
 		return err
