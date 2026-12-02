@@ -106,7 +106,50 @@ func sameError(got, want error) bool {
 	}
 	if g, ok := got.(*jsonv1.UnsupportedValueError); ok {
 		w := want.(*jsonv1.UnsupportedValueError)
-		return g.Str == w.Str && g.Value.Type() == w.Value.Type() && g.Value.Kind() == w.Value.Kind()
+		if g.Str != w.Str || g.Value.IsValid() != w.Value.IsValid() {
+			return false
+		}
+		// Go 1.27.0 can report an unsupported value without a reflected
+		// payload. Inspect validity before Type, Kind or Interface.
+		if !g.Value.IsValid() {
+			return true
+		}
+		if g.Value.Type() != w.Value.Type() || g.Value.Kind() != w.Value.Kind() || g.Value.CanInterface() != w.Value.CanInterface() {
+			return false
+		}
+		if !g.Value.CanInterface() {
+			return reflect.DeepEqual(g.Value, w.Value)
+		}
+		if g.Value.Kind() == reflect.Float64 && math.IsNaN(g.Value.Float()) && math.IsNaN(w.Value.Float()) {
+			return true
+		}
+		return reflect.DeepEqual(g.Value.Interface(), w.Value.Interface())
 	}
 	return reflect.DeepEqual(got, want)
+}
+
+func TestCoreJSONUnsupportedErrorComparisonRetainsPayload(t *testing.T) {
+	t.Parallel()
+	unsupported := func(value reflect.Value) error {
+		return &jsonv1.UnsupportedValueError{Value: value, Str: "same error text"}
+	}
+	for _, tc := range []struct {
+		name      string
+		got, want reflect.Value
+		equal     bool
+	}{
+		{"missing payload", reflect.Value{}, reflect.Value{}, true},
+		{"one missing payload", reflect.Value{}, reflect.ValueOf(1.0), false},
+		{"same payload", reflect.ValueOf(1.0), reflect.ValueOf(1.0), true},
+		{"different payload", reflect.ValueOf(1.0), reflect.ValueOf(2.0), false},
+		{"different type", reflect.ValueOf(float32(1)), reflect.ValueOf(float64(1)), false},
+		{"NaN payload", reflect.ValueOf(math.NaN()), reflect.ValueOf(math.NaN()), true},
+		{"inaccessible payload", reflect.ValueOf(struct{ value int }{1}).Field(0), reflect.ValueOf(1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sameError(unsupported(tc.got), unsupported(tc.want)); got != tc.equal {
+				t.Fatalf("equal=%v, want %v", got, tc.equal)
+			}
+		})
+	}
 }
