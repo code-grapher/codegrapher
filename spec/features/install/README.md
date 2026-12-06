@@ -5,7 +5,7 @@ status: Implementing
 
 # Feature: Install
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/install?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/install?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/install?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/install?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/install?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/install?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/install?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/install?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 
@@ -27,7 +27,7 @@ codegrapher's catalog entry declares it relevant to `specscore`, `wb` and
 relevance matrix), and each of those CLIs' own `install` command lists
 `codegrapher` in turn. Without `codegrapher install` itself, a user of one of
 those CLIs could discover and install `codegrapher`, but a user who started
-from `codegrapher` had no equivalent way to discover SpecScore, WB or
+from `codegrapher` had no equivalent way to discover SpecsCore, WB or
 cover100, or to install any of them consistently with how they installed
 `codegrapher`.
 

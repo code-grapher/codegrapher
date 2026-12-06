@@ -289,7 +289,7 @@ func BenchmarkSyncFilesOneFile(b *testing.B) {
 }
 
 // specscore:verifies https://specscore.org/github.com/code-grapher/codegrapher/spec/features/specscore-source-traceability#ac:sync-refreshes-feature-and-source-links
-func TestSyncRefreshesCanonicalSpecScoreTrace(t *testing.T) {
+func TestSyncRefreshesCanonicalSpecsCoreTrace(t *testing.T) {
 	dir := t.TempDir()
 	featurePath := filepath.Join(dir, "spec", "features", "checkout", "README.md")
 	writeFile(t, featurePath, `---
@@ -569,7 +569,7 @@ func TestSyncFilesRemovesDeletedIndexedUnknownFile(t *testing.T) {
 	}
 }
 
-func TestSyncFilesMovesContentDetectedSpecScoreBetweenScopes(t *testing.T) {
+func TestSyncFilesMovesContentDetectedSpecsCoreBetweenScopes(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "spec", "features", "example", "README.md")
 	writeFile(t, path, "plain notes\n")
@@ -587,7 +587,7 @@ func TestSyncFilesMovesContentDetectedSpecScoreBetweenScopes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec != nil && rec.Language != model.LangSpecScore {
+		if rec != nil && rec.Language != model.LangSpecsCore {
 			t.Fatalf("old scope retained %q", rec.Language)
 		}
 	}
@@ -731,7 +731,7 @@ func TestGetChangedFilesDetectsDeletedIndexedUntrackedFile(t *testing.T) {
 	}
 }
 
-func TestGetChangedFilesDetectsSpecScoreDirtyAndUntrackedFiles(t *testing.T) {
+func TestGetChangedFilesDetectsSpecsCoreDirtyAndUntrackedFiles(t *testing.T) {
 	dir, idx := newGitSyncProject(t)
 	tracked := filepath.Join(dir, "spec", "features", "checkout", "README.md")
 	writeFile(t, tracked, `---
@@ -748,10 +748,10 @@ status: Draft
 	// the persisted git head rather than a repository scan.
 	changes := idx.GetChangedFiles()
 	if !slices.Contains(changes.Added, "spec/features/checkout/README.md") {
-		t.Fatalf("committed SpecScore file = %+v, want added README.md", changes)
+		t.Fatalf("committed SpecsCore file = %+v, want added README.md", changes)
 	}
 	if res := idx.SyncFiles(changes.Added, Options{}); len(res.Errors) != 0 {
-		t.Fatalf("index committed SpecScore file: %+v", res.Errors)
+		t.Fatalf("index committed SpecsCore file: %+v", res.Errors)
 	}
 	if err := idx.MarkCurrentGitHead(); err != nil {
 		t.Fatalf("mark refreshed git head: %v", err)
@@ -774,7 +774,7 @@ status: Draft
 `)
 	changes = idx.GetChangedFiles()
 	if !slices.Contains(changes.Modified, "spec/features/checkout/README.md") || !slices.Contains(changes.Added, "spec/features/returns/README.md") {
-		t.Fatalf("dirty SpecScore changes = %+v", changes)
+		t.Fatalf("dirty SpecsCore changes = %+v", changes)
 	}
 }
 

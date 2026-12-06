@@ -5,7 +5,7 @@ status: Implementing
 
 # Feature: Test-writing context bundle
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/test-context?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/test-context?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/test-context?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/test-context?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/test-context?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/test-context?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/test-context?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/test-context?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 

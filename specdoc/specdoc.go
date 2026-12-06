@@ -1,5 +1,5 @@
 // Package specdoc is a thin codegrapher-owned adapter over the specscore-cli
-// artifact parsers (github.com/specscore/specscore-cli). It turns a SpecScore
+// artifact parsers (github.com/specscore/specscore-cli). It turns a SpecsCore
 // artifact file (Feature, Idea, or Plan) into a single normalized Doc that
 // codegrapher's extractor consumes.
 //
@@ -21,7 +21,7 @@ import (
 	"github.com/specscore/specscore-cli/pkg/plan"
 )
 
-// Kind is the SpecScore artifact kind.
+// Kind is the SpecsCore artifact kind.
 type Kind string
 
 const (
@@ -37,7 +37,7 @@ const (
 	formatPlan    = "https://specscore.md/plan-specification"
 )
 
-// Doc is the normalized, kind-agnostic view of a SpecScore artifact that
+// Doc is the normalized, kind-agnostic view of a SpecsCore artifact that
 // codegrapher's extractor consumes. Fields not reachable through specscore-cli's
 // exported API for a given kind are left zero.
 type Doc struct {
@@ -71,7 +71,7 @@ type Ref struct {
 	Target string
 }
 
-// Parse reads a SpecScore artifact file, classifies it by its frontmatter
+// Parse reads a SpecsCore artifact file, classifies it by its frontmatter
 // `format:` value, dispatches to the matching specscore-cli parser, and maps
 // the result into a normalized Doc.
 func Parse(path string) (*Doc, error) {

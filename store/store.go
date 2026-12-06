@@ -575,7 +575,7 @@ var migrations = []migration{
 		CREATE INDEX IF NOT EXISTS idx_node_coverage_hash ON node_coverage(content_hash);`},
 	{7, "Add nodes.metadata — structured language-specific attributes (SQLite .db schema details)",
 		`ALTER TABLE nodes ADD COLUMN metadata TEXT;`},
-	{8, "Add cross-scope SpecScore trace projection", `
+	{8, "Add cross-scope SpecsCore trace projection", `
 		CREATE TABLE IF NOT EXISTS trace_nodes (
 			id TEXT PRIMARY KEY,
 			kind TEXT NOT NULL,

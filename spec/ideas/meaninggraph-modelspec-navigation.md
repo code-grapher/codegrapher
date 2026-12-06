@@ -48,7 +48,7 @@ End-to-end typed declaration indexing, semantic search, bidirectional bindings, 
 | Might-be-true | Registry entries are indexed on the public provider | Real public viewer checks after deployment |
 
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** Typed MeaningGraph and ModelSpec navigation.
 - **Existing Features affected:** Index freshness, repository browser, source traceability.

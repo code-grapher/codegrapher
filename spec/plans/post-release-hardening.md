@@ -14,7 +14,7 @@ status: Approved
 ## Summary
 
 Harden read-side freshness after the daemon release, close the known `node`
-regressions, and reconcile shipped SpecScore lifecycle state against executable
+regressions, and reconcile shipped SpecsCore lifecycle state against executable
 evidence.
 
 ## Approach
@@ -46,7 +46,7 @@ against an evidence matrix so this plan does not claim unrelated acceptance.
 **Verifies:** automatic-index-freshness#ac:unrelated-nonfatal-candidates-do-not-block-read, automatic-index-freshness#ac:read-command-refuses-foreign-worktree-index
 **Status:** planning
 
-Cover directory candidates, oversized SQLite warnings, malformed SpecScore
+Cover directory candidates, oversized SQLite warnings, malformed SpecsCore
 warnings, and path-bearing fatal diagnostics at the indexer boundary. Add one
 bounded CLI integration test that retrieves a real symbol through the combined
 candidate set, plus foreign-worktree refusal and exact initialization.
@@ -109,7 +109,7 @@ The matrix below is the status basis; each named test carries the corresponding
 | Automatic index freshness | foreign-worktree read refusal and exact initialization | `TestNodeRefusesForeignWorktreeIndexAndInitCreatesLocalIndex` |
 | Automatic index freshness | worktree-local read and initialization | `TestNodeRefusesForeignWorktreeIndexAndInitCreatesLocalIndex` |
 | Sync initialization on demand | first update initializes/increments; default does not create policy | `TestSyncInitInitializesThenUsesIncrementalReconciliation`, `TestSyncWithoutInitStillRefusesUninitializedRepository` |
-| SpecScore Source Traceability | canonical target; sync refresh; non-test rejection | `TestBuildAttachesTypedLinksAndRejectsNonExecutableVerification`, `TestSyncRefreshesCanonicalSpecScoreTrace` |
+| SpecsCore Source Traceability | canonical target; sync refresh; non-test rejection | `TestBuildAttachesTypedLinksAndRejectsNonExecutableVerification`, `TestSyncRefreshesCanonicalSpecsCoreTrace` |
 
 No acceptance criterion in these three Features remains without executable
 evidence. Their lifecycle statuses can therefore be reconciled after the final

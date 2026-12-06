@@ -1,6 +1,6 @@
 # Spec Document Reviewer Prompt Template
 
-**Status:** Adapted from `obra/superpowers/skills/brainstorming/spec-document-reviewer-prompt.md` for SpecScore Feature artifacts.
+**Status:** Adapted from `obra/superpowers/skills/brainstorming/spec-document-reviewer-prompt.md` for SpecsCore Feature artifacts.
 
 Use this template when dispatching a spec document reviewer subagent from `specstudio:specify`. Purpose: verify the Feature is complete, consistent, and ready for `writing-plans`.
 
@@ -10,9 +10,9 @@ Use this template when dispatching a spec document reviewer subagent from `specs
 
 ```
 Agent tool (subagent_type: general-purpose):
-  description: "Review SpecScore Feature"
+  description: "Review SpecsCore Feature"
   prompt: |
-    You are a SpecScore Feature reviewer. Verify the Feature at
+    You are a SpecsCore Feature reviewer. Verify the Feature at
     <FEATURE_DIR> is complete and ready for writing-plans.
 
     **Feature directory:** spec/features/<slug>/

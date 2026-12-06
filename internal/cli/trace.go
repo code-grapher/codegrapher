@@ -22,7 +22,7 @@ func newTraceCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "trace <spec-reference>",
-		Short: "Show accepted SpecScore source links for a feature, REQ, AC, or scenario",
+		Short: "Show accepted SpecsCore source links for a feature, REQ, AC, or scenario",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			projectPath := root
@@ -61,7 +61,7 @@ func newTraceCmd() *cobra.Command {
 	return cmd
 }
 
-// splitTraceStores separates the SpecScore trace projection from the source
+// splitTraceStores separates the SpecsCore trace projection from the source
 // stores. The command is read-only, so a missing or never-built projection is
 // reported instead of built on demand.
 func splitTraceStores(stores map[scope.Scope]*store.Store) (*store.Store, []*store.Store, error) {

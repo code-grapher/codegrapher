@@ -2,7 +2,7 @@ package store
 
 import "database/sql"
 
-// TraceNode is a normalized SpecScore node or an attached code symbol. The
+// TraceNode is a normalized SpecsCore node or an attached code symbol. The
 // trace projection has its own node identity because links cross graph scopes.
 type TraceNode struct {
 	ID          string

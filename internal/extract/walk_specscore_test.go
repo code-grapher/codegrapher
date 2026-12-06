@@ -7,8 +7,8 @@ import (
 	"github.com/specscore/codegrapher/model"
 )
 
-// extractSpecScore parses the artifact bytes via the specdoc adapter. These
-// tests point at the repo's own real SpecScore artifacts (relative to the
+// extractSpecsCore parses the artifact bytes via the specdoc adapter. These
+// tests point at the repo's own real SpecsCore artifacts (relative to the
 // internal/extract package dir): the logical path drives slug derivation and the
 // read-back content is the parsed body.
 const (
@@ -56,14 +56,14 @@ func ssContainsEdge(edges []model.Edge, source, target string) bool {
 	return false
 }
 
-func TestExtractSpecScorePlan(t *testing.T) {
-	res, err := ExtractFile(planFixture, ssRead(t, planFixture), model.LangSpecScore)
+func TestExtractSpecsCorePlan(t *testing.T) {
+	res, err := ExtractFile(planFixture, ssRead(t, planFixture), model.LangSpecsCore)
 	if err != nil {
 		t.Fatalf("ExtractFile: %v", err)
 	}
 
 	file := ssFindNode(res.Nodes, model.KindFile)
-	if file == nil || file.Language != model.LangSpecScore {
+	if file == nil || file.Language != model.LangSpecsCore {
 		t.Fatalf("missing/incorrect file node: %+v", file)
 	}
 
@@ -119,8 +119,8 @@ func TestExtractSpecScorePlan(t *testing.T) {
 	}
 }
 
-func TestExtractSpecScoreIdea(t *testing.T) {
-	res, err := ExtractFile(ideaFixture, ssRead(t, ideaFixture), model.LangSpecScore)
+func TestExtractSpecsCoreIdea(t *testing.T) {
+	res, err := ExtractFile(ideaFixture, ssRead(t, ideaFixture), model.LangSpecsCore)
 	if err != nil {
 		t.Fatalf("ExtractFile: %v", err)
 	}
@@ -141,8 +141,8 @@ func TestExtractSpecScoreIdea(t *testing.T) {
 	}
 }
 
-func TestExtractSpecScoreFeature(t *testing.T) {
-	res, err := ExtractFile(featureFixture, ssRead(t, featureFixture), model.LangSpecScore)
+func TestExtractSpecsCoreFeature(t *testing.T) {
+	res, err := ExtractFile(featureFixture, ssRead(t, featureFixture), model.LangSpecsCore)
 	if err != nil {
 		t.Fatalf("ExtractFile: %v", err)
 	}
@@ -171,10 +171,10 @@ func TestExtractSpecScoreFeature(t *testing.T) {
 	}
 }
 
-func TestExtractSpecScoreParseError(t *testing.T) {
+func TestExtractSpecsCoreParseError(t *testing.T) {
 	// A non-existent path makes specdoc.Parse fail; the extractor should record
 	// a warning and leave only the file node.
-	res, err := ExtractFile("spec/does-not-exist.md", nil, model.LangSpecScore)
+	res, err := ExtractFile("spec/does-not-exist.md", nil, model.LangSpecsCore)
 	if err != nil {
 		t.Fatalf("ExtractFile: %v", err)
 	}

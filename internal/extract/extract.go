@@ -551,9 +551,9 @@ func ExtractFile(path string, content []byte, lang model.Language) (model.Extrac
 	case model.LangSQLite:
 		// Opens the database by path (read-only); the content slice is ignored.
 		e.extractSQLite()
-	case model.LangSpecScore:
+	case model.LangSpecsCore:
 		// Parses the artifact bytes via the specdoc adapter (CWD-independent).
-		e.extractSpecScore(content)
+		e.extractSpecsCore(content)
 	}
 
 	// For Go files, also run the framework route extractor.

@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: WB Fleet Integration
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/wb-fleet-integration?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/wb-fleet-integration?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/wb-fleet-integration?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/wb-fleet-integration?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/wb-fleet-integration?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/wb-fleet-integration?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/wb-fleet-integration?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/wb-fleet-integration?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 

@@ -117,7 +117,7 @@ watcher/daemon lifecycle regressions.
 **Status:** complete
 
 Run focused tests, the required Go/CGO gates once, contract drift verification,
-SpecScore lint, and an independent adversarial review of the exact diff. Resolve
+SpecsCore lint, and an independent adversarial review of the exact diff. Resolve
 every finding, land via WB, verify the exact remote receipt and release revision,
 upgrade the Homebrew-managed binary, and run the installed daemon/browser API
 journey before reporting the consumer integration contract and still-pending

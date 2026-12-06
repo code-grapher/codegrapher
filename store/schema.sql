@@ -190,7 +190,7 @@ CREATE TABLE IF NOT EXISTS node_coverage (
 );
 CREATE INDEX IF NOT EXISTS idx_node_coverage_hash ON node_coverage(content_hash);
 
--- SpecScore trace projection (schema v8). These tables intentionally do not
+-- SpecsCore trace projection (schema v8). These tables intentionally do not
 -- use the per-scope nodes/edges tables: trace links may cross language scopes.
 CREATE TABLE IF NOT EXISTS trace_nodes (
     id              TEXT PRIMARY KEY,

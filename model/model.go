@@ -43,7 +43,7 @@ const (
 	KindTrigger    NodeKind = "trigger"
 	KindConstraint NodeKind = "constraint"
 
-	// SpecScore-native kinds, emitted by SpecScore artifact extraction.
+	// SpecsCore-native kinds, emitted by SpecsCore artifact extraction.
 	KindFeature             NodeKind = "feature"
 	KindIdea                NodeKind = "idea"
 	KindPlan                NodeKind = "plan"
@@ -97,7 +97,7 @@ const (
 	EdgeReplaces     EdgeKind = "replaces"
 	EdgeExcludes     EdgeKind = "excludes"
 
-	// SpecScore-native edge kinds, emitted by SpecScore artifact extraction.
+	// SpecsCore-native edge kinds, emitted by SpecsCore artifact extraction.
 	EdgePromotesTo       EdgeKind = "promotes_to"
 	EdgeSupersedes       EdgeKind = "supersedes"
 	EdgeDependsOn        EdgeKind = "depends_on"
@@ -145,7 +145,8 @@ const (
 	LangPowerShell   Language = "powershell"
 	LangSql          Language = "sql"
 	LangSQLite       Language = "sqlite"
-	LangSpecScore    Language = "specscore"
+	LangSpecsCore    Language = "specscore"
+	LangSpecScore    Language = LangSpecsCore // Legacy alias retained during BR1 migration.
 	LangGoMod        Language = "go.mod"
 	LangPackageJSON  Language = "package.json"
 	LangNode         Language = "node"

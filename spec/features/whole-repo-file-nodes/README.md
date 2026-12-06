@@ -5,7 +5,7 @@ status: Stable
 
 # Feature: Whole-repo file-node indexing
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/whole-repo-file-nodes?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/whole-repo-file-nodes?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/whole-repo-file-nodes?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/whole-repo-file-nodes?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/whole-repo-file-nodes?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/whole-repo-file-nodes?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/whole-repo-file-nodes?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/whole-repo-file-nodes?op=request-change) |
 **Status:** Stable
 **Source Ideas:** index-all-non-gitignored-files-as-file-level-nodes-even
 **Grade:** A
@@ -28,8 +28,8 @@ This blocks whole-repo completeness (the graph cannot reflect files we don't
 parse) and leaves cross-file references to unparsed files with nowhere to resolve.
 
 Note for implementation: admission today is actually `IsSourceFile(rel) ||
-isSpecScoreArtifact(rootDir, rel)` at two call sites (`indexer/scan.go:251` and
-`:438`); the broadening to all files must preserve the SpecScore-artifact path and
+isSpecsCoreArtifact(rootDir, rel)` at two call sites (`indexer/scan.go:251` and
+`:438`); the broadening to all files must preserve the SpecsCore-artifact path and
 update both sites (plus the watch predicate) so nothing regresses.
 
 ## Behavior

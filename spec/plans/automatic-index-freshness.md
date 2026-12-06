@@ -111,9 +111,9 @@ mode and leave platform/event permutations to unit tests.
 **Status:** complete
 
 Run focused tests during implementation, the repository's required Go gates
-once, SpecScore lint, and an independent adversarial review of spec, plan,
+once, SpecsCore lint, and an independent adversarial review of spec, plan,
 implementation, and tests. Fix or explicitly record every finding, then use
-SpecScore lifecycle commands to derive the implemented plan/feature state.
+SpecsCore lifecycle commands to derive the implemented plan/feature state.
 
 Evidence: `go vet ./...`, `CGO_ENABLED=0 go build ./...`,
 `CGO_ENABLED=0 go test -count=1 ./...`, focused race tests, and an independent
