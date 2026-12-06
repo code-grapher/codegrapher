@@ -479,7 +479,7 @@ func hashFile(path string) (string, error) {
 }
 
 // removeFileFromOtherStores completes a successful scope transition. A path
-// may move from unknown to content-detected SpecScore (or back); leaving its
+// may move from unknown to content-detected SpecsCore (or back); leaving its
 // old file node behind would make every freshness pass rediscover it.
 func (idx *Indexer) removeFileFromOtherStores(path string, keep *store.Store) error {
 	for _, s := range idx.Stores() {
@@ -522,7 +522,7 @@ func extractOne(rootDir, relPath string) extractJob {
 
 	// The size cap only guards parsing of recognized languages. A file whose
 	// extension is unrecognized can still be a content-detected language (only
-	// SpecScore .md artifacts qualify), so the cap is bypassed solely for the
+	// SpecsCore .md artifacts qualify), so the cap is bypassed solely for the
 	// pure-unknown case — a large binary then gets a bare file-level node with
 	// no parse. Recognized-by-extension files keep the cap as before.
 	pathLang := extract.DetectLanguage(relPath)

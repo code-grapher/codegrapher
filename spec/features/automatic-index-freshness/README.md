@@ -5,7 +5,7 @@ status: Stable
 
 # Feature: Automatic index freshness
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/automatic-index-freshness?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/automatic-index-freshness?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/automatic-index-freshness?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/automatic-index-freshness?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/automatic-index-freshness?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/automatic-index-freshness?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/automatic-index-freshness?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/automatic-index-freshness?op=request-change) |
 **Status:** Stable
 **Source Ideas:** automatic-index-freshness
 
@@ -34,7 +34,7 @@ state; the Behavior and Phased delivery sections remain the normative contract.
 - `Indexer.Sync` is the canonical incremental reconciler. It scans current
   candidates, uses size and mtime as a cheap prefilter, confirms changes by
   content hash, removes missing files, re-extracts changed files, resolves
-  cross-file edges, refreshes SpecScore trace data, and runs maintenance only
+  cross-file edges, refreshes SpecsCore trace data, and runs maintenance only
   after a material change. A scanner-version mismatch escalates to full reindex.
 - `Indexer.SyncFiles` is the cheaper path-aware form used by Git hooks and now
   by the watcher. It always hashes the supplied candidates, handles additions,
@@ -170,7 +170,7 @@ reading it as source. A directory hint MUST never be read as a file. If that
 path was previously an indexed file, its stale record and nodes MUST be removed;
 admitted files already beneath a newly populated directory MUST be reconciled
 before the candidate generation can stamp the index revision. A policy-skipped
-oversized source file or a SpecScore-shaped document that yields only a warning
+oversized source file or a SpecsCore-shaped document that yields only a warning
 MUST update its file record without preventing an unrelated, verified symbol
 from being returned. Errors that can make graph identity or source ranges
 unsafe remain fatal, keep the index revision unstamped, and MUST name the
@@ -477,7 +477,7 @@ can clear it only after success.
 
 **Given** an initialized repository with a valid requested symbol and freshness
 candidates that include a directory, an oversized SQLite fixture, or a
-SpecScore index document that produces a parse warning
+SpecsCore index document that produces a parse warning
 
 **When** an agent runs `codegrapher node <symbol> --source`
 

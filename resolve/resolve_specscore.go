@@ -8,34 +8,34 @@ import (
 	"github.com/specscore/codegrapher/store"
 )
 
-// specScoreIndex maps the things a raw SpecScore cross-reference target can name
+// specsCoreIndex maps the things a raw SpecsCore cross-reference target can name
 // to the artifact node it should resolve to. An artifact node's Name is its slug
 // and its FilePath is the artifact file; relative-link references resolve through
 // the file-path / directory keys.
-type specScoreIndex struct {
+type specsCoreIndex struct {
 	bySlug map[string]model.Node // artifact slug → node
 	byPath map[string]model.Node // repo-relative artifact file path → node
 	byDir  map[string]model.Node // directory containing the artifact file → node
 }
 
-// resolveSpecScoreRef resolves one SpecScore cross-reference into an edge.
+// resolveSpecsCoreRef resolves one SpecsCore cross-reference into an edge.
 //
-// SpecScore references are discriminated by ref.Language == model.LangSpecScore
+// SpecsCore references are discriminated by ref.Language == model.LangSpecsCore
 // (the extractor stamps every artifact ref with that language). The raw target
 // (ref.ReferenceName) is whatever the artifact wrote: a bare slug, an
 // `idea:`/`feature:`/`plan:`-prefixed slug, or a relative markdown link
 // (e.g. `../plan/README.md`, `./feature.entity.md`). We normalize it and look it
-// up in an index of SpecScore artifact nodes (kinds feature/idea/plan) built once
+// up in an index of SpecsCore artifact nodes (kinds feature/idea/plan) built once
 // per Resolve pass and cached on cache.
 //
 // Single-repo only: a target not present in this repo's index leaves the
 // reference unresolved (no edge, no invented node), matching every other
 // resolver's miss behavior. Within-doc plan task-number deps (e.g. "2") are not
 // artifact references and simply miss.
-func resolveSpecScoreRef(ref model.UnresolvedReference, s *store.Store, cache *specScoreIndex) *model.Edge {
+func resolveSpecsCoreRef(ref model.UnresolvedReference, s *store.Store, cache *specsCoreIndex) *model.Edge {
 	idx := cache
 	if idx.bySlug == nil {
-		*idx = buildSpecScoreIndex(s)
+		*idx = buildSpecsCoreIndex(s)
 	}
 
 	target, ok := idx.lookup(ref.ReferenceName, ref.FilePath)
@@ -56,11 +56,11 @@ func resolveSpecScoreRef(ref model.UnresolvedReference, s *store.Store, cache *s
 	}
 }
 
-// buildSpecScoreIndex scans all nodes once and indexes the SpecScore artifact
+// buildSpecsCoreIndex scans all nodes once and indexes the SpecsCore artifact
 // nodes (feature/idea/plan) by slug, by repo-relative file path, and by the
 // directory that contains them.
-func buildSpecScoreIndex(s *store.Store) specScoreIndex {
-	idx := specScoreIndex{
+func buildSpecsCoreIndex(s *store.Store) specsCoreIndex {
+	idx := specsCoreIndex{
 		bySlug: map[string]model.Node{},
 		byPath: map[string]model.Node{},
 		byDir:  map[string]model.Node{},
@@ -70,7 +70,7 @@ func buildSpecScoreIndex(s *store.Store) specScoreIndex {
 		return idx
 	}
 	for _, n := range nodes {
-		if n.Language != model.LangSpecScore {
+		if n.Language != model.LangSpecsCore {
 			continue
 		}
 		if n.Kind != model.KindFeature && n.Kind != model.KindIdea && n.Kind != model.KindPlan {
@@ -91,7 +91,7 @@ func buildSpecScoreIndex(s *store.Store) specScoreIndex {
 // lookup resolves a raw target written in the artifact at fromPath to an artifact
 // node. It tries a relative-link interpretation first (when the target looks like
 // a path), then a bare-slug interpretation.
-func (idx specScoreIndex) lookup(rawTarget, fromPath string) (model.Node, bool) {
+func (idx specsCoreIndex) lookup(rawTarget, fromPath string) (model.Node, bool) {
 	target := strings.TrimSpace(rawTarget)
 	if target == "" {
 		return model.Node{}, false

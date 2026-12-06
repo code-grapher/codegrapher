@@ -382,7 +382,7 @@ func inDataDir(relPath string) bool {
 // ScanDirectory returns every non-gitignored file under rootDir. Admission is
 // decoupled from language detection: every file that .gitignore filtering keeps
 // is indexed. Recognized languages get full symbol extraction; unknown-language
-// files (including SpecScore artifacts and binaries) become bare file-level
+// files (including SpecsCore artifacts and binaries) become bare file-level
 // nodes rather than vanishing.
 func ScanDirectory(rootDir string) []string {
 	files := gitVisibleFiles(rootDir)

@@ -21,7 +21,7 @@ files in recognized source languages. Touches the indexer scan/index path
 
 Three linear tasks. First split admission from language detection so every
 non-gitignored file becomes an indexing candidate (preserving `.gitignore`
-exclusion and the existing `isSpecScoreArtifact` OR-clause at both call sites and
+exclusion and the existing `isSpecsCoreArtifact` OR-clause at both call sites and
 the watch predicate). Then emit a bare file-level node for admitted files whose
 language is `LangUnknown` — path/size/mtime/hash, `Language = unknown`, no
 tree-sitter parse, no symbol nodes — while leaving the recognized-language path
@@ -41,7 +41,7 @@ Change the candidate-admission predicate so `ScanDirectory` admits every
 non-gitignored file, decoupled from `DetectLanguage`. Update both call sites
 (`indexer/scan.go:251` and `:438`) and the watch predicate
 (`defaultIsSourceFile` in `watch/watcher.go`), preserving `.gitignore` exclusion
-and the existing `isSpecScoreArtifact` OR-clause. Add a test asserting a
+and the existing `isSpecsCoreArtifact` OR-clause. Add a test asserting a
 gitignored file still produces no node while a tracked file is admitted.
 
 ### Task 2: Emit a bare file-level node for unknown-language files

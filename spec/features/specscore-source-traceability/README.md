@@ -3,20 +3,20 @@ format: https://specscore.md/feature-specification
 status: Stable
 ---
 
-# Feature: SpecScore Source Traceability
+# Feature: SpecsCore Source Traceability
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/specscore-source-traceability?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/specscore-source-traceability?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/specscore-source-traceability?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/specscore-source-traceability?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/specscore-source-traceability?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/specscore-source-traceability?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/specscore-source-traceability?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/specscore-source-traceability?op=request-change) |
 **Status:** Stable
 **Source Ideas:** —
 
 ## Summary
 
-Connect accepted SpecScore source directives to canonical Feature, REQ, AC, and scenario nodes.
+Connect accepted SpecsCore source directives to canonical Feature, REQ, AC, and scenario nodes.
 
 ## Problem
 
-SpecScore source directives use canonical resource paths such as
-`spec/features/checkout#req:totals`, while SpecScore's provider records use a
+SpecsCore source directives use canonical resource paths such as
+`spec/features/checkout#req:totals`, while SpecsCore's provider records use a
 feature-local ID such as `checkout#req:totals`. If CodeGrapher stores those as
 different identities, the same live REQ or AC appears twice: one indexed node
 with no source links and one unresolved node carrying the links. Queries then
@@ -30,9 +30,9 @@ location, and status.
 #### REQ: canonical-feature-target-identity
 
 CodeGrapher MUST normalize Feature, REQ, AC, and scenario provider records to
-the same `spec/features/<feature-id>` identity produced by the shared SpecScore
+the same `spec/features/<feature-id>` identity produced by the shared SpecsCore
 source-reference parser. `feature/<id>`, `spec/features/<id>`, short provider
-IDs, and canonical SpecScore URLs MUST converge on one target node. A live
+IDs, and canonical SpecsCore URLs MUST converge on one target node. A live
 target MUST NOT be represented by a second `unresolved` node.
 
 ### Incremental projection refresh
@@ -40,7 +40,7 @@ target MUST NOT be represented by a second `unresolved` node.
 #### REQ: sync-refreshes-specscore-trace
 
 `codegrapher sync` and explicit changed-file sync MUST rebuild the cross-scope
-trace projection after a SpecScore artifact or source directive changes. The
+trace projection after a SpecsCore artifact or source directive changes. The
 projection MUST attach accepted `implements`, `verifies`, and `references`
 edges to the canonical live target at the current working-tree content.
 

@@ -11,7 +11,7 @@ import (
 	"github.com/specscore/codegrapher/store"
 )
 
-// TestSpecScoreResolution builds a small SpecScore spec tree whose artifacts
+// TestSpecsCoreResolution builds a small SpecsCore spec tree whose artifacts
 // cross-reference each other, runs extraction + resolve, and asserts the
 // resulting promotes_to / depends_on / references edges land between the right
 // artifact nodes — and that an unresolvable target produces no edge.
@@ -23,7 +23,7 @@ import (
 //   - idea Related Ideas via a relative markdown link → references edge
 //     (relative-path target resolved against the source artifact's directory)
 //   - idea Promotes To a slug that does not exist in the repo → no edge
-func TestSpecScoreResolution(t *testing.T) {
+func TestSpecsCoreResolution(t *testing.T) {
 	dir := t.TempDir()
 
 	// spec/features/checkout/README.md — a feature (slug = "checkout").
@@ -87,7 +87,7 @@ status: Approved
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
 		}
-		res, err := extract.ExtractFile(path, content, model.LangSpecScore)
+		res, err := extract.ExtractFile(path, content, model.LangSpecsCore)
 		if err != nil {
 			t.Fatalf("extract %s: %v", path, err)
 		}

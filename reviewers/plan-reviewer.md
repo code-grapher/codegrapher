@@ -1,6 +1,6 @@
 # Plan Document Reviewer Prompt Template
 
-**Status:** Adapted from `skills/specify/references/reviewer-prompt.md` for SpecScore Plan artifacts.
+**Status:** Adapted from `skills/specify/references/reviewer-prompt.md` for SpecsCore Plan artifacts.
 
 Use this template when dispatching a plan-document reviewer subagent from `specstudio:plan`. Purpose: verify the Plan is structurally and semantically ready for user review and downstream `specstudio:implement`.
 
@@ -10,9 +10,9 @@ Use this template when dispatching a plan-document reviewer subagent from `specs
 
 ```
 Agent tool (subagent_type: general-purpose):
-  description: "Review SpecScore Plan"
+  description: "Review SpecsCore Plan"
   prompt: |
-    You are a SpecScore Plan reviewer. Verify the Plan at <PLAN_FILE>
+    You are a SpecsCore Plan reviewer. Verify the Plan at <PLAN_FILE>
     is complete and ready for specstudio:implement.
 
     **Plan file:** spec/plans/<slug>.md

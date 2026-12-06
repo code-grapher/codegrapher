@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-func TestSpecScoreKindsExist(t *testing.T) {
-	if LangSpecScore != "specscore" {
-		t.Errorf("LangSpecScore = %q", LangSpecScore)
+func TestSpecsCoreKindsExist(t *testing.T) {
+	if LangSpecsCore != "specscore" {
+		t.Errorf("LangSpecsCore = %q", LangSpecsCore)
 	}
 
 	nodeKinds := map[NodeKind]string{

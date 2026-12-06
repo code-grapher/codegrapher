@@ -64,7 +64,7 @@ Ship codegrapher watch for the current repository/worktree with startup reconcil
 | Might-be-true | Commit-addressed graph reuse will materially reduce worktree startup time. | Measure same-HEAD worktree initialization before selecting a reuse design. |
 
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** `automatic-index-freshness`
 - **Existing Features affected:** `wb-fleet-integration` benefits from later

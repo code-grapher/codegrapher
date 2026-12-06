@@ -55,7 +55,7 @@ Audit daemon and browser architecture; expose authenticated status/repository/tr
 | Might-be-true | Current symbol, graph, and search models can be serialized with only bounded transport DTOs. | Map existing query APIs to the browser's actual payload needs before defining endpoints. |
 
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** live-daemon-api, live-daemon-browser-provider
 - **Existing Features affected:** automatic-index-freshness, GitHub repository browser

@@ -55,7 +55,7 @@ A timeboxed change that splits candidate admission from language detection in `S
 | Might-be-true | Bare file nodes with no symbols carry real downstream value for reference resolution. | Check whether any current resolver wants to point at unparsed files; defer until resolution wiring is designed. |
 
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** likely one — "Whole-repo file-node indexing" (Go).
 - **Existing Features affected:** indexer scan/sync, the watch-path source-file predicate, and essentially all self-goldens.

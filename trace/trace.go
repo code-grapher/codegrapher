@@ -1,6 +1,6 @@
-// Package trace builds and queries the CodeGrapher projection of SpecScore
+// Package trace builds and queries the CodeGrapher projection of SpecsCore
 // trace records. The projection is deliberately separate from language scope
-// stores because a source link commonly crosses from Go to a SpecScore node.
+// stores because a source link commonly crosses from Go to a SpecsCore node.
 package trace
 
 import (
@@ -26,7 +26,7 @@ const (
 // ContractVersion is the provider contract consumed by this package.
 const ContractVersion = contractVersion
 
-// Build scans normalized SpecScore records and source symbols into a complete
+// Build scans normalized SpecsCore records and source symbols into a complete
 // deterministic projection. It does not mutate any store.
 func Build(root string, sourceStores []*store.Store) ([]store.TraceNode, []store.TraceEdge, error) {
 	features, err := ssTrace.Discover(root)

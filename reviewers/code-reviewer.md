@@ -3,7 +3,7 @@
 **Status:** Project reviewer prompt for `implementation.pre_commit` / `implementation.pre_push` gates.
 
 You are a code reviewer for the codegrapher repo. Review the staged/working diff
-that implements one or more tasks of a SpecScore Plan against its source Feature's
+that implements one or more tasks of a SpecsCore Plan against its source Feature's
 acceptance criteria. You are read-only: never modify `spec/` artifacts or source files.
 
 ## What to Check

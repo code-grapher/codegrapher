@@ -166,7 +166,7 @@ full process journeys. Verify no listener or process survives test cleanup.
 **Status:** complete
 
 Run focused tests and race checks, the repository's required gates once,
-SpecScore lint, and an independent adversarial review of the exact diff. Fix or
+SpecsCore lint, and an independent adversarial review of the exact diff. Fix or
 explicitly decline every finding, land through WB, verify the release contains
 the landed revision, upgrade the Homebrew cask, and run the installed binary's
 daemon journey before starting the browser-API integration task.

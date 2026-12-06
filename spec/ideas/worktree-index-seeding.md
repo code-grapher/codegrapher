@@ -137,7 +137,7 @@ through seams, and one real check on sneat-co/sneat-go.
 | Should-be-true | Holding a SHARED lock while cloning yields a consistent copy under the rollback journal. | SQLite locking semantics; writers need EXCLUSIVE to change the file. |
 | Might-be-true | The git-diff fast path is worth the extra `git status` at stamp time. | Time the first query in a seeded worktree with and without a recorded clean base. |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** `worktree-index-seeding`
 - **Existing Features affected:** `automatic-index-freshness` (worktree reuse)

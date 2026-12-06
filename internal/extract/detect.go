@@ -136,32 +136,32 @@ func DetectLanguageContent(path string, content []byte) model.Language {
 		}
 		return model.LangUnknown
 	}
-	// SpecScore artifacts are Markdown under a spec/ tree with a specscore
+	// SpecsCore artifacts are Markdown under a spec/ tree with a specscore
 	// `format:` frontmatter key. They take precedence over the path-only
 	// classification (plain Markdown is LangUnknown).
-	if DetectSpecScore(path, content) {
-		return model.LangSpecScore
+	if DetectSpecsCore(path, content) {
+		return model.LangSpecsCore
 	}
 	return DetectLanguage(path)
 }
 
-// specScoreFormat matches a leading-frontmatter `format:` value that identifies
-// a SpecScore artifact: `https://specscore.md/<kind>-specification`.
-var specScoreFormat = regexp.MustCompile(`^https://specscore\.md/[^\s]+-specification$`)
+// specsCoreFormat matches a leading-frontmatter `format:` value that identifies
+// a SpecsCore artifact: `https://specscore.md/<kind>-specification`.
+var specsCoreFormat = regexp.MustCompile(`^https://specscore\.md/[^\s]+-specification$`)
 
-// DetectSpecScore reports whether the file at filePath is a SpecScore artifact:
+// DetectSpecsCore reports whether the file at filePath is a SpecsCore artifact:
 // a `.md`/`README.md` file located under a `spec/` path segment whose leading
 // YAML frontmatter (delimited by `---` … `---` at the very top) carries a
 // `format:` key whose value is `https://specscore.md/<kind>-specification`.
 // Only the leading frontmatter block is scanned, not the whole file.
-func DetectSpecScore(filePath string, content []byte) bool {
+func DetectSpecsCore(filePath string, content []byte) bool {
 	if strings.ToLower(filepath.Ext(filePath)) != ".md" {
 		return false
 	}
 	if !hasSpecSegment(filePath) {
 		return false
 	}
-	return frontmatterHasSpecScoreFormat(content)
+	return frontmatterHasSpecsCoreFormat(content)
 }
 
 // hasSpecSegment reports whether filePath contains a `spec` path segment.
@@ -169,9 +169,9 @@ func hasSpecSegment(filePath string) bool {
 	return slices.Contains(strings.Split(filepath.ToSlash(filePath), "/"), "spec")
 }
 
-// frontmatterHasSpecScoreFormat scans only the leading YAML frontmatter block
-// (`---` … `---` at the very top) for a `format:` key with a SpecScore value.
-func frontmatterHasSpecScoreFormat(content []byte) bool {
+// frontmatterHasSpecsCoreFormat scans only the leading YAML frontmatter block
+// (`---` … `---` at the very top) for a `format:` key with a SpecsCore value.
+func frontmatterHasSpecsCoreFormat(content []byte) bool {
 	s := string(content)
 	if !strings.HasPrefix(s, "---\n") && !strings.HasPrefix(s, "---\r\n") {
 		return false
@@ -187,7 +187,7 @@ func frontmatterHasSpecScoreFormat(content []byte) bool {
 		if !ok || strings.TrimSpace(key) != "format" {
 			continue
 		}
-		return specScoreFormat.MatchString(strings.TrimSpace(val))
+		return specsCoreFormat.MatchString(strings.TrimSpace(val))
 	}
 	return false
 }
