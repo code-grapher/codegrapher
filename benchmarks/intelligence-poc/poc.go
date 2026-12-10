@@ -3,6 +3,8 @@
 package poc
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -88,14 +90,17 @@ type TaskBenchmarkResult struct {
 
 // InvalidationResult verifies dependency-aware cache invalidation on real code.
 type InvalidationResult struct {
-	TargetSymbol         string  `json:"targetSymbol"`
-	TargetFile           string  `json:"targetFile"`
-	UpstreamDepFile      string  `json:"upstreamDepFile"`
-	UnrelatedSymbol      string  `json:"unrelatedSymbol"`
-	DependentInvalidated bool    `json:"dependentInvalidated"`
-	DigestChanged        bool    `json:"digestChanged"`
-	UnrelatedRemainedHit bool    `json:"unrelatedRemainedHit"`
-	InvalidationAccuracy float64 `json:"invalidationAccuracy"`
+	TargetSymbol          string  `json:"targetSymbol"`
+	TargetFile            string  `json:"targetFile"`
+	UpstreamDepFile       string  `json:"upstreamDepFile"`
+	UnrelatedSymbol       string  `json:"unrelatedSymbol"`
+	DependentInvalidated  bool    `json:"dependentInvalidated"`
+	DigestChanged         bool    `json:"digestChanged"`
+	UnrelatedRemainedHit  bool    `json:"unrelatedRemainedHit"`
+	NewCallerInvalidated  bool    `json:"newCallerInvalidated"`
+	NewCallerUnrelatedHit bool    `json:"newCallerUnrelatedHit"`
+	CrossWorktreeHit      bool    `json:"crossWorktreeHit"`
+	InvalidationAccuracy  float64 `json:"invalidationAccuracy"`
 }
 
 // SemanticSuiteExpectation mirrors corpus/<case>/expected.json.
@@ -741,13 +746,15 @@ func verifyRealInvalidation(tmpDir string, stores []*store.Store, primarySym, fa
 	}
 
 	// Mutate upstreamFile on disk without touching b1.Symbol.FilePath.
+	var origBytes []byte
 	if upstreamFile != "" {
 		full := filepath.Join(tmpDir, filepath.FromSlash(upstreamFile))
 		orig, err := os.ReadFile(full)
 		if err != nil {
 			return InvalidationResult{}, err
 		}
-		if err := os.WriteFile(full, append(orig, []byte("\n// poc dependency change\n")...), 0o644); err != nil {
+		origBytes = orig
+		if err := os.WriteFile(full, append(append([]byte(nil), orig...), []byte("\n// poc dependency change\n")...), 0o644); err != nil {
 			return InvalidationResult{}, err
 		}
 	}
@@ -768,6 +775,83 @@ func verifyRealInvalidation(tmpDir string, stores []*store.Store, primarySym, fa
 		unrelatedHit = uAfter.Node.CacheHit
 	}
 
+	// Restore upstreamFile before verifying cross-worktree reuse and re-indexed new-caller invalidation.
+	if upstreamFile != "" && len(origBytes) > 0 {
+		full := filepath.Join(tmpDir, filepath.FromSlash(upstreamFile))
+		if err := os.WriteFile(full, origBytes, 0o644); err != nil {
+			return InvalidationResult{}, err
+		}
+	}
+
+	// Cross-worktree shared FileCache check + re-indexed new-caller invalidation check.
+	crossWorktreeHit := false
+	newCallerInvalidated := false
+	newCallerUnrelatedHit := true
+	if sharedDir, err := os.MkdirTemp("", "poc-shared-cache-*"); err == nil {
+		defer func() { _ = os.RemoveAll(sharedDir) }()
+		if wt2Dir, err := os.MkdirTemp("", "poc-worktree2-*"); err == nil {
+			defer func() { _ = os.RemoveAll(wt2Dir) }()
+			if fc, err := intelligence.NewFileCache(sharedDir); err == nil {
+				cShared := intelligence.NewMultiStoreCompiler(stores, intelligence.WithProjectRoot(tmpDir), intelligence.WithCache(fc))
+				if warmed, err := cShared.GetSymbolBrief(primarySym); err == nil && !warmed.Node.CacheHit {
+					copyDeps := append([]string(nil), warmed.Node.DependencyFiles...)
+					copyDeps = append(copyDeps, "go.mod", "go.work", "go.sum")
+					for _, depRel := range copyDeps {
+						if srcData, rerr := os.ReadFile(filepath.Join(tmpDir, filepath.FromSlash(depRel))); rerr == nil {
+							dstPath := filepath.Join(wt2Dir, filepath.FromSlash(depRel))
+							_ = os.MkdirAll(filepath.Dir(dstPath), 0o755)
+							_ = os.WriteFile(dstPath, srcData, 0o644)
+						}
+					}
+					cOther := intelligence.NewMultiStoreCompiler(stores, intelligence.WithProjectRoot(wt2Dir), intelligence.WithCache(fc))
+					if bCross, cerr := cOther.GetSymbolBrief(primarySym); cerr == nil {
+						crossWorktreeHit = bCross.Node.CacheHit
+					}
+				}
+				if unrelatedSym != "" {
+					_, _ = cShared.GetSymbolBrief(unrelatedSym)
+				}
+
+				// Simulate adding a new caller file and re-indexing it into the store owning primarySym.
+				var targetStore *store.Store
+				for _, candidate := range stores {
+					if candidate == nil {
+						continue
+					}
+					if n, nerr := candidate.GetNodeByID(b1.Symbol.ID); nerr == nil && n != nil {
+						targetStore = candidate
+						break
+					}
+				}
+				if targetStore != nil {
+					callerRel := filepath.ToSlash(filepath.Join(filepath.Dir(b1.Symbol.FilePath), "poc_new_caller_bench.go"))
+					callerSrc := []byte("package poccaller\n\nfunc PoCSyntheticCaller() {}\n")
+					sum := sha256.Sum256(callerSrc)
+					callerHash := hex.EncodeToString(sum[:])
+					_ = os.WriteFile(filepath.Join(tmpDir, filepath.FromSlash(callerRel)), callerSrc, 0o644)
+					callerID := "function:" + callerRel + ":PoCSyntheticCaller"
+					_ = targetStore.UpsertFile(model.FileRecord{Path: callerRel, ContentHash: callerHash, Language: model.LangGo, Size: int64(len(callerSrc))})
+					_ = targetStore.InsertNodes([]model.Node{{
+						ID: callerID, Kind: model.KindFunction, Name: "PoCSyntheticCaller",
+						QualifiedName: callerRel + "::PoCSyntheticCaller", FilePath: callerRel,
+						StartLine: 3, EndLine: 3, Language: model.LangGo,
+					}})
+					_ = targetStore.InsertEdges([]model.Edge{{
+						Source: callerID, Target: b1.Symbol.ID, Kind: model.EdgeCalls, Line: 3,
+					}})
+					if bCallerAfter, rerr := cShared.GetSymbolBrief(primarySym); rerr == nil {
+						newCallerInvalidated = !bCallerAfter.Node.CacheHit
+					}
+					if unrelatedSym != "" {
+						if uCallerAfter, rerr := cShared.GetSymbolBrief(unrelatedSym); rerr == nil {
+							newCallerUnrelatedHit = uCallerAfter.Node.CacheHit
+						}
+					}
+				}
+			}
+		}
+	}
+
 	score := 0.0
 	checks := 0.0
 	if upstreamFile != "" {
@@ -785,20 +869,33 @@ func verifyRealInvalidation(tmpDir string, stores []*store.Store, primarySym, fa
 			score++
 		}
 	}
+	checks += 3
+	if newCallerInvalidated {
+		score++
+	}
+	if newCallerUnrelatedHit {
+		score++
+	}
+	if crossWorktreeHit {
+		score++
+	}
 	acc := 1.0
 	if checks > 0 {
 		acc = score / checks
 	}
 
 	return InvalidationResult{
-		TargetSymbol:         primarySym,
-		TargetFile:           b1.Symbol.FilePath,
-		UpstreamDepFile:      upstreamFile,
-		UnrelatedSymbol:      unrelatedSym,
-		DependentInvalidated: depInvalidated,
-		DigestChanged:        digestChanged,
-		UnrelatedRemainedHit: unrelatedHit,
-		InvalidationAccuracy: acc,
+		TargetSymbol:          primarySym,
+		TargetFile:            b1.Symbol.FilePath,
+		UpstreamDepFile:       upstreamFile,
+		UnrelatedSymbol:       unrelatedSym,
+		DependentInvalidated:  depInvalidated,
+		DigestChanged:         digestChanged,
+		UnrelatedRemainedHit:  unrelatedHit,
+		NewCallerInvalidated:  newCallerInvalidated,
+		NewCallerUnrelatedHit: newCallerUnrelatedHit,
+		CrossWorktreeHit:      crossWorktreeHit,
+		InvalidationAccuracy:  acc,
 	}, nil
 }
 
@@ -830,13 +927,14 @@ func RenderMarkdownReport(rep *Report) string {
 	b.WriteString("## 1. Deterministic Context Compaction & Retrieval Benchmark (Real Workspace Codebases)\n\n")
 	for _, cb := range rep.Codebases {
 		fmt.Fprintf(&b, "### Codebase: `%s` (commit `%s`)\n\n", cb.Name, cb.GitRevision)
+		fmt.Fprintf(&b, "- **Task Sample Size (`n`):** %d deterministic tasks (`n = %d` cold + `n = %d` warm lookups)\n", len(cb.Tasks), len(cb.Tasks), len(cb.Tasks))
 		fmt.Fprintf(&b, "- **Indexed:** %d files, %d nodes, %d edges in %.1f ms\n", cb.IndexedFiles, cb.IndexedNodes, cb.IndexedEdges, cb.IndexDurationMs)
 		fmt.Fprintf(&b, "- **Total Repo Source:** %d bytes (~%d est. tokens)\n", cb.TotalRepoSourceBytes, cb.TotalRepoEstTokens)
-		fmt.Fprintf(&b, "- **Pooled Compaction vs Raw Traversal:** **%.2fx** (%.1f%% pooled byte/token reduction) | **Mean Per-Task Ratio:** %.2fx (%.1f%%)\n", cb.PooledCompactionRatio, cb.PooledTokenReductionPct, cb.AvgCompactionRatio, cb.AvgTokenReductionPct)
-		fmt.Fprintf(&b, "- **Warm Cache Hit Rate:** %.0f%%\n", cb.WarmCacheHitRate*100)
+		fmt.Fprintf(&b, "- **Pooled Compaction vs Raw Traversal (`n = %d`):** **%.2fx** (%.1f%% pooled byte/token reduction) | **Mean Per-Task Ratio:** %.2fx (%.1f%%)\n", len(cb.Tasks), cb.PooledCompactionRatio, cb.PooledTokenReductionPct, cb.AvgCompactionRatio, cb.AvgTokenReductionPct)
+		fmt.Fprintf(&b, "- **Warm Cache Hit Rate (`n = %d`):** %.0f%%\n", len(cb.Tasks), cb.WarmCacheHitRate*100)
 		inv := cb.InvalidationCheck
-		fmt.Fprintf(&b, "- **Dependency-Aware Invalidation:** target `%s` (`%s`) mutated upstream `%s` -> invalidated=%v, digestChanged=%v, unrelated `%s` remainedHit=%v (accuracy: **%.0f%%**)\n\n",
-			inv.TargetSymbol, inv.TargetFile, inv.UpstreamDepFile, inv.DependentInvalidated, inv.DigestChanged, inv.UnrelatedSymbol, inv.UnrelatedRemainedHit, inv.InvalidationAccuracy*100)
+		fmt.Fprintf(&b, "- **Dependency-Aware Invalidation (`n = 6` checks):** target `%s` (`%s`) mutated upstream `%s` -> invalidated=%v, digestChanged=%v, unrelated `%s` remainedHit=%v; re-indexed new caller -> invalidated=%v, unrelatedHit=%v; cross-worktree shared `FileCache` reuse -> cacheHit=%v (**%.0f%%** accuracy)\n\n",
+			inv.TargetSymbol, inv.TargetFile, inv.UpstreamDepFile, inv.DependentInvalidated, inv.DigestChanged, inv.UnrelatedSymbol, inv.UnrelatedRemainedHit, inv.NewCallerInvalidated, inv.NewCallerUnrelatedHit, inv.CrossWorktreeHit, inv.InvalidationAccuracy*100)
 
 		b.WriteString("| Task | Operation | Target | Raw Bytes (Tokens) | Graph Query Bytes (ms) | Cold Intel Bytes (ms) | Warm Intel Bytes (ms) | Compaction vs Raw | Reduction |\n")
 		b.WriteString("|---|---|---|---|---|---|---|---|---|\n")
@@ -854,7 +952,7 @@ func RenderMarkdownReport(rep *Report) string {
 
 	sb := rep.SemanticBenchmark
 	b.WriteString("## 2. Synthetic 9-Class Static-Contract Regression Suite (`openflange.AnalyzeFlowCompatibility`)\n\n")
-	fmt.Fprintf(&b, "- **Corpus Suites:** %d total (%d positive cases: %d critical semantic breaks + %d undeclared-assumption warning; %d benign negative controls)\n", sb.TotalCases, sb.PositiveCases, sb.PositiveCriticalBreaks, sb.PositiveWarnings, sb.NegativeControl)
+	fmt.Fprintf(&b, "- **Corpus Suites (`n`):** `n = %d` total (%d positive cases: %d critical semantic breaks + %d undeclared-assumption warning; %d benign negative controls)\n", sb.TotalCases, sb.PositiveCases, sb.PositiveCriticalBreaks, sb.PositiveWarnings, sb.NegativeControl)
 	fmt.Fprintf(&b, "- **Confusion Matrix:** TP=%d, TN=%d, FP=%d, FN=%d\n", sb.TruePositives, sb.TrueNegatives, sb.FalsePositives, sb.FalseNegatives)
 	fmt.Fprintf(&b, "- **Precision:** **%.2f%%** | **Recall:** **%.2f%%** | **F1:** **%.2f%%** | **False Positive Rate:** **%.2f%%**\n\n",
 		sb.Precision*100, sb.Recall*100, sb.F1*100, sb.FalsePositiveRt*100)

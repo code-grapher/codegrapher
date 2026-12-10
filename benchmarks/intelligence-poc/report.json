@@ -1,5 +1,5 @@
 {
-  "generatedAtUtc": "2026-12-10T12:07:09Z",
+  "generatedAtUtc": "2026-12-10T15:07:14Z",
   "goVersion": "go1.27.3",
   "goos": "darwin",
   "goarch": "arm64",
@@ -8,13 +8,13 @@
     {
       "name": "codegrapher",
       "path": "/Users/alex/projects/.worktrees/meaningful-engineering-foundation/github.com/code-grapher/codegrapher",
-      "gitRevision": "4ba9c57",
-      "indexedFiles": 1530,
-      "indexedNodes": 8860,
-      "indexedEdges": 27792,
-      "totalRepoSourceBytes": 6958743,
-      "totalRepoEstTokens": 1739686,
-      "indexDurationMs": 8172.323,
+      "gitRevision": "d082556",
+      "indexedFiles": 1531,
+      "indexedNodes": 8898,
+      "indexedEdges": 28053,
+      "totalRepoSourceBytes": 7036937,
+      "totalRepoEstTokens": 1759235,
+      "indexDurationMs": 7801.195,
       "tasks": [
         {
           "taskName": "symbol_brief_1",
@@ -22,30 +22,30 @@
           "target": "Resolve",
           "rawTraversalScope": "target package + dependency packages",
           "rawTraversal": {
-            "durationMs": 1.804,
+            "durationMs": 1.243,
             "filesRead": 93,
-            "bytes": 1096187,
-            "estTokens": 274047
+            "bytes": 1112863,
+            "estTokens": 278216
           },
           "graphQuery": {
-            "durationMs": 29.448,
-            "bytes": 17261,
-            "estTokens": 4316
+            "durationMs": 27.944,
+            "bytes": 17255,
+            "estTokens": 4314
           },
           "intelCold": {
-            "durationMs": 14.808,
-            "bytes": 25645,
-            "estTokens": 6412
+            "durationMs": 10.259,
+            "bytes": 26023,
+            "estTokens": 6506
           },
           "intelWarm": {
-            "durationMs": 10.835,
-            "bytes": 25644,
-            "estTokens": 6411,
+            "durationMs": 6.215,
+            "bytes": 26022,
+            "estTokens": 6506,
             "cacheHit": true
           },
-          "compactionRatioVsRaw": 42.744667576525636,
-          "tokenReductionPct": 97.66052689915134,
-          "warmSpeedupVsCold": 1.3666820489155513
+          "compactionRatioVsRaw": 42.76459286016217,
+          "tokenReductionPct": 97.66161692858869,
+          "warmSpeedupVsCold": 1.6506838294448916
         },
         {
           "taskName": "symbol_brief_2",
@@ -53,30 +53,30 @@
           "target": "IndexAll",
           "rawTraversalScope": "target package + dependency packages",
           "rawTraversal": {
-            "durationMs": 1.502,
+            "durationMs": 1.362,
             "filesRead": 96,
             "bytes": 822884,
             "estTokens": 205721
           },
           "graphQuery": {
-            "durationMs": 23.203,
+            "durationMs": 21.714,
             "bytes": 3512,
             "estTokens": 878
           },
           "intelCold": {
-            "durationMs": 12.847,
+            "durationMs": 6.854,
             "bytes": 7294,
             "estTokens": 1824
           },
           "intelWarm": {
-            "durationMs": 9.816,
+            "durationMs": 5.065,
             "bytes": 7293,
             "estTokens": 1824,
             "cacheHit": true
           },
           "compactionRatioVsRaw": 112.81656155744447,
           "tokenReductionPct": 99.11360531982638,
-          "warmSpeedupVsCold": 1.3087815810920944
+          "warmSpeedupVsCold": 1.353208292201382
         },
         {
           "taskName": "component_brief",
@@ -84,30 +84,30 @@
           "target": "internal/extract",
           "rawTraversalScope": "component tree (internal/extract)",
           "rawTraversal": {
-            "durationMs": 0.907,
+            "durationMs": 0.774,
             "filesRead": 64,
-            "bytes": 758020,
-            "estTokens": 189505
+            "bytes": 757926,
+            "estTokens": 189482
           },
           "graphQuery": {
-            "durationMs": 4.627,
+            "durationMs": 4.51,
             "bytes": 14056,
             "estTokens": 3514
           },
           "intelCold": {
-            "durationMs": 51.144,
+            "durationMs": 78.521,
             "bytes": 16298,
             "estTokens": 4075
           },
           "intelWarm": {
-            "durationMs": 9.659,
+            "durationMs": 38.153,
             "bytes": 16297,
             "estTokens": 4075,
             "cacheHit": true
           },
-          "compactionRatioVsRaw": 46.510001227144436,
-          "tokenReductionPct": 97.84992480409488,
-          "warmSpeedupVsCold": 5.294958070193601
+          "compactionRatioVsRaw": 46.504233648300406,
+          "tokenReductionPct": 97.84965814604591,
+          "warmSpeedupVsCold": 2.058055723009986
         },
         {
           "taskName": "architecture_brief",
@@ -115,30 +115,30 @@
           "target": "root",
           "rawTraversalScope": "all indexed repository source files",
           "rawTraversal": {
-            "durationMs": 21.979,
-            "filesRead": 1530,
-            "bytes": 6958743,
-            "estTokens": 1739686
+            "durationMs": 22.983,
+            "filesRead": 1531,
+            "bytes": 7036937,
+            "estTokens": 1759235
           },
           "graphQuery": {
-            "durationMs": 2.229,
-            "bytes": 150618,
-            "estTokens": 37655
+            "durationMs": 2.149,
+            "bytes": 150699,
+            "estTokens": 37675
           },
           "intelCold": {
-            "durationMs": 79.449,
+            "durationMs": 93.598,
             "bytes": 43676,
             "estTokens": 10919
           },
           "intelWarm": {
-            "durationMs": 33.265,
+            "durationMs": 58.504,
             "bytes": 43675,
             "estTokens": 10919,
             "cacheHit": true
           },
-          "compactionRatioVsRaw": 159.32647220441433,
-          "tokenReductionPct": 99.37235791004208,
-          "warmSpeedupVsCold": 2.3883661506087477
+          "compactionRatioVsRaw": 161.11679183075373,
+          "tokenReductionPct": 99.37933222934922,
+          "warmSpeedupVsCold": 1.5998564200738412
         },
         {
           "taskName": "change_impact",
@@ -146,30 +146,30 @@
           "target": "ExtractFile",
           "rawTraversalScope": "affected packages",
           "rawTraversal": {
-            "durationMs": 3.282,
+            "durationMs": 3.044,
             "filesRead": 216,
-            "bytes": 2283576,
-            "estTokens": 570894
+            "bytes": 2300158,
+            "estTokens": 575040
           },
           "graphQuery": {
-            "durationMs": 12.23,
-            "bytes": 27046,
-            "estTokens": 6762
+            "durationMs": 11.278,
+            "bytes": 27290,
+            "estTokens": 6823
           },
           "intelCold": {
-            "durationMs": 48.996,
-            "bytes": 161494,
-            "estTokens": 40374
+            "durationMs": 82.254,
+            "bytes": 166050,
+            "estTokens": 41513
           },
           "intelWarm": {
-            "durationMs": 10.046,
-            "bytes": 161493,
-            "estTokens": 40374,
+            "durationMs": 38.031,
+            "bytes": 166049,
+            "estTokens": 41513,
             "cacheHit": true
           },
-          "compactionRatioVsRaw": 14.140314810457355,
-          "tokenReductionPct": 92.92802166426692,
-          "warmSpeedupVsCold": 4.877165040812264
+          "compactionRatioVsRaw": 13.852201144233664,
+          "tokenReductionPct": 92.78093070128226,
+          "warmSpeedupVsCold": 2.1628145460282404
         },
         {
           "taskName": "task_context",
@@ -177,36 +177,36 @@
           "target": "openflange contract compatibility",
           "rawTraversalScope": "candidate feature/package files (openflange)",
           "rawTraversal": {
-            "durationMs": 0.207,
-            "filesRead": 9,
-            "bytes": 158344,
-            "estTokens": 39586
+            "durationMs": 0.173,
+            "filesRead": 10,
+            "bytes": 214228,
+            "estTokens": 53557
           },
           "graphQuery": {
-            "durationMs": 12.527,
-            "bytes": 35693,
-            "estTokens": 8924
+            "durationMs": 11.952,
+            "bytes": 35470,
+            "estTokens": 8868
           },
           "intelCold": {
-            "durationMs": 224.213,
-            "bytes": 13510,
-            "estTokens": 3378
+            "durationMs": 116.853,
+            "bytes": 13481,
+            "estTokens": 3371
           },
           "intelWarm": {
-            "durationMs": 8.187,
-            "bytes": 13509,
-            "estTokens": 3378,
+            "durationMs": 1.961,
+            "bytes": 13480,
+            "estTokens": 3370,
             "cacheHit": true
           },
-          "compactionRatioVsRaw": 11.720503330866025,
-          "tokenReductionPct": 91.46794321224675,
-          "warmSpeedupVsCold": 27.38646634909002
+          "compactionRatioVsRaw": 15.891106001038498,
+          "tokenReductionPct": 93.707171798271,
+          "warmSpeedupVsCold": 59.58847526772055
         }
       ],
-      "avgCompactionRatio": 64.54308678447539,
-      "pooledCompactionRatio": 45.08020767625795,
-      "avgTokenReductionPct": 96.39872996827138,
-      "pooledTokenReductionPct": 97.78173160340904,
+      "avgCompactionRatio": 65.49091450698883,
+      "pooledCompactionRatio": 44.882729398655535,
+      "avgTokenReductionPct": 96.74871918722725,
+      "pooledTokenReductionPct": 97.77197150574814,
       "warmCacheHitRate": 1,
       "invalidationCheck": {
         "targetSymbol": "Resolve",
@@ -216,19 +216,22 @@
         "dependentInvalidated": true,
         "digestChanged": true,
         "unrelatedRemainedHit": true,
+        "newCallerInvalidated": true,
+        "newCallerUnrelatedHit": true,
+        "crossWorktreeHit": true,
         "invalidationAccuracy": 1
       }
     },
     {
       "name": "specscore-cli",
       "path": "/Users/alex/projects/.worktrees/meaningful-engineering-foundation/github.com/specscore/specscore-cli",
-      "gitRevision": "9a36765",
+      "gitRevision": "dfade8a",
       "indexedFiles": 1470,
-      "indexedNodes": 20022,
-      "indexedEdges": 62392,
-      "totalRepoSourceBytes": 25737384,
-      "totalRepoEstTokens": 6434346,
-      "indexDurationMs": 8474.951,
+      "indexedNodes": 20023,
+      "indexedEdges": 62395,
+      "totalRepoSourceBytes": 25739412,
+      "totalRepoEstTokens": 6434853,
+      "indexDurationMs": 7961.216,
       "tasks": [
         {
           "taskName": "symbol_brief_1",
@@ -236,30 +239,30 @@
           "target": "ParseReference",
           "rawTraversalScope": "target package + dependency packages",
           "rawTraversal": {
-            "durationMs": 2.46,
+            "durationMs": 2.213,
             "filesRead": 144,
-            "bytes": 2115198,
-            "estTokens": 528800
+            "bytes": 2116229,
+            "estTokens": 529058
           },
           "graphQuery": {
-            "durationMs": 12.769,
-            "bytes": 5301,
-            "estTokens": 1326
+            "durationMs": 11.52,
+            "bytes": 5300,
+            "estTokens": 1325
           },
           "intelCold": {
-            "durationMs": 10.603,
+            "durationMs": 4.49,
             "bytes": 11788,
             "estTokens": 2947
           },
           "intelWarm": {
-            "durationMs": 8.963,
+            "durationMs": 3.316,
             "bytes": 11787,
             "estTokens": 2947,
             "cacheHit": true
           },
-          "compactionRatioVsRaw": 179.43654563963352,
-          "tokenReductionPct": 99.44269992690991,
-          "warmSpeedupVsCold": 1.1829744505187996
+          "compactionRatioVsRaw": 179.52400746521886,
+          "tokenReductionPct": 99.44297143645608,
+          "warmSpeedupVsCold": 1.3540410132689988
         },
         {
           "taskName": "symbol_brief_2",
@@ -267,30 +270,30 @@
           "target": "ScanDirective",
           "rawTraversalScope": "target package + dependency packages",
           "rawTraversal": {
-            "durationMs": 2.913,
+            "durationMs": 2.098,
             "filesRead": 144,
-            "bytes": 2115198,
-            "estTokens": 528800
+            "bytes": 2116229,
+            "estTokens": 529058
           },
           "graphQuery": {
-            "durationMs": 11.677,
-            "bytes": 2631,
+            "durationMs": 11.322,
+            "bytes": 2630,
             "estTokens": 658
           },
           "intelCold": {
-            "durationMs": 9.815,
+            "durationMs": 3.202,
             "bytes": 4487,
             "estTokens": 1122
           },
           "intelWarm": {
-            "durationMs": 8.894,
+            "durationMs": 2.438,
             "bytes": 4486,
             "estTokens": 1122,
             "cacheHit": true
           },
-          "compactionRatioVsRaw": 471.4058390907065,
-          "tokenReductionPct": 99.78786855887724,
-          "warmSpeedupVsCold": 1.1035529570496962
+          "compactionRatioVsRaw": 471.6356139959884,
+          "tokenReductionPct": 99.78797190663204,
+          "warmSpeedupVsCold": 1.313371616078753
         },
         {
           "taskName": "component_brief",
@@ -298,30 +301,30 @@
           "target": "pkg/sourceref",
           "rawTraversalScope": "component tree (pkg/sourceref)",
           "rawTraversal": {
-            "durationMs": 0.222,
+            "durationMs": 0.193,
             "filesRead": 13,
-            "bytes": 130964,
-            "estTokens": 32741
+            "bytes": 131995,
+            "estTokens": 32999
           },
           "graphQuery": {
-            "durationMs": 7.697,
+            "durationMs": 6.959,
             "bytes": 15676,
             "estTokens": 3919
           },
           "intelCold": {
-            "durationMs": 101.968,
-            "bytes": 14140,
+            "durationMs": 151.658,
+            "bytes": 14139,
             "estTokens": 3535
           },
           "intelWarm": {
-            "durationMs": 8.915,
-            "bytes": 14139,
+            "durationMs": 70.935,
+            "bytes": 14138,
             "estTokens": 3535,
             "cacheHit": true
           },
-          "compactionRatioVsRaw": 9.261951909476663,
-          "tokenReductionPct": 89.2031397941419,
-          "warmSpeedupVsCold": 11.43780145821649
+          "compactionRatioVsRaw": 9.335525850484476,
+          "tokenReductionPct": 89.28823061479602,
+          "warmSpeedupVsCold": 2.1379854796644815
         },
         {
           "taskName": "architecture_brief",
@@ -329,30 +332,30 @@
           "target": "root",
           "rawTraversalScope": "all indexed repository source files",
           "rawTraversal": {
-            "durationMs": 23.44,
+            "durationMs": 21.833,
             "filesRead": 1470,
-            "bytes": 25737384,
-            "estTokens": 6434346
+            "bytes": 25739412,
+            "estTokens": 6434853
           },
           "graphQuery": {
-            "durationMs": 1.6,
+            "durationMs": 1.796,
             "bytes": 144183,
             "estTokens": 36046
           },
           "intelCold": {
-            "durationMs": 130.62,
+            "durationMs": 173.623,
             "bytes": 42118,
             "estTokens": 10530
           },
           "intelWarm": {
-            "durationMs": 42.719,
+            "durationMs": 98.429,
             "bytes": 42117,
             "estTokens": 10530,
             "cacheHit": true
           },
-          "compactionRatioVsRaw": 611.0780188992829,
-          "tokenReductionPct": 99.8363547748287,
-          "warmSpeedupVsCold": 3.0576558440038393
+          "compactionRatioVsRaw": 611.1261693337765,
+          "tokenReductionPct": 99.8363676683834,
+          "warmSpeedupVsCold": 1.7639415212996168
         },
         {
           "taskName": "change_impact",
@@ -360,30 +363,30 @@
           "target": "ParseReference",
           "rawTraversalScope": "affected packages",
           "rawTraversal": {
-            "durationMs": 2.408,
+            "durationMs": 2.031,
             "filesRead": 144,
-            "bytes": 2115198,
-            "estTokens": 528800
+            "bytes": 2116229,
+            "estTokens": 529058
           },
           "graphQuery": {
-            "durationMs": 6.028,
+            "durationMs": 5.429,
             "bytes": 5217,
             "estTokens": 1305
           },
           "intelCold": {
-            "durationMs": 86.611,
-            "bytes": 40497,
-            "estTokens": 10125
+            "durationMs": 140.26,
+            "bytes": 41588,
+            "estTokens": 10397
           },
           "intelWarm": {
-            "durationMs": 8.544,
-            "bytes": 40496,
-            "estTokens": 10124,
+            "durationMs": 68.67,
+            "bytes": 41587,
+            "estTokens": 10397,
             "cacheHit": true
           },
-          "compactionRatioVsRaw": 52.23098007259797,
-          "tokenReductionPct": 98.08542746352825,
-          "warmSpeedupVsCold": 10.137055243445692
+          "compactionRatioVsRaw": 50.88556795229393,
+          "tokenReductionPct": 98.0348062520644,
+          "warmSpeedupVsCold": 2.042522207659822
         },
         {
           "taskName": "task_context",
@@ -391,36 +394,36 @@
           "target": "trace discover feature",
           "rawTraversalScope": "candidate feature/package files (pkg/trace)",
           "rawTraversal": {
-            "durationMs": 0.077,
+            "durationMs": 0.071,
             "filesRead": 3,
             "bytes": 24263,
             "estTokens": 6066
           },
           "graphQuery": {
-            "durationMs": 11.342,
+            "durationMs": 10.583,
             "bytes": 40160,
             "estTokens": 10040
           },
           "intelCold": {
-            "durationMs": 181.193,
+            "durationMs": 61.434,
             "bytes": 13783,
             "estTokens": 3446
           },
           "intelWarm": {
-            "durationMs": 8.161,
+            "durationMs": 1.719,
             "bytes": 13782,
             "estTokens": 3446,
             "cacheHit": true
           },
           "compactionRatioVsRaw": 1.76035696147428,
           "tokenReductionPct": 43.19333965296954,
-          "warmSpeedupVsCold": 22.2023036392599
+          "warmSpeedupVsCold": 35.738219895287955
         }
       ],
-      "avgCompactionRatio": 220.86228209552868,
-      "pooledCompactionRatio": 254.21845552112165,
-      "avgTokenReductionPct": 88.25813836187592,
-      "pooledTokenReductionPct": 99.60663752836115,
+      "avgCompactionRatio": 220.7112069265394,
+      "pooledCompactionRatio": 252.10008365714643,
+      "avgTokenReductionPct": 88.26394792188358,
+      "pooledTokenReductionPct": 99.60333214273741,
       "warmCacheHitRate": 1,
       "invalidationCheck": {
         "targetSymbol": "ParseReference",
@@ -430,6 +433,9 @@
         "dependentInvalidated": true,
         "digestChanged": true,
         "unrelatedRemainedHit": true,
+        "newCallerInvalidated": true,
+        "newCallerUnrelatedHit": true,
+        "crossWorktreeHit": true,
         "invalidationAccuracy": 1
       }
     }
@@ -563,12 +569,14 @@
         "expectedOutcome": "break",
         "expectedSeverity": "critical_semantic_break",
         "expectedDimensions": [
-          "interpretation"
+          "interpretation",
+          "semantic"
         ],
         "actualCriticalBreaks": 2,
         "actualAssumptions": 0,
         "actualDimensions": [
-          "interpretation"
+          "interpretation",
+          "semantic"
         ],
         "proposedHasBreakDiff": true,
         "proposedDiffFindings": 2,
