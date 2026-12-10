@@ -115,12 +115,14 @@ func TestAnalyzeFlowCompatibilityAndCompareFlows(t *testing.T) {
 	baselineYAML := `
 spec: openflange.org/flow/v0.1
 id: billing-flow
-provenance: declared
-nodes:
+mode: declared
+systems:
   ingestor:
+    kind: pipe
     pipe: billing-ingestor
     outputs:
       events:
+        kind: records
         guarantees:
           cardinality:
             relation: one-to-one
@@ -144,14 +146,15 @@ nodes:
             unique: true
           errorSemantics:
             mode: dead-letter-port
-          interpretation: net
-          defaults:
+          x-interpretation: net
+          x-defaults:
             tax_rate: standard
   biller:
+    kind: pipe
     pipe: invoice-biller
     inputs:
       events:
-        from: ingestor.outputs.events
+        kind: records
         expectations:
           cardinality:
             relation: one-to-one
@@ -175,25 +178,40 @@ nodes:
             unique: true
           errorSemantics:
             mode: dead-letter-port
-          interpretation: net
-          defaults:
+          x-interpretation: net
+          x-defaults:
             tax_rate: standard
-        assumptions:
-          - dimension: timezone
-            expected: UTC
-            documented: false
-            provenance: discovered
+flows:
+  - id: ingestor-to-biller
+    from: ingestor.outputs.events
+    to: biller.inputs.events
+    assumptions:
+      - id: assume-utc-tz
+        subject: biller.inputs.events
+        description: Assumes UTC timezone
+        status: unverified
+        x-dimension: timezone
+        x-expected: UTC
+        x-documented: false
 `
 
 	proposedYAML := `
 spec: openflange.org/flow/v0.1
 id: billing-flow
-provenance: proposed
-nodes:
+mode: proposed
+baseline:
+  id: billing-flow
+  path: ./baseline.flow.yaml
+provenance:
+  source: pull-request
+  method: flow-diff
+systems:
   ingestor:
+    kind: pipe
     pipe: billing-ingestor
     outputs:
       events:
+        kind: records
         guarantees:
           cardinality:
             relation: one-to-one
@@ -217,14 +235,15 @@ nodes:
             unique: false
           errorSemantics:
             mode: skip-and-log
-          interpretation: gross
-          defaults:
+          x-interpretation: gross
+          x-defaults:
             tax_rate: 0%
   biller:
+    kind: pipe
     pipe: invoice-biller
     inputs:
       events:
-        from: ingestor.outputs.events
+        kind: records
         expectations:
           cardinality:
             relation: one-to-one
@@ -248,14 +267,21 @@ nodes:
             unique: true
           errorSemantics:
             mode: dead-letter-port
-          interpretation: net
-          defaults:
+          x-interpretation: net
+          x-defaults:
             tax_rate: standard
-        assumptions:
-          - dimension: timezone
-            expected: UTC
-            documented: false
-            provenance: discovered
+flows:
+  - id: ingestor-to-biller
+    from: ingestor.outputs.events
+    to: biller.inputs.events
+    assumptions:
+      - id: assume-utc-tz
+        subject: biller.inputs.events
+        description: Assumes UTC timezone
+        status: unverified
+        x-dimension: timezone
+        x-expected: UTC
+        x-documented: false
 `
 
 	baseFlow, err := ParseFlowFile("baseline.flow.yaml", []byte(baselineYAML))
@@ -463,22 +489,33 @@ flows: []
 	currencyFreshnessYAML := `spec: openflange.org/flow/v0.1
 id: currency-freshness
 mode: declared
-nodes:
+systems:
   p:
-    pipe: p
+    kind: pipe
     outputs:
       out:
+        kind: records
         guarantees:
-          units: eur_cents
-          freshness: streaming
+          units:
+            fields:
+              amount: eur_cents
+          freshness:
+            maxAge: streaming
   c:
-    pipe: c
+    kind: pipe
     inputs:
       in:
-        from: p.outputs.out
+        kind: records
         expectations:
-          units: usd_cents
-          freshness: max_lag:500ms
+          units:
+            fields:
+              amount: usd_cents
+          freshness:
+            maxAgeMs: 500
+flows:
+  - id: p-to-c
+    from: p.outputs.out
+    to: c.inputs.in
 `
 	cfFlow, err := ParseFlowFile("cf.flow.yaml", []byte(currencyFreshnessYAML))
 	if err != nil {

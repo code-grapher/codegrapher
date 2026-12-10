@@ -262,12 +262,6 @@ func AnalyzeFlowCompatibility(flow *FlowDocument) *CompatibilityReport {
 		expectations, edgeExpectationConflicts = mergeAdditiveEdgeContract(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, "expectations", expectations, edge.Expectations, len(edgeFindings))
 		edgeFindings = append(edgeFindings, edgeExpectationConflicts...)
 
-		if edge.ContractTerms != nil {
-			var ctConflicts []CompatibilityFinding
-			expectations, ctConflicts = mergeAdditiveEdgeContract(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, "contractTerms", expectations, *edge.ContractTerms, len(edgeFindings))
-			edgeFindings = append(edgeFindings, ctConflicts...)
-		}
-
 		edgeFindings = append(edgeFindings, compareContractPair(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, guarantees, expectations)...)
 		edgeFindings = append(edgeFindings, compareFieldMeanings(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, prodPort, consPort, guarantees, expectations, len(edgeFindings))...)
 
@@ -1811,7 +1805,7 @@ func edgeScalarStrongerOrEqual(dim, edgeVal, portVal string) bool {
 		return er >= 0 && pr >= 0 && er >= pr
 	case "operational_constraints":
 		return classificationRank(edgeVal) <= classificationRank(portVal)
-	case "units_currency_field", "rate_limit":
+	case "units_currency_field", "rate_limit", "uniqueness_idempotency_key":
 		return strings.EqualFold(strings.TrimSpace(edgeVal), strings.TrimSpace(portVal))
 	default:
 		return isStrongerOrEqual(dim, edgeVal, portVal)
@@ -1895,6 +1889,34 @@ func mergeAdditiveEdgeContract(
 	checkScalar("operational_constraints", out.OperationalClassification, edgeContract.OperationalClassification, func(v string) { out.OperationalClassification = v })
 	checkScalar("units_currency_field", out.UnitsCurrencyField, edgeContract.UnitsCurrencyField, func(v string) { out.UnitsCurrencyField = v })
 	checkScalar("rate_limit", out.RateLimit, edgeContract.RateLimit, func(v string) { out.RateLimit = v })
+	checkScalar("uniqueness_idempotency_key", out.IdempotencyKey, edgeContract.IdempotencyKey, func(v string) { out.IdempotencyKey = v })
+
+	checkLatencyUpperBound := func(dim string, portPtr **float64, edgePtr *float64) {
+		if edgePtr == nil {
+			return
+		}
+		ev := *edgePtr
+		switch {
+		case isProducerGuarantee && *portPtr == nil:
+			emit(SeverityWarningAssumption, dim, "", fmt.Sprintf("%g", ev),
+				fmt.Sprintf("edge guarantees.%s=%g declared for undeclared producer guarantee", dim, ev))
+		case *portPtr == nil:
+			v := ev
+			*portPtr = &v
+		case isProducerGuarantee && **portPtr != ev:
+			emit(SeverityCriticalBreak, dim, fmt.Sprintf("%g", **portPtr), fmt.Sprintf("%g", ev),
+				fmt.Sprintf("edge guarantees.%s=%g contradicts producer %g (incompatible)", dim, ev, **portPtr))
+		case !isProducerGuarantee && ev > **portPtr:
+			emit(SeverityCriticalBreak, dim, fmt.Sprintf("%g", **portPtr), fmt.Sprintf("%g", ev),
+				fmt.Sprintf("edge %s.%s=%g relaxes consumer expectation %g (incompatible)", role, dim, ev, **portPtr))
+		case !isProducerGuarantee && ev < **portPtr:
+			v := ev
+			*portPtr = &v
+		}
+	}
+	checkLatencyUpperBound("timing_maxLatencyMs", &out.TimingMaxLatencyMs, edgeContract.TimingMaxLatencyMs)
+	checkLatencyUpperBound("timing_slaLatencyMs", &out.TimingSLALatencyMs, edgeContract.TimingSLALatencyMs)
+	checkLatencyUpperBound("timing_timeoutMs", &out.TimingTimeoutMs, edgeContract.TimingTimeoutMs)
 
 	if edgeContract.UnitsScaleFactor != nil {
 		ev := *edgeContract.UnitsScaleFactor

@@ -339,7 +339,6 @@ type FlowEdge struct {
 	Description   string                 `yaml:"description,omitempty" json:"description,omitempty"`
 	Guarantees    SemanticContract       `yaml:"guarantees,omitempty" json:"guarantees,omitempty"`
 	Expectations  SemanticContract       `yaml:"expectations,omitempty" json:"expectations,omitempty"`
-	ContractTerms *SemanticContract      `yaml:"contractTerms,omitempty" json:"contractTerms,omitempty"`
 	Assumptions   []DiscoveredAssumption `yaml:"assumptions,omitempty" json:"assumptions,omitempty"`
 	Meaning       StringOrSlice          `yaml:"meaning,omitempty" json:"meaning,omitempty"`
 	Meanings      SemanticRefList        `yaml:"meanings,omitempty" json:"-"`
@@ -737,10 +736,13 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 					out.FreshnessMaxAgeMs = &v
 					out.Freshness = fmt.Sprintf("max_lag:%dms", *obj.MaxAgeMs)
 				} else if obj.MaxAge != "" {
-					if strings.HasPrefix(obj.MaxAge, "max_lag:") {
-						out.Freshness = obj.MaxAge
-					} else {
-						out.Freshness = "max_lag:" + strings.TrimSpace(obj.MaxAge)
+					trimmedMaxAge := strings.TrimSpace(obj.MaxAge)
+					lowMaxAge := strings.ToLower(trimmedMaxAge)
+					switch {
+					case strings.HasPrefix(lowMaxAge, "max_lag:"), lowMaxAge == "streaming", lowMaxAge == "realtime":
+						out.Freshness = trimmedMaxAge
+					default:
+						out.Freshness = "max_lag:" + trimmedMaxAge
 					}
 				}
 				if obj.TimeBasis != "" {
@@ -1593,15 +1595,6 @@ func normalizeFlowDocument(flow *FlowDocument, path string, lines map[string]int
 			if e.Expectations.HasData() {
 				existing.Expectations = mergeContracts(existing.Expectations, e.Expectations)
 			}
-			if e.ContractTerms != nil {
-				if existing.ContractTerms == nil {
-					cp := mergeContracts(SemanticContract{}, *e.ContractTerms)
-					existing.ContractTerms = &cp
-				} else {
-					cp := mergeContracts(*existing.ContractTerms, *e.ContractTerms)
-					existing.ContractTerms = &cp
-				}
-			}
 			if len(e.Assumptions) > 0 {
 				existing.Assumptions = append(existing.Assumptions, e.Assumptions...)
 			}
@@ -2036,9 +2029,10 @@ func mergeFieldContract(base, overlay FieldContract) FieldContract {
 func (c SemanticContract) HasData() bool {
 	return c.ID != "" || c.Cardinality != "" || c.Completeness != "" || c.ZeroValueHandling != "" ||
 		c.Ordering != "" || c.OrderingScope != "" || len(c.OrderingPartitionKey) > 0 || c.OrderingMonotonic != nil ||
-		c.Units != "" || c.Rounding != "" ||
-		c.Timing != "" || c.Freshness != "" || c.FreshnessWatermarkMs != nil ||
-		c.Uniqueness != "" || c.UniquenessScope != "" ||
+		c.Units != "" || c.UnitsCurrencyField != "" || c.Rounding != "" ||
+		c.Timing != "" || c.TimingMaxLatencyMs != nil || c.TimingSLALatencyMs != nil || c.TimingTimeoutMs != nil ||
+		c.Freshness != "" || c.FreshnessWatermarkMs != nil ||
+		c.Uniqueness != "" || c.UniquenessScope != "" || c.IdempotencyKey != "" ||
 		c.ErrorSemantics != "" || c.ErrorIdempotent != nil || c.Interpretation != "" ||
 		c.OperationalClassification != "" || c.RateLimit != "" ||
 		c.UnitsScaleFactor != nil || c.PrecisionDecimalPlaces != nil ||

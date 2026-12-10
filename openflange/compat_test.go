@@ -33,7 +33,6 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           completeness:
             includeZeroValues: true
@@ -82,15 +81,24 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           completeness:
             includeZeroValues: true
             completeSnapshot: true
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	propYAML := `spec: openflange.org/flow/v0.1
 id: fee-flow
 mode: proposed
+baseline:
+  id: fee-flow
+  path: ./base.flow.yaml
+provenance:
+  source: pull-request
+  method: flow-diff
 systems:
   producer:
     kind: pipe
@@ -104,10 +112,13 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           completeness:
             completeSnapshot: false
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	baseFlow, err := ParseFlowFile("base.flow.yaml", []byte(baseYAML))
 	if err != nil {
@@ -142,10 +153,10 @@ systems:
   producer:
     kind: pipe
     specRef: specscore://spec/features/billing#req:all-events
-    meanings:
-      - ref: meaning://finance/billable-event
     outputs:
       events:
+        meanings:
+          - ref: meaning://finance/billable-event
         guarantees:
           completeness:
             completeSnapshot: true
@@ -153,16 +164,26 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           completeness:
             completeSnapshot: true
           businessInvariants:
-            - ref: specscore://spec/features/billing#ac:zero-events-billed
+            - id: zero-events-billed
+              ref: specscore://spec/features/billing#ac:zero-events-billed
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	propYAML := `spec: openflange.org/flow/v0.1
 id: ref-drop-flow
 mode: proposed
+baseline:
+  id: ref-drop-flow
+  path: ./base.flow.yaml
+provenance:
+  source: pull-request
+  method: flow-diff
 systems:
   producer:
     kind: pipe
@@ -175,10 +196,13 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           completeness:
             completeSnapshot: true
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	baseFlow, err := ParseFlowFile("base.flow.yaml", []byte(baseYAML))
 	if err != nil {
@@ -213,6 +237,12 @@ func TestCompat_NodeTransformContractEffectsConflict(t *testing.T) {
 	yamlDoc := `spec: openflange.org/flow/v0.1
 id: transform-conflict
 mode: proposed
+baseline:
+  id: transform-conflict-base
+  path: ./base.flow.yaml
+provenance:
+  source: pull-request
+  method: flow-diff
 systems:
   producer:
     kind: pipe
@@ -232,10 +262,13 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           completeness:
             includeZeroValues: true
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	flow, err := ParseFlowFile("transform.flow.yaml", []byte(yamlDoc))
 	if err != nil {
@@ -265,9 +298,12 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         meanings:
           - ref: https://meaninggraph.org/concepts/net-revenue
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	mFlow, err := ParseFlowFile("mismatch.flow.yaml", []byte(mismatchYAML))
 	if err != nil {
@@ -290,9 +326,12 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         meanings:
           - ref: https://meaninggraph.org/concepts/net-revenue
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	oFlow, err := ParseFlowFile("onesided.flow.yaml", []byte(oneSidedYAML))
 	if err != nil {
@@ -330,7 +369,6 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           ordering:
             ordered: true
@@ -344,6 +382,10 @@ systems:
             decimalPlaces: 4
           operationalConstraints:
             classification: public
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	flow, err := ParseFlowFile("subfields.flow.yaml", []byte(yamlDoc))
 	if err != nil {
@@ -361,6 +403,7 @@ systems:
 	}
 }
 
+// Intentional negative schema fixture: tests unknown custom keys yielding SeverityUncertain.
 func TestCompat_UnknownContractKeyAndDimensionYieldUncertain(t *testing.T) {
 	yamlDoc := `spec: openflange.org/flow/v0.1
 id: unknown-keys
@@ -378,10 +421,13 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           extra:
             quantum_coherence: ultra
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	flow, err := ParseFlowFile("unknown.flow.yaml", []byte(yamlDoc))
 	if err != nil {
@@ -415,13 +461,16 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         meanings:
           - ref: https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/MonetaryAmount
             profile: fibo
           - ref: https://schema.org/MonetaryAmount
             field: feeAmount
             profile: schema-org
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	flow, err := ParseFlowFile("ext-iri.flow.yaml", []byte(yamlDoc))
 	if err != nil {
@@ -453,10 +502,13 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           operationalConstraints:
             classification: confidential
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	fFlow, err := ParseFlowFile("regulated-fail.flow.yaml", []byte(failDoc))
 	if err != nil {
@@ -482,10 +534,13 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           operationalConstraints:
             classification: regulated
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	oFlow, err := ParseFlowFile("regulated-ok.flow.yaml", []byte(okDoc))
 	if err != nil {
@@ -497,7 +552,7 @@ systems:
 	}
 }
 
-// D2: contractTerms id must be recognized without triggering UnknownKeys / uncertain.
+// D2: contractTerms id on port guarantees/expectations and edge expectations must not trigger UnknownKeys / uncertain.
 func TestCompat_ContractTermsIDDoesNotTriggerUncertain(t *testing.T) {
 	yamlDoc := `spec: openflange.org/flow/v0.1
 id: contract-terms-id
@@ -515,7 +570,6 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           id: cons-expectations
           completeness:
@@ -524,7 +578,7 @@ flows:
   - id: edge-1
     from: producer.outputs.events
     to: consumer.inputs.events
-    contractTerms:
+    expectations:
       id: edge-terms
       completeness:
         includeZeroValues: true
@@ -557,7 +611,6 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           completeness:
             includeZeroValues: true
@@ -609,7 +662,6 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         meanings:
           - ref: https://meaninggraph.org/concepts/posted-tx
         expectations:
@@ -620,10 +672,20 @@ systems:
             decimalPlaces: 4
           operationalConstraints:
             classification: confidential
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	propYAML := `spec: openflange.org/flow/v0.1
 id: subfield-diff
 mode: proposed
+baseline:
+  id: subfield-diff
+  path: ./base.flow.yaml
+provenance:
+  source: pull-request
+  method: flow-diff
 systems:
   producer:
     kind: pipe
@@ -643,7 +705,6 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           ordering:
             ordered: true
@@ -652,6 +713,10 @@ systems:
             decimalPlaces: 2
           operationalConstraints:
             classification: pii
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	bFlow, err := ParseFlowFile("base.flow.yaml", []byte(baseYAML))
 	if err != nil {
@@ -716,7 +781,6 @@ systems:
     kind: pipe
     inputs:
       events:
-        from: producer.outputs.events
         expectations:
           ordering:
             ordered: true
@@ -734,6 +798,10 @@ systems:
             idempotent: true
           operationalConstraints:
             rateLimit: "1000 req/s"
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
 `
 	flow, err := ParseFlowFile("d5.flow.yaml", []byte(yamlDoc))
 	if err != nil {
@@ -749,5 +817,136 @@ systems:
 		!hasFinding(rep, SeverityCriticalBreak, "error_semantics") ||
 		!hasFinding(rep, SeverityUncertain, "operational_constraints") {
 		t.Fatalf("expected breaks on ordering/freshness/uniqueness/error_semantics + uncertain on rateLimit; got %+v", rep.Findings)
+	}
+}
+
+// D3 edge subfields: verify timing.slaLatencyMs, timing.timeoutMs, and uniqueness.idempotencyKey on edges.
+func TestCompat_EdgeSubfieldsSLATimeoutAndIdempotencyKey(t *testing.T) {
+	slaYAML := `spec: openflange.org/flow/v0.1
+id: edge-sla-break
+mode: declared
+systems:
+  producer:
+    kind: pipe
+    outputs:
+      events:
+        guarantees:
+          timing:
+            maxLatencyMs: 5000
+  consumer:
+    kind: pipe
+    inputs:
+      events: {}
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
+    expectations:
+      timing:
+        slaLatencyMs: 100
+`
+	slaFlow, err := ParseFlowFile("sla.flow.yaml", []byte(slaYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slaRep := AnalyzeFlowCompatibility(slaFlow)
+	if slaRep.Compatible || !hasFinding(slaRep, SeverityCriticalBreak, "timing") {
+		t.Fatalf("expected timing critical break when edge slaLatencyMs=100 < producer maxLatencyMs=5000, got %+v", slaRep.Findings)
+	}
+
+	timeoutYAML := `spec: openflange.org/flow/v0.1
+id: edge-timeout-break
+mode: declared
+systems:
+  producer:
+    kind: pipe
+    outputs:
+      events:
+        guarantees:
+          timing:
+            maxLatencyMs: 5000
+  consumer:
+    kind: pipe
+    inputs:
+      events: {}
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
+    expectations:
+      timing:
+        timeoutMs: 100
+`
+	timeoutFlow, err := ParseFlowFile("timeout.flow.yaml", []byte(timeoutYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeoutRep := AnalyzeFlowCompatibility(timeoutFlow)
+	if timeoutRep.Compatible || !hasFinding(timeoutRep, SeverityCriticalBreak, "timing") {
+		t.Fatalf("expected timing critical break when edge timeoutMs=100 < producer maxLatencyMs=5000, got %+v", timeoutRep.Findings)
+	}
+
+	idemExpYAML := `spec: openflange.org/flow/v0.1
+id: edge-idem-expectation-break
+mode: declared
+systems:
+  producer:
+    kind: pipe
+    outputs:
+      events:
+        guarantees:
+          uniqueness:
+            idempotencyKey: event_id
+  consumer:
+    kind: pipe
+    inputs:
+      events: {}
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
+    expectations:
+      uniqueness:
+        idempotencyKey: txn_id
+`
+	idemExpFlow, err := ParseFlowFile("idem-exp.flow.yaml", []byte(idemExpYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idemExpRep := AnalyzeFlowCompatibility(idemExpFlow)
+	if idemExpRep.Compatible || !hasFinding(idemExpRep, SeverityCriticalBreak, "uniqueness") {
+		t.Fatalf("expected uniqueness critical break on mismatched edge idempotencyKey expectation, got %+v", idemExpRep.Findings)
+	}
+
+	idemGuarYAML := `spec: openflange.org/flow/v0.1
+id: edge-idem-guarantee-conflict
+mode: declared
+systems:
+  producer:
+    kind: pipe
+    outputs:
+      events:
+        guarantees:
+          uniqueness:
+            idempotencyKey: event_id
+  consumer:
+    kind: pipe
+    inputs:
+      events: {}
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
+    guarantees:
+      uniqueness:
+        idempotencyKey: txn_id
+`
+	idemGuarFlow, err := ParseFlowFile("idem-guar.flow.yaml", []byte(idemGuarYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idemGuarRep := AnalyzeFlowCompatibility(idemGuarFlow)
+	if idemGuarRep.Compatible || !hasFinding(idemGuarRep, SeverityCriticalBreak, "edge_contract") {
+		t.Fatalf("expected edge_contract critical break when edge guarantee contradicts producer idempotencyKey, got %+v", idemGuarRep.Findings)
 	}
 }
