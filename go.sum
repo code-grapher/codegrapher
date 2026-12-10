@@ -83,8 +83,8 @@ github.com/rivo/uniseg v0.4.7/go.mod h1:FN3SvrM+Zdj16jyLfmOkMNblXMcoc8DfTHruCPUc
 github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQDYRxCVz55jmeOWTM=
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 h1:1EYB5IzjZawrrnELUi78f9fPu57HuXjmddZPjrls/28=
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3/go.mod h1:JXeL+ps8p7/KNMjDQk3TCwPpBy0wYklyWTfbkIzdIFU=
-github.com/specscore/specscore-cli v0.40.0 h1:wKig5ZOQJkRC87UhPtOd8SEcxlJw5ufxNptu1f+l1BQ=
-github.com/specscore/specscore-cli v0.40.0/go.mod h1:C+aNi9cGcu1EU57vFJbOxVrUPRsKjbBZEbH/IeHlOnc=
+github.com/specscore/specscore-cli v0.62.0 h1:9U7qX0rQl9OcWOZcykYhWOMI2Fj6aVefzmZTxn6EWLk=
+github.com/specscore/specscore-cli v0.62.0/go.mod h1:XI40jIZ4+3rf/0VS+GqLe6dOz3ZL2J7boyivx8UQtLQ=
 github.com/spf13/cobra v1.10.2 h1:DMTTonx5m65Ic0GOoRY2c16WCbHxOOw6xxezuLaBpcU=
 github.com/spf13/cobra v1.10.2/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiTUUS4=
 github.com/spf13/pflag v1.0.9/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=

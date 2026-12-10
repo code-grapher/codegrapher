@@ -10,7 +10,7 @@ require (
 	github.com/meaninggraph/cli v0.3.0
 	github.com/modelspec-org/cli v0.2.0
 	github.com/odvcencio/gotreesitter v0.20.2
-	github.com/specscore/specscore-cli v0.40.0
+	github.com/specscore/specscore-cli v0.62.0
 	github.com/spf13/cobra v1.10.2
 	github.com/strongo/buildinfo v0.3.2
 	github.com/strongo/cli-helpers v0.26.0
@@ -26,6 +26,7 @@ require (
 	github.com/agext/levenshtein v1.2.3 // indirect
 	github.com/apparentlymart/go-textseg/v15 v15.0.0 // indirect
 	github.com/apparentlymart/go-textseg/v17 v17.0.1 // indirect
+	github.com/bmatcuk/doublestar/v4 v4.10.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
 	github.com/charmbracelet/ultraviolet v0.0.0-20260803092147-8b693049ce2a // indirect
 	github.com/charmbracelet/x/ansi v0.11.7 // indirect
