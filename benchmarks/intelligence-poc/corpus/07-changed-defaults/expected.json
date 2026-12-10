@@ -1,0 +1,9 @@
+{
+  "id": "07-changed-defaults",
+  "class": "class_7_changed_defaults",
+  "title": "Changed fallback default (standard tax -> 0% tax)",
+  "expectedOutcome": "break",
+  "expectedSeverity": "critical_semantic_break",
+  "expectedDimensions": ["defaults"],
+  "isNegativeControl": false
+}

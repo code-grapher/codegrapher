@@ -1,0 +1,20 @@
+spec: openflange.org/flow/v0.1
+id: invoice-tax-defaults
+provenance: proposed
+nodes:
+  order_enricher:
+    pipe: ./pipes/order-enricher
+    outputs:
+      enriched_orders:
+        kind: records
+        guarantees:
+          defaults:
+            tax_rate: 0%
+  invoice_renderer:
+    pipe: ./pipes/invoice-renderer
+    inputs:
+      enriched_orders:
+        from: order_enricher.outputs.enriched_orders
+        expectations:
+          defaults:
+            tax_rate: standard

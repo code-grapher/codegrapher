@@ -1,0 +1,9 @@
+{
+  "id": "11-neg-fresher-lag",
+  "class": "negative_control_fresher_lag",
+  "title": "Negative control: producer improves freshness (5m -> 1m)",
+  "expectedOutcome": "benign",
+  "expectedSeverity": "none",
+  "expectedDimensions": [],
+  "isNegativeControl": true
+}

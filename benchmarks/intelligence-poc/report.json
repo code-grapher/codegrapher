@@ -1,0 +1,720 @@
+{
+  "generatedAtUtc": "2026-12-10T09:52:06Z",
+  "goVersion": "go1.27.3",
+  "goos": "darwin",
+  "goarch": "arm64",
+  "numCpu": 18,
+  "codebases": [
+    {
+      "name": "codegrapher",
+      "path": "/Users/alex/projects/.worktrees/meaningful-engineering-foundation/github.com/code-grapher/codegrapher",
+      "gitRevision": "49bc35b",
+      "indexedFiles": 1530,
+      "indexedNodes": 8819,
+      "indexedEdges": 27555,
+      "totalRepoSourceBytes": 6896375,
+      "totalRepoEstTokens": 1724094,
+      "indexDurationMs": 7794.829,
+      "tasks": [
+        {
+          "taskName": "symbol_brief_1",
+          "operation": "GetSymbolBrief",
+          "target": "Resolve",
+          "rawTraversalScope": "target package + dependency packages",
+          "rawTraversal": {
+            "durationMs": 1.645,
+            "filesRead": 93,
+            "bytes": 1083035,
+            "estTokens": 270759
+          },
+          "graphQuery": {
+            "durationMs": 27.569,
+            "bytes": 17214,
+            "estTokens": 4304
+          },
+          "intelCold": {
+            "durationMs": 7.297,
+            "bytes": 24782,
+            "estTokens": 6196
+          },
+          "intelWarm": {
+            "durationMs": 2.449,
+            "bytes": 24781,
+            "estTokens": 6196,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 43.702485675086756,
+          "tokenReductionPct": 97.71180063432853,
+          "warmSpeedupVsCold": 2.9795835034708045
+        },
+        {
+          "taskName": "symbol_brief_2",
+          "operation": "GetSymbolBrief",
+          "target": "IndexAll",
+          "rawTraversalScope": "target package + dependency packages",
+          "rawTraversal": {
+            "durationMs": 1.493,
+            "filesRead": 96,
+            "bytes": 822884,
+            "estTokens": 205721
+          },
+          "graphQuery": {
+            "durationMs": 21.328,
+            "bytes": 3512,
+            "estTokens": 878
+          },
+          "intelCold": {
+            "durationMs": 5.123,
+            "bytes": 7210,
+            "estTokens": 1803
+          },
+          "intelWarm": {
+            "durationMs": 2.114,
+            "bytes": 7209,
+            "estTokens": 1803,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 114.13092926490985,
+          "tokenReductionPct": 99.1238133199819,
+          "warmSpeedupVsCold": 2.4233680227057715
+        },
+        {
+          "taskName": "component_brief",
+          "operation": "GetComponentBrief",
+          "target": "internal/extract",
+          "rawTraversalScope": "component tree (internal/extract)",
+          "rawTraversal": {
+            "durationMs": 0.877,
+            "filesRead": 64,
+            "bytes": 756824,
+            "estTokens": 189206
+          },
+          "graphQuery": {
+            "durationMs": 4.407,
+            "bytes": 14056,
+            "estTokens": 3514
+          },
+          "intelCold": {
+            "durationMs": 40.353,
+            "bytes": 16214,
+            "estTokens": 4054
+          },
+          "intelWarm": {
+            "durationMs": 4.167,
+            "bytes": 16213,
+            "estTokens": 4054,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 46.67719254964845,
+          "tokenReductionPct": 97.85762607951122,
+          "warmSpeedupVsCold": 9.68394528437725
+        },
+        {
+          "taskName": "architecture_brief",
+          "operation": "GetArchitectureBrief",
+          "target": "root",
+          "rawTraversalScope": "all indexed repository source files",
+          "rawTraversal": {
+            "durationMs": 30.873,
+            "filesRead": 1530,
+            "bytes": 6896375,
+            "estTokens": 1724094
+          },
+          "graphQuery": {
+            "durationMs": 2.255,
+            "bytes": 150613,
+            "estTokens": 37654
+          },
+          "intelCold": {
+            "durationMs": 71.48,
+            "bytes": 43592,
+            "estTokens": 10898
+          },
+          "intelWarm": {
+            "durationMs": 30.588,
+            "bytes": 43591,
+            "estTokens": 10898,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 158.20276656267205,
+          "tokenReductionPct": 99.36789980243243,
+          "warmSpeedupVsCold": 2.336864129724075
+        },
+        {
+          "taskName": "change_impact",
+          "operation": "GetChangeImpact",
+          "target": "ExtractFile",
+          "rawTraversalScope": "affected packages",
+          "rawTraversal": {
+            "durationMs": 3.277,
+            "filesRead": 216,
+            "bytes": 2269228,
+            "estTokens": 567307
+          },
+          "graphQuery": {
+            "durationMs": 11.582,
+            "bytes": 26617,
+            "estTokens": 6655
+          },
+          "intelCold": {
+            "durationMs": 41.117,
+            "bytes": 159279,
+            "estTokens": 39820
+          },
+          "intelWarm": {
+            "durationMs": 3.837,
+            "bytes": 159278,
+            "estTokens": 39820,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 14.246874980380339,
+          "tokenReductionPct": 92.98091685806803,
+          "warmSpeedupVsCold": 10.715923898879332
+        },
+        {
+          "taskName": "task_context",
+          "operation": "GetTaskContext",
+          "target": "openflange contract compatibility",
+          "rawTraversalScope": "candidate feature/package files (openflange)",
+          "rawTraversal": {
+            "durationMs": 0.181,
+            "filesRead": 9,
+            "bytes": 115397,
+            "estTokens": 28850
+          },
+          "graphQuery": {
+            "durationMs": 11.274,
+            "bytes": 35677,
+            "estTokens": 8920
+          },
+          "intelCold": {
+            "durationMs": 108.851,
+            "bytes": 13936,
+            "estTokens": 3484
+          },
+          "intelWarm": {
+            "durationMs": 1.972,
+            "bytes": 13935,
+            "estTokens": 3484,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 8.280496555683122,
+          "tokenReductionPct": 87.92342955189476,
+          "warmSpeedupVsCold": 55.19827586206897
+        }
+      ],
+      "avgCompactionRatio": 64.20679093139675,
+      "avgTokenReductionPct": 95.82758104103614,
+      "warmCacheHitRate": 1,
+      "invalidationCheck": {
+        "targetSymbol": "Resolve",
+        "targetFile": "resolve/resolve.go",
+        "upstreamDepFile": "indexer/init.go",
+        "unrelatedSymbol": "capture",
+        "dependentInvalidated": true,
+        "digestChanged": true,
+        "unrelatedRemainedHit": true,
+        "invalidationAccuracy": 1
+      }
+    },
+    {
+      "name": "specscore-cli",
+      "path": "/Users/alex/projects/.worktrees/meaningful-engineering-foundation/github.com/specscore/specscore-cli",
+      "gitRevision": "d513cff",
+      "indexedFiles": 1470,
+      "indexedNodes": 20022,
+      "indexedEdges": 62390,
+      "totalRepoSourceBytes": 25737068,
+      "totalRepoEstTokens": 6434267,
+      "indexDurationMs": 8235.678,
+      "tasks": [
+        {
+          "taskName": "symbol_brief_1",
+          "operation": "GetSymbolBrief",
+          "target": "ParseReference",
+          "rawTraversalScope": "target package + dependency packages",
+          "rawTraversal": {
+            "durationMs": 3.069,
+            "filesRead": 144,
+            "bytes": 2114882,
+            "estTokens": 528721
+          },
+          "graphQuery": {
+            "durationMs": 11.109,
+            "bytes": 5301,
+            "estTokens": 1326
+          },
+          "intelCold": {
+            "durationMs": 3.07,
+            "bytes": 11704,
+            "estTokens": 2926
+          },
+          "intelWarm": {
+            "durationMs": 1.418,
+            "bytes": 11703,
+            "estTokens": 2926,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 180.69736842105263,
+          "tokenReductionPct": 99.44658850942984,
+          "warmSpeedupVsCold": 2.165021156558533
+        },
+        {
+          "taskName": "symbol_brief_2",
+          "operation": "GetSymbolBrief",
+          "target": "ScanDirective",
+          "rawTraversalScope": "target package + dependency packages",
+          "rawTraversal": {
+            "durationMs": 2.208,
+            "filesRead": 144,
+            "bytes": 2114882,
+            "estTokens": 528721
+          },
+          "graphQuery": {
+            "durationMs": 11.572,
+            "bytes": 2631,
+            "estTokens": 658
+          },
+          "intelCold": {
+            "durationMs": 2.606,
+            "bytes": 4403,
+            "estTokens": 1101
+          },
+          "intelWarm": {
+            "durationMs": 1.55,
+            "bytes": 4402,
+            "estTokens": 1101,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 480.3275039745628,
+          "tokenReductionPct": 99.79180871556899,
+          "warmSpeedupVsCold": 1.681290322580645
+        },
+        {
+          "taskName": "component_brief",
+          "operation": "GetComponentBrief",
+          "target": "pkg/sourceref",
+          "rawTraversalScope": "component tree (pkg/sourceref)",
+          "rawTraversal": {
+            "durationMs": 0.181,
+            "filesRead": 13,
+            "bytes": 130648,
+            "estTokens": 32662
+          },
+          "graphQuery": {
+            "durationMs": 6.524,
+            "bytes": 15640,
+            "estTokens": 3910
+          },
+          "intelCold": {
+            "durationMs": 74.446,
+            "bytes": 14056,
+            "estTokens": 3514
+          },
+          "intelWarm": {
+            "durationMs": 1.663,
+            "bytes": 14055,
+            "estTokens": 3514,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 9.294820717131474,
+          "tokenReductionPct": 89.24132018859837,
+          "warmSpeedupVsCold": 44.76608538785327
+        },
+        {
+          "taskName": "architecture_brief",
+          "operation": "GetArchitectureBrief",
+          "target": "root",
+          "rawTraversalScope": "all indexed repository source files",
+          "rawTraversal": {
+            "durationMs": 22.748,
+            "filesRead": 1470,
+            "bytes": 25737068,
+            "estTokens": 6434267
+          },
+          "graphQuery": {
+            "durationMs": 1.498,
+            "bytes": 144183,
+            "estTokens": 36046
+          },
+          "intelCold": {
+            "durationMs": 126.4,
+            "bytes": 42034,
+            "estTokens": 10509
+          },
+          "intelWarm": {
+            "durationMs": 33.983,
+            "bytes": 42033,
+            "estTokens": 10509,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 612.2916686491888,
+          "tokenReductionPct": 99.83667914309432,
+          "warmSpeedupVsCold": 3.719506812229645
+        },
+        {
+          "taskName": "change_impact",
+          "operation": "GetChangeImpact",
+          "target": "ParseReference",
+          "rawTraversalScope": "affected packages",
+          "rawTraversal": {
+            "durationMs": 2.896,
+            "filesRead": 144,
+            "bytes": 2114882,
+            "estTokens": 528721
+          },
+          "graphQuery": {
+            "durationMs": 5.229,
+            "bytes": 5217,
+            "estTokens": 1305
+          },
+          "intelCold": {
+            "durationMs": 71.972,
+            "bytes": 40413,
+            "estTokens": 10104
+          },
+          "intelWarm": {
+            "durationMs": 1.784,
+            "bytes": 40412,
+            "estTokens": 10103,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 52.33172493999456,
+          "tokenReductionPct": 98.08911324603453,
+          "warmSpeedupVsCold": 40.34304932735426
+        },
+        {
+          "taskName": "task_context",
+          "operation": "GetTaskContext",
+          "target": "trace discover feature",
+          "rawTraversalScope": "candidate feature/package files (pkg/trace)",
+          "rawTraversal": {
+            "durationMs": 0.102,
+            "filesRead": 3,
+            "bytes": 24263,
+            "estTokens": 6066
+          },
+          "graphQuery": {
+            "durationMs": 10.173,
+            "bytes": 40157,
+            "estTokens": 10040
+          },
+          "intelCold": {
+            "durationMs": 41.209,
+            "bytes": 11958,
+            "estTokens": 2990
+          },
+          "intelWarm": {
+            "durationMs": 1.293,
+            "bytes": 11957,
+            "estTokens": 2990,
+            "cacheHit": true
+          },
+          "compactionRatioVsRaw": 2.0290182304733233,
+          "tokenReductionPct": 50.71508057536166,
+          "warmSpeedupVsCold": 31.870843000773398
+        }
+      ],
+      "avgCompactionRatio": 222.82868415540062,
+      "avgTokenReductionPct": 89.52009839634796,
+      "warmCacheHitRate": 1,
+      "invalidationCheck": {
+        "targetSymbol": "ParseReference",
+        "targetFile": "pkg/sourceref/sourceref.go",
+        "upstreamDepFile": "pkg/lint/implements_reference.go",
+        "unrelatedSymbol": "ScanDirective",
+        "dependentInvalidated": true,
+        "digestChanged": true,
+        "unrelatedRemainedHit": true,
+        "invalidationAccuracy": 1
+      }
+    }
+  ],
+  "semanticBenchmark": {
+    "corpusDir": "/Users/alex/projects/.worktrees/meaningful-engineering-foundation/github.com/code-grapher/codegrapher/benchmarks/intelligence-poc/corpus",
+    "totalCases": 13,
+    "positiveCases": 9,
+    "negativeControls": 4,
+    "truePositives": 9,
+    "trueNegatives": 4,
+    "falsePositives": 0,
+    "falseNegatives": 0,
+    "precision": 1,
+    "recall": 1,
+    "f1": 1,
+    "falsePositiveRate": 0,
+    "cases": [
+      {
+        "id": "01-missing-zero-value",
+        "class": "class_1_missing_records_zero_value_events",
+        "title": "Missing records / zero-value billable events dropped",
+        "isNegativeControl": false,
+        "expectedOutcome": "break",
+        "expectedSeverity": "critical_semantic_break",
+        "expectedDimensions": [
+          "zero_value_handling"
+        ],
+        "actualCriticalBreaks": 1,
+        "actualAssumptions": 0,
+        "actualDimensions": [
+          "zero_value_handling"
+        ],
+        "proposedHasBreakDiff": true,
+        "proposedDiffFindings": 2,
+        "verdict": "TP",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "02-changed-units",
+        "class": "class_2_changed_units",
+        "title": "Changed monetary units (cents -\u003e EUR)",
+        "isNegativeControl": false,
+        "expectedOutcome": "break",
+        "expectedSeverity": "critical_semantic_break",
+        "expectedDimensions": [
+          "units"
+        ],
+        "actualCriticalBreaks": 2,
+        "actualAssumptions": 0,
+        "actualDimensions": [
+          "units"
+        ],
+        "proposedHasBreakDiff": true,
+        "proposedDiffFindings": 2,
+        "verdict": "TP",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "03-changed-rounding",
+        "class": "class_3_changed_rounding",
+        "title": "Changed rounding mode (half-up -\u003e banker's half-even)",
+        "isNegativeControl": false,
+        "expectedOutcome": "break",
+        "expectedSeverity": "critical_semantic_break",
+        "expectedDimensions": [
+          "rounding"
+        ],
+        "actualCriticalBreaks": 1,
+        "actualAssumptions": 0,
+        "actualDimensions": [
+          "rounding"
+        ],
+        "proposedHasBreakDiff": true,
+        "proposedDiffFindings": 1,
+        "verdict": "TP",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "04-changed-ordering",
+        "class": "class_4_changed_ordering",
+        "title": "Changed stream ordering (asc -\u003e desc)",
+        "isNegativeControl": false,
+        "expectedOutcome": "break",
+        "expectedSeverity": "critical_semantic_break",
+        "expectedDimensions": [
+          "ordering"
+        ],
+        "actualCriticalBreaks": 1,
+        "actualAssumptions": 0,
+        "actualDimensions": [
+          "ordering"
+        ],
+        "proposedHasBreakDiff": true,
+        "proposedDiffFindings": 1,
+        "verdict": "TP",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "05-changed-completeness",
+        "class": "class_5_changed_completeness",
+        "title": "Changed completeness (complete -\u003e partial window)",
+        "isNegativeControl": false,
+        "expectedOutcome": "break",
+        "expectedSeverity": "critical_semantic_break",
+        "expectedDimensions": [
+          "completeness"
+        ],
+        "actualCriticalBreaks": 1,
+        "actualAssumptions": 0,
+        "actualDimensions": [
+          "completeness"
+        ],
+        "proposedHasBreakDiff": true,
+        "proposedDiffFindings": 1,
+        "verdict": "TP",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "06-changed-interpretation",
+        "class": "class_6_changed_interpretation",
+        "title": "Changed business interpretation (net -\u003e gross)",
+        "isNegativeControl": false,
+        "expectedOutcome": "break",
+        "expectedSeverity": "critical_semantic_break",
+        "expectedDimensions": [
+          "interpretation"
+        ],
+        "actualCriticalBreaks": 2,
+        "actualAssumptions": 0,
+        "actualDimensions": [
+          "interpretation"
+        ],
+        "proposedHasBreakDiff": true,
+        "proposedDiffFindings": 2,
+        "verdict": "TP",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "07-changed-defaults",
+        "class": "class_7_changed_defaults",
+        "title": "Changed fallback default (standard tax -\u003e 0% tax)",
+        "isNegativeControl": false,
+        "expectedOutcome": "break",
+        "expectedSeverity": "critical_semantic_break",
+        "expectedDimensions": [
+          "defaults"
+        ],
+        "actualCriticalBreaks": 1,
+        "actualAssumptions": 0,
+        "actualDimensions": [
+          "defaults"
+        ],
+        "proposedHasBreakDiff": true,
+        "proposedDiffFindings": 1,
+        "verdict": "TP",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "08-changed-timing",
+        "class": "class_8_changed_timing",
+        "title": "Changed window timing semantics (event_time -\u003e processing_time)",
+        "isNegativeControl": false,
+        "expectedOutcome": "break",
+        "expectedSeverity": "critical_semantic_break",
+        "expectedDimensions": [
+          "timing"
+        ],
+        "actualCriticalBreaks": 1,
+        "actualAssumptions": 0,
+        "actualDimensions": [
+          "timing"
+        ],
+        "proposedHasBreakDiff": true,
+        "proposedDiffFindings": 1,
+        "verdict": "TP",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "09-undocumented-assumption",
+        "class": "class_9_undocumented_consumer_assumption",
+        "title": "Undocumented consumer assumption without producer guarantee",
+        "isNegativeControl": false,
+        "expectedOutcome": "warning",
+        "expectedSeverity": "warning_undeclared_assumption",
+        "expectedDimensions": [
+          "uniqueness"
+        ],
+        "actualCriticalBreaks": 0,
+        "actualAssumptions": 1,
+        "actualDimensions": [
+          "uniqueness"
+        ],
+        "proposedHasBreakDiff": false,
+        "proposedDiffFindings": 1,
+        "verdict": "TP",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "10-neg-strengthen-cardinality",
+        "class": "negative_control_strengthen_cardinality",
+        "title": "Negative control: producer strengthens cardinality (any -\u003e one-to-one)",
+        "isNegativeControl": true,
+        "expectedOutcome": "benign",
+        "expectedSeverity": "none",
+        "expectedDimensions": [],
+        "actualCriticalBreaks": 0,
+        "actualAssumptions": 0,
+        "actualDimensions": null,
+        "proposedHasBreakDiff": false,
+        "proposedDiffFindings": 0,
+        "verdict": "TN",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "11-neg-fresher-lag",
+        "class": "negative_control_fresher_lag",
+        "title": "Negative control: producer improves freshness (5m -\u003e 1m)",
+        "isNegativeControl": true,
+        "expectedOutcome": "benign",
+        "expectedSeverity": "none",
+        "expectedDimensions": [],
+        "actualCriticalBreaks": 0,
+        "actualAssumptions": 0,
+        "actualDimensions": null,
+        "proposedHasBreakDiff": false,
+        "proposedDiffFindings": 0,
+        "verdict": "TN",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "12-neg-ordered-for-unordered",
+        "class": "negative_control_ordered_for_unordered",
+        "title": "Negative control: producer orders stream while consumer accepts unordered + synonym units/rounding",
+        "isNegativeControl": true,
+        "expectedOutcome": "benign",
+        "expectedSeverity": "none",
+        "expectedDimensions": [],
+        "actualCriticalBreaks": 0,
+        "actualAssumptions": 0,
+        "actualDimensions": null,
+        "proposedHasBreakDiff": false,
+        "proposedDiffFindings": 0,
+        "verdict": "TN",
+        "passed": true,
+        "disclaimerPresent": true
+      },
+      {
+        "id": "13-neg-metadata-only",
+        "class": "negative_control_metadata_only",
+        "title": "Negative control: implementation refactors preserving all guarantees",
+        "isNegativeControl": true,
+        "expectedOutcome": "benign",
+        "expectedSeverity": "none",
+        "expectedDimensions": [],
+        "actualCriticalBreaks": 0,
+        "actualAssumptions": 0,
+        "actualDimensions": null,
+        "proposedHasBreakDiff": false,
+        "proposedDiffFindings": 0,
+        "verdict": "TN",
+        "passed": true,
+        "disclaimerPresent": true
+      }
+    ]
+  },
+  "measurementScope": {
+    "measured": [
+      "Deterministic raw-source file traversal bytes and chars/4 estimated tokens across real workspace repositories",
+      "Deterministic CodeGrapher SQLite graph query JSON payload bytes and query latency (ms)",
+      "Cold vs warm progressive intelligence brief compilation latency (ms), JSON bytes, chars/4 estimated tokens, compaction ratio, and cache hit rate",
+      "Dependency-aware cache invalidation accuracy when an upstream dependency file changes while target file stays untouched",
+      "Static OpenFlange contract compatibility detection (True Positives, False Positives, False Negatives, Precision, Recall) over 9 semantic-incompatibility classes and 4 negative controls"
+    ],
+    "unmeasured": [
+      "Live LLM multi-turn agent reasoning loops, tool-selection decisions, and end-to-end task success rates",
+      "Actual provider-side LLM tokenizer counts and billed API token costs (only deterministic chars/4 estimates are reported)",
+      "Dynamic runtime stream execution and value-level behavioral compatibility (explicitly delegated to Rehearsal)"
+    ]
+  }
+}

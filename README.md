@@ -4,6 +4,10 @@ A code intelligence tool that builds and queries a SQLite knowledge graph of eve
 symbol, edge, and file in a codebase. Written in Go; single static binary, no
 runtime dependencies.
 
+SpecsCore defines what software should do. CodeGrapher provides intelligence
+about what software actually does. CodeGrapher discovers and understands
+semantic dependencies. Rehearsal validates semantic compatibility.
+
 Website: https://codegrapher.dev
 
 ## Video

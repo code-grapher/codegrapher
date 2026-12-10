@@ -1,0 +1,18 @@
+spec: openflange.org/flow/v0.1
+id: window-attribution-timing
+provenance: declared
+nodes:
+  click_stream:
+    pipe: ./pipes/click-stream
+    outputs:
+      clicks:
+        kind: records
+        guarantees:
+          timing: event_time
+  daily_rollup:
+    pipe: ./pipes/daily-rollup
+    inputs:
+      clicks:
+        from: click_stream.outputs.clicks
+        expectations:
+          timing: event_time

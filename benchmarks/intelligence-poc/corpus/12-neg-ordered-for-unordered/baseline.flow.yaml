@@ -1,0 +1,22 @@
+spec: openflange.org/flow/v0.1
+id: neg-ordered-for-unordered
+provenance: declared
+nodes:
+  indexer:
+    pipe: ./pipes/indexer
+    outputs:
+      docs:
+        kind: records
+        guarantees:
+          ordering: unordered
+          units: milliseconds
+          rounding: half_up
+  consumer:
+    pipe: ./pipes/consumer
+    inputs:
+      docs:
+        from: indexer.outputs.docs
+        expectations:
+          ordering: unordered
+          units: ms
+          rounding: round_half_up

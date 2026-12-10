@@ -554,6 +554,9 @@ func ExtractFile(path string, content []byte, lang model.Language) (model.Extrac
 	case model.LangSpecsCore:
 		// Parses the artifact bytes via the specdoc adapter (CWD-independent).
 		e.extractSpecsCore(content)
+	case model.LangOpenFlange:
+		// Parses OPENFLANGE.md, pipeline.yaml, and descriptive flow.yaml.
+		e.extractOpenFlange(content)
 	}
 
 	// For Go files, also run the framework route extractor.
@@ -566,6 +569,11 @@ func ExtractFile(path string, content []byte, lang model.Language) (model.Extrac
 			e.nodes = append(e.nodes, rn)
 		}
 		e.unresolvedRefs = append(e.unresolvedRefs, routeRefs...)
+	}
+
+	// Scan source comments for openflange:(produces|consumes|transforms|implements) directives.
+	if shouldScanOpenFlangeDirectives(lang) {
+		e.scanOpenFlangeDirectives()
 	}
 
 	return model.ExtractionResult{

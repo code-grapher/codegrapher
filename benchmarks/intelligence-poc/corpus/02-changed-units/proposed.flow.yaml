@@ -1,0 +1,24 @@
+spec: openflange.org/flow/v0.1
+id: ledger-currency-units
+provenance: proposed
+nodes:
+  checkout_pricer:
+    pipe: ./pipes/checkout-pricer
+    outputs:
+      charges:
+        kind: records
+        guarantees:
+          units: eur
+          fields:
+            amount:
+              units: eur
+  ledger_poster:
+    pipe: ./pipes/ledger-poster
+    inputs:
+      charges:
+        from: checkout_pricer.outputs.charges
+        expectations:
+          units: cents
+          fields:
+            amount:
+              units: cents

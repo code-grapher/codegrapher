@@ -1,0 +1,18 @@
+spec: openflange.org/flow/v0.1
+id: daily-settlement-completeness
+provenance: proposed
+nodes:
+  settlement_window:
+    pipe: ./pipes/settlement-window
+    outputs:
+      batches:
+        kind: records
+        guarantees:
+          completeness: partial_window
+  payout_disburser:
+    pipe: ./pipes/payout-disburser
+    inputs:
+      batches:
+        from: settlement_window.outputs.batches
+        expectations:
+          completeness: complete

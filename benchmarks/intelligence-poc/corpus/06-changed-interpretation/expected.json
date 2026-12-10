@@ -1,0 +1,9 @@
+{
+  "id": "06-changed-interpretation",
+  "class": "class_6_changed_interpretation",
+  "title": "Changed business interpretation (net -> gross)",
+  "expectedOutcome": "break",
+  "expectedSeverity": "critical_semantic_break",
+  "expectedDimensions": ["interpretation"],
+  "isNegativeControl": false
+}

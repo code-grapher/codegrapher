@@ -1,0 +1,37 @@
+spec: openflange.org/flow/v0.1
+id: neg-metadata-only
+provenance: proposed
+nodes:
+  producer:
+    pipe: ./pipes/producer-v2
+    description: Rewritten in Go for 2x throughput preserving every semantic contract
+    outputs:
+      events:
+        kind: records
+        guarantees:
+          cardinality: one-to-one
+          completeness: complete
+          zero_value_handling: preserve
+          ordering: asc
+          units: cents
+          rounding: half_up
+          timing: event_time
+          interpretation: net
+          defaults:
+            tax_rate: standard
+  consumer:
+    pipe: ./pipes/consumer
+    inputs:
+      events:
+        from: producer.outputs.events
+        expectations:
+          cardinality: one-to-one
+          completeness: complete
+          zero_value_handling: preserve
+          ordering: asc
+          units: cents
+          rounding: half_up
+          timing: event_time
+          interpretation: net
+          defaults:
+            tax_rate: standard

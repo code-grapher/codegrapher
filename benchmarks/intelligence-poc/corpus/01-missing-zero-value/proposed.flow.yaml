@@ -1,0 +1,21 @@
+spec: openflange.org/flow/v0.1
+id: usage-billing-zero-value
+provenance: proposed
+nodes:
+  meter_collector:
+    pipe: ./pipes/meter-collector
+    outputs:
+      billable_events:
+        kind: records
+        guarantees:
+          cardinality: any
+          zero_value_handling: drop_zero
+          completeness: complete
+  invoice_aggregator:
+    pipe: ./pipes/invoice-aggregator
+    inputs:
+      billable_events:
+        from: meter_collector.outputs.billable_events
+        expectations:
+          zero_value_handling: preserve
+          completeness: complete

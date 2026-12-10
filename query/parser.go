@@ -53,6 +53,7 @@ func init() {
 		"julia": true, "markdown": true, "html": true, "css": true,
 		"sql": true, "shell": true, "dockerfile": true,
 		"terraform": true, "protobuf": true, "graphql": true,
+		"openflange": true,
 	}
 }
 

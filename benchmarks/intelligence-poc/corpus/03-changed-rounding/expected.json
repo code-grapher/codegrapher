@@ -1,0 +1,9 @@
+{
+  "id": "03-changed-rounding",
+  "class": "class_3_changed_rounding",
+  "title": "Changed rounding mode (half-up -> banker's half-even)",
+  "expectedOutcome": "break",
+  "expectedSeverity": "critical_semantic_break",
+  "expectedDimensions": ["rounding"],
+  "isNegativeControl": false
+}

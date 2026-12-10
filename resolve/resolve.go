@@ -43,11 +43,14 @@ func Resolve(s *store.Store, projectRoot string) (Stats, error) {
 	// SpecsCore artifact index, built lazily once on first SpecsCore ref.
 	specsCoreCache := &specsCoreIndex{}
 
+	// OpenFlange node/port index, built lazily once on first OpenFlange ref.
+	openFlangeCache := &openFlangeIndex{}
+
 	var edges []model.Edge
 	stats := Stats{}
 
 	for _, ref := range refs {
-		edge := resolveRef(ref, s, projectRoot, goModulePath, importCache, pyVarTypeCache, jvmCtxCache, specsCoreCache)
+		edge := resolveRef(ref, s, projectRoot, goModulePath, importCache, pyVarTypeCache, jvmCtxCache, specsCoreCache, openFlangeCache)
 		if edge != nil {
 			edges = append(edges, *edge)
 			stats.Resolved++
@@ -101,6 +104,7 @@ func resolveRef(
 	pyVarTypeCache map[string]map[string]string,
 	jvmCtxCache map[string]*jvmFileContext,
 	specsCoreCache *specsCoreIndex,
+	openFlangeCache *openFlangeIndex,
 ) *model.Edge {
 	// Fill in missing FilePath / Language from the from-node.
 	if ref.FilePath == "" || ref.Language == "" || ref.Language == model.LangUnknown {
@@ -112,6 +116,10 @@ func resolveRef(
 				ref.Language = n.Language
 			}
 		}
+	}
+
+	if isOpenFlangeDirectiveRef(ref) {
+		return resolveOpenFlangeRef(ref, s, openFlangeCache, specsCoreCache)
 	}
 
 	switch ref.Language {
@@ -167,6 +175,8 @@ func resolveRef(
 		return resolveSqlRef(ref, s)
 	case model.LangSpecsCore:
 		return resolveSpecsCoreRef(ref, s, specsCoreCache)
+	case model.LangOpenFlange:
+		return resolveOpenFlangeRef(ref, s, openFlangeCache, specsCoreCache)
 	default:
 		return resolveGenericRef(ref, s)
 	}

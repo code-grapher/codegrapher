@@ -1,0 +1,18 @@
+spec: openflange.org/flow/v0.1
+id: account-entry-ordering
+provenance: proposed
+nodes:
+  event_reader:
+    pipe: ./pipes/event-reader
+    outputs:
+      entries:
+        kind: records
+        guarantees:
+          ordering: desc
+  running_balance:
+    pipe: ./pipes/running-balance
+    inputs:
+      entries:
+        from: event_reader.outputs.entries
+        expectations:
+          ordering: asc

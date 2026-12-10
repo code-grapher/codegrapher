@@ -1,0 +1,9 @@
+{
+  "id": "01-missing-zero-value",
+  "class": "class_1_missing_records_zero_value_events",
+  "title": "Missing records / zero-value billable events dropped",
+  "expectedOutcome": "break",
+  "expectedSeverity": "critical_semantic_break",
+  "expectedDimensions": ["zero_value_handling"],
+  "isNegativeControl": false
+}

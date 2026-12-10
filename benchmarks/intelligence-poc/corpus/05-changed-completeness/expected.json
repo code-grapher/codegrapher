@@ -1,0 +1,9 @@
+{
+  "id": "05-changed-completeness",
+  "class": "class_5_changed_completeness",
+  "title": "Changed completeness (complete -> partial window)",
+  "expectedOutcome": "break",
+  "expectedSeverity": "critical_semantic_break",
+  "expectedDimensions": ["completeness"],
+  "isNegativeControl": false
+}

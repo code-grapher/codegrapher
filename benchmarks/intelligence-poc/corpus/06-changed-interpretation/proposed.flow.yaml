@@ -1,0 +1,26 @@
+spec: openflange.org/flow/v0.1
+id: revenue-interpretation
+provenance: proposed
+nodes:
+  sales_export:
+    pipe: ./pipes/sales-export
+    outputs:
+      revenue:
+        kind: records
+        guarantees:
+          interpretation: gross
+          fields:
+            total:
+              interpretation: gross
+              units: cents
+  royalty_splitter:
+    pipe: ./pipes/royalty-splitter
+    inputs:
+      revenue:
+        from: sales_export.outputs.revenue
+        expectations:
+          interpretation: net
+          fields:
+            total:
+              interpretation: net
+              units: cents

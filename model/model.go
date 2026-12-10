@@ -60,6 +60,12 @@ const (
 	KindModelRecordset      NodeKind = "model_recordset"
 	KindModelMember         NodeKind = "model_member"
 	KindSemanticCode        NodeKind = "semantic_code"
+
+	// OpenFlange-native kinds, emitted by OpenFlange pipe/pipeline/flow extraction.
+	KindFlowPipe     NodeKind = "openflange_pipe"
+	KindFlowPort     NodeKind = "openflange_port"
+	KindFlow         NodeKind = "openflange_flow"
+	KindFlowContract NodeKind = "openflange_contract"
 )
 
 // NodeKinds lists every valid NodeKind (runtime-iterable, like NODE_KINDS).
@@ -74,6 +80,7 @@ var NodeKinds = []NodeKind{
 	KindMeaningGraph, KindMeaningConcept, KindModelModule, KindModelEntity,
 	KindModelComponent, KindModelEnum, KindModelCollection, KindModelRecordset,
 	KindModelMember, KindSemanticCode,
+	KindFlowPipe, KindFlowPort, KindFlow, KindFlowContract,
 }
 
 // EdgeKind is the type of a relationship between two nodes.
@@ -107,6 +114,15 @@ const (
 	EdgeMeasureInput     EdgeKind = "measure_input"
 	EdgeMeasureDimension EdgeKind = "measure_dimension"
 	EdgeMapsToCode       EdgeKind = "maps_to_code"
+
+	// OpenFlange-native edge kinds, emitted by OpenFlange extraction and source directives.
+	EdgeProduces          EdgeKind = "produces"
+	EdgeConsumes          EdgeKind = "consumes"
+	EdgeFlowsTo           EdgeKind = "flows_to"
+	EdgeGuarantees        EdgeKind = "guarantees"
+	EdgeExpects           EdgeKind = "expects"
+	EdgeReferencesMeaning EdgeKind = "references_meaning"
+	EdgeReferencesSpec    EdgeKind = "references_spec"
 )
 
 // Language identifies the programming language of a file or symbol.
@@ -154,6 +170,7 @@ const (
 	LangUnknown      Language = "unknown"
 	LangMeaningGraph Language = "meaninggraph"
 	LangModelSpec    Language = "modelspec"
+	LangOpenFlange   Language = "openflange"
 )
 
 // Node is a code symbol in the knowledge graph.

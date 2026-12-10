@@ -1,0 +1,18 @@
+spec: openflange.org/flow/v0.1
+id: neg-fresher-lag
+provenance: declared
+nodes:
+  metrics_feed:
+    pipe: ./pipes/metrics-feed
+    outputs:
+      metrics:
+        kind: records
+        guarantees:
+          freshness: max_lag:5m
+  dashboard_loader:
+    pipe: ./pipes/dashboard-loader
+    inputs:
+      metrics:
+        from: metrics_feed.outputs.metrics
+        expectations:
+          freshness: max_lag:5m

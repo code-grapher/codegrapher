@@ -1,0 +1,20 @@
+spec: openflange.org/flow/v0.1
+id: vat-rounding-policy
+provenance: declared
+nodes:
+  tax_calculator:
+    pipe: ./pipes/tax-calculator
+    outputs:
+      tax_lines:
+        kind: records
+        guarantees:
+          rounding: half_up
+          units: cents
+  fiscal_reporter:
+    pipe: ./pipes/fiscal-reporter
+    inputs:
+      tax_lines:
+        from: tax_calculator.outputs.tax_lines
+        expectations:
+          rounding: half_up
+          units: cents
