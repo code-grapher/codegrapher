@@ -2,6 +2,7 @@ package openflange
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -70,16 +71,18 @@ type CompatibilityReport struct {
 type ProposedChangeKind string
 
 const (
-	ChangeNewBreak          ProposedChangeKind = "new_semantic_break"
-	ChangeGuaranteeWeakened ProposedChangeKind = "guarantee_weakened"
-	ChangeGuaranteeChanged  ProposedChangeKind = "guarantee_changed"
-	ChangeGuaranteeRemoved  ProposedChangeKind = "guarantee_removed"
-	ChangeAssumptionExposed ProposedChangeKind = "assumption_exposed"
-	ChangeNodeRemoved       ProposedChangeKind = "node_removed"
-	ChangePathRemoved       ProposedChangeKind = "path_removed"
-	ChangeMeaningDrift      ProposedChangeKind = "meaning_drift"
-	ChangeSpecDrift         ProposedChangeKind = "spec_drift"
-	ChangeBenign            ProposedChangeKind = "benign_change"
+	ChangeNewBreak            ProposedChangeKind = "new_semantic_break"
+	ChangeGuaranteeWeakened   ProposedChangeKind = "guarantee_weakened"
+	ChangeGuaranteeChanged    ProposedChangeKind = "guarantee_changed"
+	ChangeGuaranteeRemoved    ProposedChangeKind = "guarantee_removed"
+	ChangeExpectationWeakened ProposedChangeKind = "expectation_weakened"
+	ChangeInvariantDropped    ProposedChangeKind = "invariant_dropped"
+	ChangeAssumptionExposed   ProposedChangeKind = "assumption_exposed"
+	ChangeNodeRemoved         ProposedChangeKind = "node_removed"
+	ChangePathRemoved         ProposedChangeKind = "path_removed"
+	ChangeMeaningDrift        ProposedChangeKind = "meaning_drift"
+	ChangeSpecDrift           ProposedChangeKind = "spec_drift"
+	ChangeBenign              ProposedChangeKind = "benign_change"
 )
 
 // ProposedChangeFinding describes a single semantic delta between baseline and
@@ -100,16 +103,18 @@ type ProposedChangeFinding struct {
 
 // FlowDiffReport compares a baseline flow against a proposed flow.
 type FlowDiffReport struct {
-	BaselineFlowID  string                  `json:"baselineFlowId"`
-	ProposedFlowID  string                  `json:"proposedFlowId"`
-	HasBreakingDiff bool                    `json:"hasBreakingDiff"`
-	RemovedNodes    int                     `json:"removedNodes,omitempty"`
-	RemovedEdges    int                     `json:"removedEdges,omitempty"`
-	BaselineReport  *CompatibilityReport    `json:"baselineReport"`
-	ProposedReport  *CompatibilityReport    `json:"proposedReport"`
-	Findings        []ProposedChangeFinding `json:"findings"`
-	BenignChanges   []ProposedChangeFinding `json:"benignChanges,omitempty"`
-	Disclaimer      string                  `json:"disclaimer"`
+	BaselineFlowID        string                  `json:"baselineFlowId"`
+	ProposedFlowID        string                  `json:"proposedFlowId"`
+	Verdict               string                  `json:"verdict"`
+	RequiresHumanApproval bool                    `json:"requiresHumanApproval"`
+	HasBreakingDiff       bool                    `json:"hasBreakingDiff"`
+	RemovedNodes          int                     `json:"removedNodes,omitempty"`
+	RemovedEdges          int                     `json:"removedEdges,omitempty"`
+	BaselineReport        *CompatibilityReport    `json:"baselineReport"`
+	ProposedReport        *CompatibilityReport    `json:"proposedReport"`
+	Findings              []ProposedChangeFinding `json:"findings"`
+	BenignChanges         []ProposedChangeFinding `json:"benignChanges,omitempty"`
+	Disclaimer            string                  `json:"disclaimer"`
 }
 
 // AnalyzeFlowCompatibility deterministically compares producer guarantees against
@@ -212,9 +217,7 @@ func AnalyzeFlowCompatibility(flow *FlowDocument) *CompatibilityReport {
 		report.EdgesAnalyzed++
 
 		guarantees := mergeContracts(prodNode.Guarantees, prodPort.Guarantees)
-		guarantees = mergeContracts(guarantees, edge.Guarantees)
 		expectations := mergeContracts(consNode.Expectations, consPort.Expectations)
-		expectations = mergeContracts(expectations, edge.Expectations)
 		// Include port-level and edge-level assumptions in expectations.
 		if len(consPort.Assumptions) > 0 {
 			expectations.Assumptions = append(expectations.Assumptions, consPort.Assumptions...)
@@ -246,7 +249,26 @@ func AnalyzeFlowCompatibility(flow *FlowDocument) *CompatibilityReport {
 		consProv := effectiveProvenance(expectations.Provenance, consPort.Provenance, consNode.Provenance, flow.Provenance)
 		edgeProv := combineProvenance(prodProv, consProv, edge.Provenance)
 
-		edgeFindings := compareContractPair(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, guarantees, expectations)
+		var edgeFindings []CompatibilityFinding
+		var transformFindings []CompatibilityFinding
+		guarantees, transformFindings = composeTransformEffects(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, prodNode, guarantees)
+		edgeFindings = append(edgeFindings, transformFindings...)
+
+		var edgeGuaranteeConflicts []CompatibilityFinding
+		guarantees, edgeGuaranteeConflicts = mergeAdditiveEdgeContract(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, "guarantees", guarantees, edge.Guarantees, len(edgeFindings))
+		edgeFindings = append(edgeFindings, edgeGuaranteeConflicts...)
+
+		var edgeExpectationConflicts []CompatibilityFinding
+		expectations, edgeExpectationConflicts = mergeAdditiveEdgeContract(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, "expectations", expectations, edge.Expectations, len(edgeFindings))
+		edgeFindings = append(edgeFindings, edgeExpectationConflicts...)
+
+		if edge.ContractTerms != nil {
+			var ctConflicts []CompatibilityFinding
+			expectations, ctConflicts = mergeAdditiveEdgeContract(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, "contractTerms", expectations, *edge.ContractTerms, len(edgeFindings))
+			edgeFindings = append(edgeFindings, ctConflicts...)
+		}
+
+		edgeFindings = append(edgeFindings, compareContractPair(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, guarantees, expectations)...)
 		edgeFindings = append(edgeFindings, compareFieldMeanings(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, prodPort, consPort, guarantees, expectations, len(edgeFindings))...)
 
 		if len(edgeFindings) == 0 {
@@ -300,6 +322,7 @@ func CompareFlows(baseline, proposed *FlowDocument) *FlowDiffReport {
 	}
 
 	if baseline == nil || proposed == nil {
+		diff.RequiresHumanApproval = true
 		for _, f := range propRep.Findings {
 			kind := ChangeNewBreak
 			if f.Severity == SeverityWarningAssumption {
@@ -318,6 +341,11 @@ func CompareFlows(baseline, proposed *FlowDocument) *FlowDiffReport {
 			if f.Severity == SeverityCriticalBreak {
 				diff.HasBreakingDiff = true
 			}
+		}
+		if diff.HasBreakingDiff {
+			diff.Verdict = "breaking"
+		} else {
+			diff.Verdict = "needs-review"
 		}
 		return diff
 	}
@@ -351,8 +379,11 @@ func CompareFlows(baseline, proposed *FlowDocument) *FlowDiffReport {
 			Provenance:    ProvenanceProposed,
 			Message:       f.Message,
 		})
-		if f.Severity == SeverityCriticalBreak {
+		switch f.Severity {
+		case SeverityCriticalBreak:
 			diff.HasBreakingDiff = true
+		case SeverityUncertain:
+			diff.RequiresHumanApproval = true
 		}
 	}
 
@@ -423,35 +454,71 @@ func CompareFlows(baseline, proposed *FlowDocument) *FlowDiffReport {
 			compareProducerGuaranteeDiffs(nodeID, portName, bg, pg, proposed, diff)
 		}
 
-		// Check MeaningGraph and SpecsCore reference drift on nodes.
+		inPorts := unionSortedKeys(bn.Inputs, pn.Inputs)
+		for _, portName := range inPorts {
+			bp := bn.Inputs[portName]
+			pp := pn.Inputs[portName]
+			be := mergeContracts(bn.Expectations, bp.Expectations)
+			pe := mergeContracts(pn.Expectations, pp.Expectations)
+			compareConsumerExpectationDiffs(nodeID, portName, be, pe, diff)
+		}
+
+		// Check MeaningGraph and SpecsCore reference drift on nodes (dropped refs require human approval).
 		if !stringSlicesEqual(bn.MeaningRefs, pn.MeaningRefs) {
+			dropped := missingRefs(bn.MeaningRefs, pn.MeaningRefs)
+			sev := SeverityInfo
+			msg := fmt.Sprintf("node %q meaning references changed from [%s] to [%s]", nodeID, strings.Join(bn.MeaningRefs, ", "), strings.Join(pn.MeaningRefs, ", "))
+			if len(dropped) > 0 {
+				sev = SeverityWarningAssumption
+				diff.RequiresHumanApproval = true
+				msg = fmt.Sprintf("node %q dropped meaning references %v (requires human approval)", nodeID, dropped)
+			}
 			diff.Findings = append(diff.Findings, ProposedChangeFinding{
 				Kind:          ChangeMeaningDrift,
-				Severity:      SeverityInfo,
+				Severity:      sev,
 				Node:          nodeID,
 				Dimension:     "meaning_refs",
 				BaselineValue: strings.Join(bn.MeaningRefs, ","),
 				ProposedValue: strings.Join(pn.MeaningRefs, ","),
 				Provenance:    ProvenanceProposed,
-				Message:       fmt.Sprintf("node %q meaning references changed from [%s] to [%s]", nodeID, strings.Join(bn.MeaningRefs, ", "), strings.Join(pn.MeaningRefs, ", ")),
+				Message:       msg,
 			})
 		}
 		if !stringSlicesEqual(bn.SpecRefs, pn.SpecRefs) {
+			dropped := missingRefs(bn.SpecRefs, pn.SpecRefs)
+			sev := SeverityInfo
+			msg := fmt.Sprintf("node %q SpecsCore references changed from [%s] to [%s]", nodeID, strings.Join(bn.SpecRefs, ", "), strings.Join(pn.SpecRefs, ", "))
+			if len(dropped) > 0 {
+				sev = SeverityWarningAssumption
+				diff.RequiresHumanApproval = true
+				msg = fmt.Sprintf("node %q dropped SpecsCore references %v (requires human approval)", nodeID, dropped)
+			}
 			diff.Findings = append(diff.Findings, ProposedChangeFinding{
 				Kind:          ChangeSpecDrift,
-				Severity:      SeverityInfo,
+				Severity:      sev,
 				Node:          nodeID,
 				Dimension:     "spec_refs",
 				BaselineValue: strings.Join(bn.SpecRefs, ","),
 				ProposedValue: strings.Join(pn.SpecRefs, ","),
 				Provenance:    ProvenanceProposed,
-				Message:       fmt.Sprintf("node %q SpecsCore references changed from [%s] to [%s]", nodeID, strings.Join(bn.SpecRefs, ", "), strings.Join(pn.SpecRefs, ", ")),
+				Message:       msg,
 			})
 		}
 	}
 
 	if propRep.CriticalBreaks > baseRep.CriticalBreaks {
 		diff.HasBreakingDiff = true
+	}
+	if propRep.UncertainFindings > 0 {
+		diff.RequiresHumanApproval = true
+	}
+	switch {
+	case diff.HasBreakingDiff:
+		diff.Verdict = "breaking"
+	case diff.RequiresHumanApproval || propRep.UncertainFindings > 0 || propRep.UndeclaredAssumptions > 0:
+		diff.Verdict = "needs-review"
+	default:
+		diff.Verdict = "benign"
 	}
 	return diff
 }
@@ -487,10 +554,68 @@ func compareFieldMeanings(
 ) []CompatibilityFinding {
 	var out []CompatibilityFinding
 	seq := seqOffset
-	nextID := func(field string) string {
+	nextID := func(scope string) string {
 		seq++
-		return fmt.Sprintf("%s:meaning.%s#%d", edgeLabel, field, seq)
+		return fmt.Sprintf("%s:meaning.%s#%d", edgeLabel, scope, seq)
 	}
+
+	// Port-level semantic meanings (without field scoping).
+	pPortMeanings := appendUniqueStrings(prodPort.PortMeanings)
+	cPortMeanings := appendUniqueStrings(consPort.PortMeanings)
+	switch {
+	case len(pPortMeanings) > 0 && len(cPortMeanings) == 0:
+		out = append(out, CompatibilityFinding{
+			ID:                 nextID("port"),
+			Severity:           SeverityUncertain,
+			Edge:               edgeLabel,
+			ProducerNode:       prodNode,
+			ProducerPort:       prodPortName,
+			ConsumerNode:       consNode,
+			ConsumerPort:       consPortName,
+			Dimension:          "semantic",
+			ProducerValue:      strings.Join(pPortMeanings, ","),
+			Provenance:         edgeProv,
+			ProducerProvenance: prodProv,
+			ConsumerProvenance: consProv,
+			Message:            fmt.Sprintf("one-sided port semantic meaning on %s: producer binds %v, consumer port declares no semantic meaning", edgeLabel, pPortMeanings),
+		})
+	case len(cPortMeanings) > 0 && len(pPortMeanings) == 0:
+		out = append(out, CompatibilityFinding{
+			ID:                 nextID("port"),
+			Severity:           SeverityUncertain,
+			Edge:               edgeLabel,
+			ProducerNode:       prodNode,
+			ProducerPort:       prodPortName,
+			ConsumerNode:       consNode,
+			ConsumerPort:       consPortName,
+			Dimension:          "semantic",
+			ConsumerExpected:   strings.Join(cPortMeanings, ","),
+			Provenance:         edgeProv,
+			ProducerProvenance: prodProv,
+			ConsumerProvenance: consProv,
+			Message:            fmt.Sprintf("one-sided port semantic meaning on %s: consumer expects %v, producer port declares no semantic meaning", edgeLabel, cPortMeanings),
+		})
+	case len(cPortMeanings) > 0 && len(pPortMeanings) > 0:
+		if hasMissingString(cPortMeanings, pPortMeanings) {
+			out = append(out, CompatibilityFinding{
+				ID:                 nextID("port"),
+				Severity:           SeverityCriticalBreak,
+				Edge:               edgeLabel,
+				ProducerNode:       prodNode,
+				ProducerPort:       prodPortName,
+				ConsumerNode:       consNode,
+				ConsumerPort:       consPortName,
+				Dimension:          "semantic",
+				ProducerValue:      strings.Join(pPortMeanings, ","),
+				ConsumerExpected:   strings.Join(cPortMeanings, ","),
+				Provenance:         edgeProv,
+				ProducerProvenance: prodProv,
+				ConsumerProvenance: consProv,
+				Message:            fmt.Sprintf("port semantic meaning mismatch on %s: producer binds %v, consumer expects %v", edgeLabel, pPortMeanings, cPortMeanings),
+			})
+		}
+	}
+
 	prodFields := map[string][]string{}
 	for f, refs := range prodPort.FieldMeanings {
 		prodFields[f] = append(prodFields[f], refs...)
@@ -509,29 +634,46 @@ func compareFieldMeanings(
 			consFields[f] = append(consFields[f], fc.Meaning...)
 		}
 	}
-	fNames := make([]string, 0, len(consFields))
-	for f := range consFields {
-		fNames = append(fNames, f)
-	}
-	sort.Strings(fNames)
+	fNames := unionSortedKeys(prodFields, consFields)
 	for _, fn := range fNames {
 		cRefs := consFields[fn]
 		pRefs := prodFields[fn]
-		if len(cRefs) == 0 || len(pRefs) == 0 {
-			continue
-		}
-		pSet := map[string]bool{}
-		for _, r := range pRefs {
-			pSet[r] = true
-		}
-		missing := false
-		for _, cr := range cRefs {
-			if !pSet[cr] {
-				missing = true
-				break
-			}
-		}
-		if missing {
+		switch {
+		case len(cRefs) > 0 && len(pRefs) == 0:
+			out = append(out, CompatibilityFinding{
+				ID:                 nextID(fn),
+				Severity:           SeverityUncertain,
+				Edge:               edgeLabel,
+				ProducerNode:       prodNode,
+				ProducerPort:       prodPortName,
+				ConsumerNode:       consNode,
+				ConsumerPort:       consPortName,
+				Dimension:          "semantic",
+				Field:              fn,
+				ConsumerExpected:   strings.Join(cRefs, ","),
+				Provenance:         edgeProv,
+				ProducerProvenance: prodProv,
+				ConsumerProvenance: consProv,
+				Message:            fmt.Sprintf("one-sided field semantic meaning on %s field %q: consumer expects %v, producer has no semantic binding", edgeLabel, fn, cRefs),
+			})
+		case len(pRefs) > 0 && len(cRefs) == 0:
+			out = append(out, CompatibilityFinding{
+				ID:                 nextID(fn),
+				Severity:           SeverityUncertain,
+				Edge:               edgeLabel,
+				ProducerNode:       prodNode,
+				ProducerPort:       prodPortName,
+				ConsumerNode:       consNode,
+				ConsumerPort:       consPortName,
+				Dimension:          "semantic",
+				Field:              fn,
+				ProducerValue:      strings.Join(pRefs, ","),
+				Provenance:         edgeProv,
+				ProducerProvenance: prodProv,
+				ConsumerProvenance: consProv,
+				Message:            fmt.Sprintf("one-sided field semantic meaning on %s field %q: producer binds %v, consumer declares no semantic binding", edgeLabel, fn, pRefs),
+			})
+		case len(cRefs) > 0 && len(pRefs) > 0 && hasMissingString(cRefs, pRefs):
 			out = append(out, CompatibilityFinding{
 				ID:                 nextID(fn),
 				Severity:           SeverityCriticalBreak,
@@ -540,7 +682,7 @@ func compareFieldMeanings(
 				ProducerPort:       prodPortName,
 				ConsumerNode:       consNode,
 				ConsumerPort:       consPortName,
-				Dimension:          "interpretation",
+				Dimension:          "semantic",
 				Field:              fn,
 				ProducerValue:      strings.Join(pRefs, ","),
 				ConsumerExpected:   strings.Join(cRefs, ","),
@@ -578,6 +720,7 @@ func compareProducerGuaranteeDiffs(nodeID, portName string, bg, pg SemanticContr
 			continue
 		}
 		if d.bval != "" && d.pval == "" {
+			diff.RequiresHumanApproval = true
 			diff.Findings = append(diff.Findings, ProposedChangeFinding{
 				Kind:          ChangeGuaranteeRemoved,
 				Severity:      SeverityWarningAssumption,
@@ -632,8 +775,10 @@ func compareProducerGuaranteeDiffs(nodeID, portName string, bg, pg SemanticContr
 			})
 		} else if !allConsumersSatisfied {
 			diff.HasBreakingDiff = true
+			diff.RequiresHumanApproval = true
 		} else {
 			// Changed between incompatible values on a port whose consumers didn't specify expectation.
+			diff.RequiresHumanApproval = true
 			diff.Findings = append(diff.Findings, ProposedChangeFinding{
 				Kind:          ChangeGuaranteeChanged,
 				Severity:      SeverityWarningAssumption,
@@ -819,6 +964,177 @@ func compareContractPair(
 		if f := checkDimension(nextID("extra", k), edgeLabel, prodNode, prodPort, consNode, consPort, prodProv, consProv, edgeProv, k, "", got, want, false); f != nil {
 			findings = append(findings, *f)
 		}
+	}
+
+	// 6. Structured RFC 0005 sub-field checks (ordering.scope, units.scaleFactor/currencyField,
+	// precision.decimalPlaces, operationalConstraints.classification, timing SLA/timeout, uniqueness scope/key).
+	if expectations.OrderingScope != "" && !strings.EqualFold(expectations.OrderingScope, "unordered") {
+		if guarantees.OrderingScope == "" {
+			if f := checkDimension(nextID("ordering_scope", ""), edgeLabel, prodNode, prodPort, consNode, consPort, prodProv, consProv, edgeProv, "ordering_scope", "", "", expectations.OrderingScope, false); f != nil {
+				findings = append(findings, *f)
+			}
+		} else if orderingScopeRank(guarantees.OrderingScope) < orderingScopeRank(expectations.OrderingScope) {
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("ordering_scope", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "ordering", ProducerValue: guarantees.OrderingScope, ConsumerExpected: expectations.OrderingScope,
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("ordering scope mismatch on %s: producer %q is weaker than consumer expected %q", edgeLabel, guarantees.OrderingScope, expectations.OrderingScope),
+			})
+		}
+	}
+
+	if expectations.UnitsScaleFactor != nil && guarantees.UnitsScaleFactor != nil && *guarantees.UnitsScaleFactor != *expectations.UnitsScaleFactor {
+		findings = append(findings, CompatibilityFinding{
+			ID: nextID("units_scale", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+			ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+			Dimension: "units", ProducerValue: fmt.Sprintf("scaleFactor=%g", *guarantees.UnitsScaleFactor), ConsumerExpected: fmt.Sprintf("scaleFactor=%g", *expectations.UnitsScaleFactor),
+			Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+			Message: fmt.Sprintf("unit scaleFactor mismatch on %s: producer %g, consumer expects %g", edgeLabel, *guarantees.UnitsScaleFactor, *expectations.UnitsScaleFactor),
+		})
+	}
+	if expectations.UnitsCurrencyField != "" && guarantees.UnitsCurrencyField != "" && !strings.EqualFold(guarantees.UnitsCurrencyField, expectations.UnitsCurrencyField) {
+		findings = append(findings, CompatibilityFinding{
+			ID: nextID("units_currency_field", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+			ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+			Dimension: "units", ProducerValue: guarantees.UnitsCurrencyField, ConsumerExpected: expectations.UnitsCurrencyField,
+			Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+			Message: fmt.Sprintf("currencyField mismatch on %s: producer %q, consumer expects %q", edgeLabel, guarantees.UnitsCurrencyField, expectations.UnitsCurrencyField),
+		})
+	}
+	for _, fn := range fieldNames {
+		ce := expectations.Fields[fn]
+		pg := guarantees.Fields[fn]
+		if ce.ScaleFactor != nil && pg.ScaleFactor != nil && *pg.ScaleFactor != *ce.ScaleFactor {
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("units_scale", fn), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "units", Field: fn, ProducerValue: fmt.Sprintf("scaleFactor=%g", *pg.ScaleFactor), ConsumerExpected: fmt.Sprintf("scaleFactor=%g", *ce.ScaleFactor),
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("field %q unit scaleFactor mismatch on %s: producer %g, consumer expects %g", fn, edgeLabel, *pg.ScaleFactor, *ce.ScaleFactor),
+			})
+		}
+		if ce.CurrencyField != "" && pg.CurrencyField != "" && !strings.EqualFold(pg.CurrencyField, ce.CurrencyField) {
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("units_currency_field", fn), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "units", Field: fn, ProducerValue: pg.CurrencyField, ConsumerExpected: ce.CurrencyField,
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("field %q currencyField mismatch on %s: producer %q, consumer expects %q", fn, edgeLabel, pg.CurrencyField, ce.CurrencyField),
+			})
+		}
+		if ce.DecimalPlaces != nil && pg.DecimalPlaces != nil && *pg.DecimalPlaces < *ce.DecimalPlaces {
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("precision_decimals", fn), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "precision", Field: fn, ProducerValue: fmt.Sprintf("decimalPlaces=%d", *pg.DecimalPlaces), ConsumerExpected: fmt.Sprintf("decimalPlaces=%d", *ce.DecimalPlaces),
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("field %q precision decimalPlaces mismatch on %s: producer %d < consumer %d", fn, edgeLabel, *pg.DecimalPlaces, *ce.DecimalPlaces),
+			})
+		}
+	}
+
+	if expectations.PrecisionDecimalPlaces != nil && guarantees.PrecisionDecimalPlaces != nil && *guarantees.PrecisionDecimalPlaces < *expectations.PrecisionDecimalPlaces {
+		findings = append(findings, CompatibilityFinding{
+			ID: nextID("precision_decimals", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+			ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+			Dimension: "precision", ProducerValue: fmt.Sprintf("decimalPlaces=%d", *guarantees.PrecisionDecimalPlaces), ConsumerExpected: fmt.Sprintf("decimalPlaces=%d", *expectations.PrecisionDecimalPlaces),
+			Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+			Message: fmt.Sprintf("precision decimalPlaces mismatch on %s: producer %d < consumer expected %d", edgeLabel, *guarantees.PrecisionDecimalPlaces, *expectations.PrecisionDecimalPlaces),
+		})
+	}
+
+	if expectations.OperationalClassification != "" && guarantees.OperationalClassification != "" {
+		if classificationRank(guarantees.OperationalClassification) > classificationRank(expectations.OperationalClassification) {
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("operational_classification", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "operational_constraints", ProducerValue: guarantees.OperationalClassification, ConsumerExpected: expectations.OperationalClassification,
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("operational classification mismatch on %s: producer emits %q exceeding consumer limit %q", edgeLabel, guarantees.OperationalClassification, expectations.OperationalClassification),
+			})
+		}
+	}
+
+	if guarantees.TimingMaxLatencyMs != nil {
+		if expectations.TimingTimeoutMs != nil && *guarantees.TimingMaxLatencyMs > *expectations.TimingTimeoutMs {
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("timing_timeout", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "timing", ProducerValue: fmt.Sprintf("maxLatencyMs=%g", *guarantees.TimingMaxLatencyMs), ConsumerExpected: fmt.Sprintf("timeoutMs=%g", *expectations.TimingTimeoutMs),
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("timing latency %gms exceeds consumer timeout %gms on %s", *guarantees.TimingMaxLatencyMs, *expectations.TimingTimeoutMs, edgeLabel),
+			})
+		}
+		if expectations.TimingSLALatencyMs != nil && *guarantees.TimingMaxLatencyMs > *expectations.TimingSLALatencyMs {
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("timing_sla", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "timing", ProducerValue: fmt.Sprintf("maxLatencyMs=%g", *guarantees.TimingMaxLatencyMs), ConsumerExpected: fmt.Sprintf("slaLatencyMs=%g", *expectations.TimingSLALatencyMs),
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("timing latency %gms exceeds consumer SLA %gms on %s", *guarantees.TimingMaxLatencyMs, *expectations.TimingSLALatencyMs, edgeLabel),
+			})
+		}
+	}
+
+	if expectations.UniquenessScope != "" && guarantees.UniquenessScope != "" && orderingScopeRank(guarantees.UniquenessScope) < orderingScopeRank(expectations.UniquenessScope) {
+		findings = append(findings, CompatibilityFinding{
+			ID: nextID("uniqueness_scope", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+			ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+			Dimension: "uniqueness", ProducerValue: guarantees.UniquenessScope, ConsumerExpected: expectations.UniquenessScope,
+			Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+			Message: fmt.Sprintf("uniqueness scope mismatch on %s: producer %q weaker than consumer %q", edgeLabel, guarantees.UniquenessScope, expectations.UniquenessScope),
+		})
+	}
+	if expectations.IdempotencyKey != "" && guarantees.IdempotencyKey != "" && expectations.IdempotencyKey != guarantees.IdempotencyKey {
+		findings = append(findings, CompatibilityFinding{
+			ID: nextID("idempotency_key", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+			ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+			Dimension: "uniqueness", ProducerValue: guarantees.IdempotencyKey, ConsumerExpected: expectations.IdempotencyKey,
+			Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+			Message: fmt.Sprintf("idempotencyKey mismatch on %s: producer %q vs consumer %q", edgeLabel, guarantees.IdempotencyKey, expectations.IdempotencyKey),
+		})
+	}
+
+	// 7. Business invariants declared on consumer expectations vs producer guarantees.
+	for _, inv := range expectations.BusinessInvariants {
+		key := invariantKey(inv)
+		if key == "" {
+			continue
+		}
+		if !hasBusinessInvariant(guarantees.BusinessInvariants, key) {
+			sev := SeverityWarningAssumption
+			if len(guarantees.BusinessInvariants) > 0 {
+				sev = SeverityCriticalBreak
+			}
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("business_invariant", key), Severity: sev, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "business_invariants", ConsumerExpected: key,
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("consumer expects business invariant %q not guaranteed by producer on %s", key, edgeLabel),
+			})
+		}
+	}
+
+	// 8. Unknown contract keys on guarantees or expectations must yield uncertain rather than silent green.
+	for _, uk := range guarantees.UnknownKeys {
+		findings = append(findings, CompatibilityFinding{
+			ID: nextID("unknown_key", uk), Severity: SeverityUncertain, Edge: edgeLabel,
+			ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+			Dimension: "unknown_contract_key", ProducerValue: uk,
+			Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+			Message: fmt.Sprintf("unrecognized guarantee contract key %q on %s cannot be verified statically", uk, edgeLabel),
+		})
+	}
+	for _, uk := range expectations.UnknownKeys {
+		findings = append(findings, CompatibilityFinding{
+			ID: nextID("unknown_key", uk), Severity: SeverityUncertain, Edge: edgeLabel,
+			ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+			Dimension: "unknown_contract_key", ConsumerExpected: uk,
+			Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+			Message: fmt.Sprintf("unrecognized expectation contract key %q on %s cannot be verified statically", uk, edgeLabel),
+		})
 	}
 
 	return findings
@@ -1011,8 +1327,11 @@ func evalDimension(dim, prodRaw, consRaw string) (ok bool, uncertain bool, reaso
 		}
 		return false, false, "rounding mode mismatch"
 
-	default:
+	case "zero_value_handling", "units", "timing", "error_semantics", "interpretation", "defaults":
 		return false, false, "contract value mismatch"
+
+	default:
+		return false, true, fmt.Sprintf("unknown contract dimension %q cannot be verified statically", dim)
 	}
 }
 
@@ -1283,4 +1602,287 @@ func stringSlicesEqual(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func composeTransformEffects(
+	edgeLabel, prodNode, prodPort, consNode, consPort string,
+	prodProv, consProv, edgeProv string,
+	node FlowNode,
+	baseGuarantees SemanticContract,
+) (SemanticContract, []CompatibilityFinding) {
+	effective := mergeContracts(SemanticContract{}, baseGuarantees)
+	var findings []CompatibilityFinding
+	seq := 0
+	for _, tr := range node.Transforms {
+		if len(tr.Outputs) > 0 && !slices.Contains(tr.Outputs, prodPort) {
+			continue
+		}
+		if tr.ContractEffects == nil {
+			continue
+		}
+		dims := []string{
+			"cardinality", "completeness", "zero_value_handling", "ordering",
+			"units", "rounding", "timing", "freshness", "uniqueness", "error_semantics", "interpretation",
+		}
+		for _, dim := range dims {
+			effVal := contractDimValue(*tr.ContractEffects, dim)
+			if effVal == "" {
+				continue
+			}
+			baseVal := contractDimValue(effective, dim)
+			if baseVal != "" && canonicalValue(dim, effVal) != canonicalValue(dim, baseVal) && !isStrongerOrEqual(dim, effVal, baseVal) {
+				seq++
+				findings = append(findings, CompatibilityFinding{
+					ID:                 fmt.Sprintf("%s:contract_effects.%s#%d", edgeLabel, dim, seq),
+					Severity:           SeverityCriticalBreak,
+					Edge:               edgeLabel,
+					ProducerNode:       prodNode,
+					ProducerPort:       prodPort,
+					ConsumerNode:       consNode,
+					ConsumerPort:       consPort,
+					Dimension:          "contract_effects",
+					ProducerValue:      effVal,
+					ConsumerExpected:   baseVal,
+					Provenance:         edgeProv,
+					ProducerProvenance: prodProv,
+					ConsumerProvenance: consProv,
+					Message:            fmt.Sprintf("transform %q (%s) contractEffects sets %s=%q contradicting port guarantee %q", tr.ID, tr.Operation, dim, effVal, baseVal),
+				})
+			}
+		}
+		effective = mergeContracts(effective, *tr.ContractEffects)
+	}
+	return effective, findings
+}
+
+func mergeAdditiveEdgeContract(
+	edgeLabel, prodNode, prodPort, consNode, consPort string,
+	prodProv, consProv, edgeProv, role string,
+	portContract, edgeContract SemanticContract,
+	seqOffset int,
+) (SemanticContract, []CompatibilityFinding) {
+	out := mergeContracts(SemanticContract{}, portContract)
+	var findings []CompatibilityFinding
+	seq := seqOffset
+	checkScalar := func(dim, portVal, edgeVal string, assign func(string)) {
+		if edgeVal == "" {
+			return
+		}
+		if portVal == "" {
+			assign(edgeVal)
+			return
+		}
+		if canonicalValue(dim, portVal) != canonicalValue(dim, edgeVal) {
+			seq++
+			findings = append(findings, CompatibilityFinding{
+				ID:                 fmt.Sprintf("%s:edge_contract.%s#%d", edgeLabel, dim, seq),
+				Severity:           SeverityUncertain,
+				Edge:               edgeLabel,
+				ProducerNode:       prodNode,
+				ProducerPort:       prodPort,
+				ConsumerNode:       consNode,
+				ConsumerPort:       consPort,
+				Dimension:          "edge_contract",
+				ProducerValue:      portVal,
+				ConsumerExpected:   edgeVal,
+				Provenance:         edgeProv,
+				ProducerProvenance: prodProv,
+				ConsumerProvenance: consProv,
+				Message:            fmt.Sprintf("edge %s.%s attempted to override port %s=%q with %q; port contract preserved (additive-only rule)", role, dim, dim, portVal, edgeVal),
+			})
+		}
+	}
+	checkScalar("cardinality", out.Cardinality, edgeContract.Cardinality, func(v string) { out.Cardinality = v })
+	checkScalar("completeness", out.Completeness, edgeContract.Completeness, func(v string) { out.Completeness = v })
+	checkScalar("zero_value_handling", out.ZeroValueHandling, edgeContract.ZeroValueHandling, func(v string) { out.ZeroValueHandling = v })
+	checkScalar("ordering", out.Ordering, edgeContract.Ordering, func(v string) { out.Ordering = v })
+	checkScalar("units", out.Units, edgeContract.Units, func(v string) { out.Units = v })
+	checkScalar("rounding", out.Rounding, edgeContract.Rounding, func(v string) { out.Rounding = v })
+	checkScalar("timing", out.Timing, edgeContract.Timing, func(v string) { out.Timing = v })
+	checkScalar("freshness", out.Freshness, edgeContract.Freshness, func(v string) { out.Freshness = v })
+	checkScalar("uniqueness", out.Uniqueness, edgeContract.Uniqueness, func(v string) { out.Uniqueness = v })
+	checkScalar("error_semantics", out.ErrorSemantics, edgeContract.ErrorSemantics, func(v string) { out.ErrorSemantics = v })
+	checkScalar("interpretation", out.Interpretation, edgeContract.Interpretation, func(v string) { out.Interpretation = v })
+	checkScalar("ordering_scope", out.OrderingScope, edgeContract.OrderingScope, func(v string) { out.OrderingScope = v })
+	checkScalar("operational_constraints", out.OperationalClassification, edgeContract.OperationalClassification, func(v string) { out.OperationalClassification = v })
+
+	if edgeContract.UnitsScaleFactor != nil && out.UnitsScaleFactor == nil {
+		v := *edgeContract.UnitsScaleFactor
+		out.UnitsScaleFactor = &v
+	}
+	if edgeContract.PrecisionDecimalPlaces != nil && out.PrecisionDecimalPlaces == nil {
+		v := *edgeContract.PrecisionDecimalPlaces
+		out.PrecisionDecimalPlaces = &v
+	}
+	for k, v := range edgeContract.Defaults {
+		if out.Defaults == nil {
+			out.Defaults = map[string]string{}
+		}
+		if _, exists := out.Defaults[k]; !exists {
+			out.Defaults[k] = v
+		}
+	}
+	for fn, fc := range edgeContract.Fields {
+		if out.Fields == nil {
+			out.Fields = map[string]FieldContract{}
+		}
+		if existing, exists := out.Fields[fn]; !exists {
+			out.Fields[fn] = cloneFieldContract(fc)
+		} else {
+			if existing.Units == "" {
+				existing.Units = fc.Units
+			}
+			if existing.Rounding == "" {
+				existing.Rounding = fc.Rounding
+			}
+			if existing.ZeroValueHandling == "" {
+				existing.ZeroValueHandling = fc.ZeroValueHandling
+			}
+			out.Fields[fn] = existing
+		}
+	}
+	for _, inv := range edgeContract.BusinessInvariants {
+		key := invariantKey(inv)
+		if key != "" && !hasBusinessInvariant(out.BusinessInvariants, key) {
+			out.BusinessInvariants = append(out.BusinessInvariants, inv)
+		}
+	}
+	out.Assumptions = append(out.Assumptions, edgeContract.Assumptions...)
+	for _, uk := range edgeContract.UnknownKeys {
+		out.UnknownKeys = appendUniqueRef(out.UnknownKeys, uk)
+	}
+	return out, findings
+}
+
+func compareConsumerExpectationDiffs(nodeID, portName string, be, pe SemanticContract, diff *FlowDiffReport) {
+	dims := []string{
+		"cardinality", "completeness", "zero_value_handling", "ordering",
+		"units", "rounding", "timing", "freshness", "uniqueness", "error_semantics", "interpretation",
+	}
+	for _, dim := range dims {
+		bval := contractDimValue(be, dim)
+		pval := contractDimValue(pe, dim)
+		if bval == "" {
+			continue
+		}
+		if pval == "" || !isStrongerOrEqual(dim, pval, bval) {
+			diff.HasBreakingDiff = true
+			diff.RequiresHumanApproval = true
+			diff.Findings = append(diff.Findings, ProposedChangeFinding{
+				Kind:          ChangeExpectationWeakened,
+				Severity:      SeverityCriticalBreak,
+				Node:          nodeID,
+				Port:          portName,
+				Dimension:     dim,
+				BaselineValue: bval,
+				ProposedValue: pval,
+				Provenance:    ProvenanceProposed,
+				Message:       fmt.Sprintf("%s.inputs.%s weakened or removed expectation %s (%q -> %q; requires human approval)", nodeID, portName, dim, bval, pval),
+			})
+		}
+	}
+	for _, bi := range be.BusinessInvariants {
+		key := invariantKey(bi)
+		if key == "" {
+			continue
+		}
+		if !hasBusinessInvariant(pe.BusinessInvariants, key) {
+			diff.RequiresHumanApproval = true
+			diff.Findings = append(diff.Findings, ProposedChangeFinding{
+				Kind:          ChangeInvariantDropped,
+				Severity:      SeverityWarningAssumption,
+				Node:          nodeID,
+				Port:          portName,
+				Dimension:     "business_invariants",
+				BaselineValue: key,
+				Provenance:    ProvenanceProposed,
+				Message:       fmt.Sprintf("%s.inputs.%s dropped business invariant %q (requires human approval)", nodeID, portName, key),
+			})
+		}
+	}
+}
+
+func missingRefs(base, proposed []string) []string {
+	propSet := make(map[string]struct{}, len(proposed))
+	for _, p := range proposed {
+		propSet[p] = struct{}{}
+	}
+	var dropped []string
+	for _, b := range base {
+		if _, ok := propSet[b]; !ok {
+			dropped = append(dropped, b)
+		}
+	}
+	return dropped
+}
+
+func appendUniqueStrings(vals []string) []string {
+	var out []string
+	seen := make(map[string]struct{}, len(vals))
+	for _, v := range vals {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; !ok {
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hasMissingString(expected, provided []string) bool {
+	pSet := make(map[string]bool, len(provided))
+	for _, p := range provided {
+		pSet[p] = true
+	}
+	for _, e := range expected {
+		if !pSet[e] {
+			return true
+		}
+	}
+	return false
+}
+
+func orderingScopeRank(scope string) int {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "global":
+		return 3
+	case "per_partition", "per_key", "per_window":
+		return 2
+	case "unordered":
+		return 0
+	default:
+		return 1
+	}
+}
+
+func classificationRank(cls string) int {
+	switch strings.ToLower(strings.TrimSpace(cls)) {
+	case "pii", "restricted":
+		return 3
+	case "confidential":
+		return 2
+	case "internal":
+		return 1
+	case "public":
+		return 0
+	default:
+		return 1
+	}
+}
+
+func invariantKey(inv BusinessInvariantRef) string {
+	return firstNonEmpty(inv.Ref, inv.ID, inv.SpecRef, inv.Statement)
+}
+
+func hasBusinessInvariant(list []BusinessInvariantRef, key string) bool {
+	for _, item := range list {
+		if invariantKey(item) == key {
+			return true
+		}
+	}
+	return false
 }

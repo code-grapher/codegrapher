@@ -223,9 +223,12 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 	}
 
 	excerpt := c.readLineExcerpt(target.FilePath, target.StartLine, min(target.EndLine, target.StartLine+19))
-	depHashes, depList := c.resolveDependencyHashes(depFiles)
+	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
 	snap := c.computeSnapshotDigest()
-	digest := computeFreshnessDigest("GetSymbolBrief", target.ID, c.sharingScope, snap, depHashes, depNodeIDs)
+	digest := computeFreshnessDigest("GetSymbolBrief", target.ID, snap, depHashes, depNodeIDs)
+	if indexStale {
+		uncertainty = append(uncertainty, "Disk content differs from index for one or more dependency files; re-index required before relying on or caching this brief.")
+	}
 
 	summary := fmt.Sprintf("%s %s (%s:%d-%d) — %d callers, %d callees, %d linked flows, %d linked specs",
 		target.Kind, target.Name, target.FilePath, target.StartLine, target.EndLine,
@@ -281,6 +284,7 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 		UncertaintyNotes: dedupeStrings(uncertainty),
 		ExpandableIDs:    dedupeStrings(expandIDs),
 		CacheHit:         false,
+		IndexStale:       indexStale,
 		CompiledAtMs:     c.now(),
 	}
 
@@ -297,7 +301,9 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 		SourceExcerpt: excerpt,
 	}
 	finalizeNodeSize(node, brief)
-	_ = c.storeCached(cacheKey, "GetSymbolBrief", node, brief)
+	if !indexStale {
+		_ = c.storeCached(cacheKey, "GetSymbolBrief", node, brief)
+	}
 	return brief, nil
 }
 
@@ -415,9 +421,14 @@ func (c *Compiler) GetComponentBrief(componentPath string) (*ComponentBrief, err
 		expandIDs = append(expandIDs, p.ID)
 	}
 
-	depHashes, depList := c.resolveDependencyHashes(depFiles)
+	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
 	snap := c.computeSnapshotDigest()
-	digest := computeFreshnessDigest("GetComponentBrief", prefix, c.sharingScope, snap, depHashes, depNodeIDs)
+	digest := computeFreshnessDigest("GetComponentBrief", prefix, snap, depHashes, depNodeIDs)
+
+	compUncertainty := []string{"Component boundaries are derived from directory/package layout and static import/call edges."}
+	if indexStale {
+		compUncertainty = append(compUncertainty, "Disk content differs from index for one or more dependency files; re-index required before relying on or caching this brief.")
+	}
 
 	var evidence []EvidenceRef
 	for i, n := range compNodes {
@@ -445,8 +456,9 @@ func (c *Compiler) GetComponentBrief(componentPath string) (*ComponentBrief, err
 		CompilerVersion:  CompilerVersion,
 		Summary:          summary,
 		EvidenceRefs:     evidence,
-		UncertaintyNotes: []string{"Component boundaries are derived from directory/package layout and static import/call edges."},
+		UncertaintyNotes: compUncertainty,
 		ExpandableIDs:    dedupeStrings(expandIDs),
+		IndexStale:       indexStale,
 		CompiledAtMs:     c.now(),
 	}
 
@@ -463,7 +475,9 @@ func (c *Compiler) GetComponentBrief(componentPath string) (*ComponentBrief, err
 		SpecLinks:       specs,
 	}
 	finalizeNodeSize(node, brief)
-	_ = c.storeCached(cacheKey, "GetComponentBrief", node, brief)
+	if !indexStale {
+		_ = c.storeCached(cacheKey, "GetComponentBrief", node, brief)
+	}
 	return brief, nil
 }
 
@@ -595,9 +609,14 @@ func (c *Compiler) GetArchitectureBrief() (*ArchitectureBrief, error) {
 	sortNodeRefs(features)
 	sortNodeRefs(meanings)
 
-	depHashes, _ := c.resolveDependencyHashes(depFiles)
+	depHashes, _, indexStale := c.resolveDependencyHashes(depFiles)
 	snap := c.computeSnapshotDigest()
-	digest := computeFreshnessDigest("GetArchitectureBrief", "root", c.sharingScope, snap, depHashes, nil)
+	digest := computeFreshnessDigest("GetArchitectureBrief", "root", snap, depHashes, nil)
+
+	archUncertainty := []string{"Derived from indexed files and static edges; runtime dynamic plugins or external services are excluded unless declared."}
+	if indexStale {
+		archUncertainty = append(archUncertainty, "Disk content differs from index for one or more dependency files; re-index required before relying on or caching this brief.")
+	}
 
 	summary := fmt.Sprintf("architecture: %d files, %d symbols, %d edges across %d top-level components (%d OpenFlange flows/pipes, %d SpecsCore features)",
 		len(files), len(nodes), len(edges), len(compNames), len(flows), len(features))
@@ -616,8 +635,9 @@ func (c *Compiler) GetArchitectureBrief() (*ArchitectureBrief, error) {
 		CompilerVersion:  CompilerVersion,
 		Summary:          summary,
 		EvidenceRefs:     sampleFileEvidence(files, 10),
-		UncertaintyNotes: []string{"Derived from indexed files and static edges; runtime dynamic plugins or external services are excluded unless declared."},
+		UncertaintyNotes: archUncertainty,
 		ExpandableIDs:    expandIDs,
+		IndexStale:       indexStale,
 		CompiledAtMs:     c.now(),
 	}
 
@@ -634,7 +654,9 @@ func (c *Compiler) GetArchitectureBrief() (*ArchitectureBrief, error) {
 		MeaningGraphs:   meanings,
 	}
 	finalizeNodeSize(node, brief)
-	_ = c.storeCached(cacheKey, "GetArchitectureBrief", node, brief)
+	if !indexStale {
+		_ = c.storeCached(cacheKey, "GetArchitectureBrief", node, brief)
+	}
 	return brief, nil
 }
 
@@ -662,6 +684,7 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 	if sym == nil {
 		return nil, fmt.Errorf("intelligence: target %q not found", target)
 	}
+	alternatives := c.findSymbolAlternatives(target, sym.ID, 10)
 
 	nodes, edges, _ := c.snapshotAll()
 	byID := make(map[string]model.Node, len(nodes))
@@ -790,13 +813,32 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 	sortNodeRefs(affectedRefs)
 	sortNodeRefs(testRefs)
 	affectedFiles := sortedKeys(affectedFileSet)
-	depHashes, depList := c.resolveDependencyHashes(affectedFileSet)
+	depHashes, depList, indexStale := c.resolveDependencyHashes(affectedFileSet)
 	snap := c.computeSnapshotDigest()
-	digest := computeFreshnessDigest(fmt.Sprintf("GetChangeImpact:%d", depth), sym.ID, c.sharingScope, snap, depHashes, depNodeIDs)
+	digest := computeFreshnessDigest(fmt.Sprintf("GetChangeImpact:%d", depth), sym.ID, snap, depHashes, depNodeIDs)
+	if len(alternatives) > 0 {
+		flowUncertainty = append(flowUncertainty, fmt.Sprintf("Target %q matched %d symbol candidates (using %s in %s); inspect Alternatives for other candidates.", target, len(alternatives)+1, sym.QualifiedName, sym.FilePath))
+	}
+	if indexStale {
+		flowUncertainty = append(flowUncertainty, "Disk content differs from index for one or more dependency files; re-index required before relying on or caching this brief.")
+	}
 
 	risk := fmt.Sprintf("impact=%d structural, %d contractual findings, %d behavioral/test links, %d meaning links across %d files",
 		len(levels.Structural), len(levels.Contractual), len(levels.Behavioral), len(levels.Meaning), len(affectedFiles))
 
+	totalAffected := len(affectedRefs)
+	depthLimitReached := false
+	for _, rem := range frontier {
+		for _, e := range incoming[rem] {
+			if !visited[e.Source] {
+				depthLimitReached = true
+				break
+			}
+		}
+		if depthLimitReached {
+			break
+		}
+	}
 	// Cap AffectedNodes in the compact brief to avoid dumping huge lists when a hub changes;
 	// full expandable list stays bounded cleanly.
 	expandIDs := make([]string, 0, len(affectedRefs))
@@ -812,6 +854,7 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 	if len(expandIDs) > 50 {
 		expandIDs = expandIDs[:50]
 	}
+	truncated := totalAffected > len(affectedRefs)
 
 	node := &IntelligenceNode{
 		ID:               "intel:impact:" + sym.ID,
@@ -830,21 +873,29 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 		EvidenceRefs:     []EvidenceRef{c.evidenceForNode(*sym)},
 		UncertaintyNotes: flowUncertainty,
 		ExpandableIDs:    dedupeStrings(expandIDs),
+		IndexStale:       indexStale,
 		CompiledAtMs:     c.now(),
 	}
 
 	impact := &ChangeImpact{
-		Node:          node,
-		Target:        target,
-		Depth:         depth,
-		AffectedNodes: affectedRefs,
-		AffectedFiles: affectedFiles,
-		AffectedTests: testRefs,
-		Levels:        levels,
-		RiskSummary:   risk,
+		Node:              node,
+		Target:            target,
+		Depth:             depth,
+		AppliedDepth:      depth,
+		TotalAffected:     totalAffected,
+		Truncated:         truncated,
+		DepthLimitReached: depthLimitReached,
+		Alternatives:      alternatives,
+		AffectedNodes:     affectedRefs,
+		AffectedFiles:     affectedFiles,
+		AffectedTests:     testRefs,
+		Levels:            levels,
+		RiskSummary:       risk,
 	}
 	finalizeNodeSize(node, impact)
-	_ = c.storeCached(cacheKey, "GetChangeImpact", node, impact)
+	if !indexStale {
+		_ = c.storeCached(cacheKey, "GetChangeImpact", node, impact)
+	}
 	return impact, nil
 }
 
@@ -913,9 +964,13 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 		}
 	}
 
-	depHashes, depList := c.resolveDependencyHashes(depFiles)
+	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
 	snap := c.computeSnapshotDigest()
-	digest := computeFreshnessDigest(fmt.Sprintf("GetTaskContext:%d", budgetTokens), taskQuery, c.sharingScope, snap, depHashes, depNodeIDs)
+	digest := computeFreshnessDigest(fmt.Sprintf("GetTaskContext:%d", budgetTokens), taskQuery, snap, depHashes, depNodeIDs)
+	taskUncertainty := []string{"Task ranking reflects indexed graph matches; expand ExpandableIDs for full symbol source bodies."}
+	if indexStale {
+		taskUncertainty = append(taskUncertainty, "Disk content differs from index for one or more dependency files; re-index required before relying on or caching this brief.")
+	}
 
 	node := &IntelligenceNode{
 		ID:               "intel:task:" + shortHash(taskQuery),
@@ -932,8 +987,9 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 		CompilerVersion:  CompilerVersion,
 		Summary:          fmt.Sprintf("task context for %q: %d symbol briefs, %d flows, %d specs (%d omitted)", taskQuery, len(selected), len(relatedFlows), len(relatedSpecs), len(omitted)),
 		EvidenceRefs:     evidence,
-		UncertaintyNotes: []string{"Task ranking reflects indexed graph matches; expand ExpandableIDs for full symbol source bodies."},
+		UncertaintyNotes: taskUncertainty,
 		ExpandableIDs:    dedupeStrings(expandIDs),
+		IndexStale:       indexStale,
 		CompiledAtMs:     c.now(),
 	}
 
@@ -947,7 +1003,9 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 		Omitted:         omitted,
 	}
 	finalizeNodeSize(node, tc)
-	_ = c.storeCached(cacheKey, "GetTaskContext", node, tc)
+	if !indexStale {
+		_ = c.storeCached(cacheKey, "GetTaskContext", node, tc)
+	}
 	return tc, nil
 }
 
@@ -1001,9 +1059,13 @@ func (c *Compiler) ExpandContextNode(nodeID string) (*ExpandedNode, error) {
 	}
 
 	fullSource := c.readLineExcerpt(node.FilePath, node.StartLine, node.EndLine)
-	depHashes, depList := c.resolveDependencyHashes(depFiles)
+	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
 	snap := c.computeSnapshotDigest()
-	digest := computeFreshnessDigest("ExpandContextNode", node.ID, c.sharingScope, snap, depHashes, depNodeIDs)
+	digest := computeFreshnessDigest("ExpandContextNode", node.ID, snap, depHashes, depNodeIDs)
+	var expUncertainty []string
+	if indexStale {
+		expUncertainty = append(expUncertainty, "Disk content differs from index for one or more dependency files; re-index required before relying on or caching this brief.")
+	}
 
 	intelNode := &IntelligenceNode{
 		ID:               "intel:expand:" + node.ID,
@@ -1020,7 +1082,9 @@ func (c *Compiler) ExpandContextNode(nodeID string) (*ExpandedNode, error) {
 		CompilerVersion:  CompilerVersion,
 		Summary:          fmt.Sprintf("expanded %s %s (%s:%d-%d): %d incoming, %d outgoing edges", node.Kind, node.Name, node.FilePath, node.StartLine, node.EndLine, len(inc), len(out)),
 		EvidenceRefs:     []EvidenceRef{c.evidenceForNode(*node)},
+		UncertaintyNotes: expUncertainty,
 		ExpandableIDs:    dedupeStrings(expandIDs),
+		IndexStale:       indexStale,
 		CompiledAtMs:     c.now(),
 	}
 
@@ -1033,7 +1097,9 @@ func (c *Compiler) ExpandContextNode(nodeID string) (*ExpandedNode, error) {
 		Metadata:   node.Metadata,
 	}
 	finalizeNodeSize(intelNode, expanded)
-	_ = c.storeCached(cacheKey, "ExpandContextNode", intelNode, expanded)
+	if !indexStale {
+		_ = c.storeCached(cacheKey, "ExpandContextNode", intelNode, expanded)
+	}
 	return expanded, nil
 }
 
@@ -1065,8 +1131,6 @@ func (c *Compiler) lookupCached(key string) (*CachedEntry, bool) {
 
 func (c *Compiler) computeEnvFingerprint() string {
 	h := sha256.New()
-	h.Write([]byte(runtime.Version()))
-	h.Write([]byte{0})
 	h.Write([]byte(runtime.GOOS))
 	h.Write([]byte{'/'})
 	h.Write([]byte(runtime.GOARCH))
@@ -1084,32 +1148,18 @@ func (c *Compiler) computeEnvFingerprint() string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// computeSnapshotDigest captures compiler, resolver, OS/arch/tags, and module config
+// without hashing projectRoot or unrelated repository files (preserving cross-worktree
+// and unrelated-file reuse). Neighborhood checks handle structural invalidation.
 func (c *Compiler) computeSnapshotDigest() string {
 	h := sha256.New()
 	h.Write([]byte(CompilerVersion))
 	h.Write([]byte{0})
 	h.Write([]byte(ResolverVersion))
 	h.Write([]byte{0})
-	h.Write([]byte(filepath.ToSlash(filepath.Clean(c.projectRoot))))
-	h.Write([]byte{0})
 	h.Write([]byte(c.computeEnvFingerprint()))
 	h.Write([]byte{0})
-	for storeIdx, s := range c.stores {
-		if s == nil {
-			continue
-		}
-		_, _ = fmt.Fprintf(h, "store:%d|", storeIdx)
-		if st, err := s.GetStats(); err == nil {
-			_, _ = fmt.Fprintf(h, "n=%d,e=%d|", st.NodeCount, st.EdgeCount)
-		}
-		if fs, err := s.GetAllFiles(); err == nil {
-			sorted := append([]model.FileRecord(nil), fs...)
-			sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
-			for _, f := range sorted {
-				_, _ = fmt.Fprintf(h, "%s=%s\n", f.Path, f.ContentHash)
-			}
-		}
-	}
+	_, _ = fmt.Fprintf(h, "stores=%d", len(c.stores))
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -1120,13 +1170,20 @@ func (c *Compiler) isEntryFresh(entry *CachedEntry) bool {
 	if entry.CompilerVersion != CompilerVersion {
 		return false
 	}
-	if entry.Node.SharingScope != c.sharingScope {
+	entryScope := NormalizeSharingScope(entry.Node.SharingScope)
+	if entryScope != c.sharingScope && entryScope != ScopePublicCollective {
 		return false
 	}
 	snap := c.computeSnapshotDigest()
 	entrySnap := firstNonEmpty(entry.SnapshotDigest, entry.Node.SnapshotDigest)
 	if entrySnap == "" || entrySnap != snap {
 		return false
+	}
+	if entry.NeighborhoodDigest != "" {
+		curNeighborhood := c.computeNeighborhoodDigest(entry.Key)
+		if curNeighborhood == "" || curNeighborhood != entry.NeighborhoodDigest {
+			return false
+		}
 	}
 	storeHashes := c.loadStoreFileHashes()
 	for depFile, recordedHash := range entry.DependencyHashes {
@@ -1135,6 +1192,140 @@ func (c *Compiler) isEntryFresh(entry *CachedEntry) bool {
 		}
 	}
 	return true
+}
+
+func (c *Compiler) computeNeighborhoodDigest(cacheKey string) string {
+	h := sha256.New()
+	switch {
+	case strings.HasPrefix(cacheKey, "symbol:"):
+		targetID := strings.TrimPrefix(cacheKey, "symbol:")
+		n := c.getNodeByIDAcrossStores(targetID)
+		if n == nil {
+			return ""
+		}
+		_, _ = fmt.Fprintf(h, "sym:%s|%s|%d-%d\n", n.ID, n.Signature, n.StartLine, n.EndLine)
+		callers, callees, extras, _ := c.collectDirectNeighbors(*n)
+		links := c.crossStoreOpenFlangeLinks(*n)
+		var ids []string
+		for _, r := range callers {
+			ids = append(ids, "caller:"+r.ID+":"+r.FilePath)
+		}
+		for _, r := range callees {
+			ids = append(ids, "callee:"+r.ID+":"+r.FilePath)
+		}
+		for _, ex := range extras {
+			ids = append(ids, "extra:"+ex.ID+":"+ex.FilePath)
+		}
+		for _, ln := range links {
+			ids = append(ids, "flow:"+ln.ID+":"+ln.FilePath)
+		}
+		sort.Strings(ids)
+		for _, s := range ids {
+			h.Write([]byte(s))
+			h.Write([]byte{'\n'})
+		}
+		return hex.EncodeToString(h.Sum(nil))
+
+	case strings.HasPrefix(cacheKey, "component:"):
+		prefix := strings.TrimPrefix(cacheKey, "component:")
+		nodes, edges, files := c.snapshotAll()
+		var items []string
+		inComp := map[string]bool{}
+		for _, f := range files {
+			dir := filepath.ToSlash(filepath.Dir(f.Path))
+			if dir == prefix || (prefix == "." && !strings.Contains(f.Path, "/")) || strings.HasPrefix(dir, prefix+"/") {
+				items = append(items, "file:"+f.Path+"="+f.ContentHash)
+			}
+		}
+		for _, n := range nodes {
+			dir := filepath.ToSlash(filepath.Dir(n.FilePath))
+			if dir == prefix || (prefix == "." && !strings.Contains(n.FilePath, "/")) || strings.HasPrefix(dir, prefix+"/") {
+				inComp[n.ID] = true
+				items = append(items, "node:"+n.ID)
+			}
+		}
+		for _, e := range edges {
+			if e.Kind != model.EdgeContains && (inComp[e.Source] || inComp[e.Target]) {
+				items = append(items, fmt.Sprintf("edge:%s->%s:%s", e.Source, e.Target, e.Kind))
+			}
+		}
+		sort.Strings(items)
+		for _, it := range items {
+			h.Write([]byte(it))
+			h.Write([]byte{'\n'})
+		}
+		return hex.EncodeToString(h.Sum(nil))
+
+	case strings.HasPrefix(cacheKey, "impact:"):
+		rest := strings.TrimPrefix(cacheKey, "impact:")
+		idx := strings.LastIndex(rest, ":")
+		if idx <= 0 {
+			return ""
+		}
+		target := rest[:idx]
+		depth := 2
+		_, _ = fmt.Sscanf(rest[idx+1:], "%d", &depth)
+		sym, err := c.findBestSymbol(target)
+		if err != nil || sym == nil {
+			return ""
+		}
+		nodes, edges, _ := c.snapshotAll()
+		incoming := map[string][]model.Edge{}
+		outgoing := map[string][]model.Edge{}
+		for _, e := range edges {
+			if e.Kind == model.EdgeContains {
+				continue
+			}
+			incoming[e.Target] = append(incoming[e.Target], e)
+			outgoing[e.Source] = append(outgoing[e.Source], e)
+		}
+		visited := map[string]bool{sym.ID: true}
+		frontier := []string{sym.ID}
+		var items []string
+		items = append(items, "root:"+sym.ID+"|"+sym.Signature)
+		for d := 0; d < depth && len(frontier) > 0; d++ {
+			var next []string
+			for _, curr := range frontier {
+				for _, e := range incoming[curr] {
+					items = append(items, fmt.Sprintf("in:%s->%s:%s", e.Source, e.Target, e.Kind))
+					if !visited[e.Source] {
+						visited[e.Source] = true
+						next = append(next, e.Source)
+					}
+				}
+			}
+			frontier = next
+		}
+		byID := make(map[string]model.Node, len(nodes))
+		for _, n := range nodes {
+			byID[n.ID] = n
+		}
+		for _, e := range outgoing[sym.ID] {
+			if dst, ok := byID[e.Target]; ok && (isSpecKind(dst.Kind) || isMeaningOrModelKind(dst.Kind) || isOpenFlangeKind(dst.Kind)) {
+				items = append(items, "out:"+dst.ID)
+			}
+		}
+		for _, ln := range c.crossStoreOpenFlangeLinks(*sym) {
+			items = append(items, "flow:"+ln.ID)
+		}
+		sort.Strings(items)
+		for _, it := range items {
+			h.Write([]byte(it))
+			h.Write([]byte{'\n'})
+		}
+		return hex.EncodeToString(h.Sum(nil))
+
+	case cacheKey == "architecture:root":
+		nodes, edges, files := c.snapshotAll()
+		_, _ = fmt.Fprintf(h, "n=%d,e=%d,f=%d\n", len(nodes), len(edges), len(files))
+		sorted := append([]model.FileRecord(nil), files...)
+		sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
+		for _, f := range sorted {
+			_, _ = fmt.Fprintf(h, "%s=%s\n", f.Path, f.ContentHash)
+		}
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	return ""
 }
 
 func (c *Compiler) loadStoreFileHashes() map[string]string {
@@ -1164,25 +1355,32 @@ func (c *Compiler) storeCached(key, op string, node *IntelligenceNode, payload a
 		return err
 	}
 	return c.cache.Put(key, &CachedEntry{
-		Key:              key,
-		Operation:        op,
-		SnapshotDigest:   node.SnapshotDigest,
-		FreshnessDigest:  node.FreshnessDigest,
-		CompilerVersion:  node.CompilerVersion,
-		DependencyHashes: node.DependencyHashes,
-		Node:             node,
-		Payload:          raw,
+		Key:                key,
+		Operation:          op,
+		SnapshotDigest:     node.SnapshotDigest,
+		NeighborhoodDigest: c.computeNeighborhoodDigest(key),
+		FreshnessDigest:    node.FreshnessDigest,
+		CompilerVersion:    node.CompilerVersion,
+		DependencyHashes:   node.DependencyHashes,
+		Node:               node,
+		Payload:            raw,
 	})
 }
 
 func (c *Compiler) fileContentHash(relPath string) string {
-	return c.fileContentHashWithMap(relPath, nil)
+	hash, _ := c.fileContentHashAndStale(relPath, nil)
+	return hash
 }
 
 func (c *Compiler) fileContentHashWithMap(relPath string, storeHashes map[string]string) string {
+	hash, _ := c.fileContentHashAndStale(relPath, storeHashes)
+	return hash
+}
+
+func (c *Compiler) fileContentHashAndStale(relPath string, storeHashes map[string]string) (string, bool) {
 	if c.hashResolver != nil {
 		if h := c.hashResolver(relPath); h != "" {
-			return h
+			return h, false
 		}
 	}
 	var storeHash string
@@ -1213,26 +1411,31 @@ func (c *Compiler) fileContentHashWithMap(relPath string, storeHashes map[string
 	}
 	switch {
 	case diskMissing && storeHash != "":
-		return "missing|store:" + storeHash
+		return "missing|store:" + storeHash, true
 	case diskMissing:
-		return "missing"
+		return "missing", false
 	case diskHash != "" && storeHash != "" && diskHash != storeHash:
-		return "disk:" + diskHash + "|store:" + storeHash
+		return "disk:" + diskHash + "|store:" + storeHash, true
 	case diskHash != "":
-		return diskHash
+		return diskHash, false
 	default:
-		return storeHash
+		return storeHash, false
 	}
 }
 
-func (c *Compiler) resolveDependencyHashes(files map[string]struct{}) (map[string]string, []string) {
+func (c *Compiler) resolveDependencyHashes(files map[string]struct{}) (map[string]string, []string, bool) {
 	list := sortedKeys(files)
 	hashes := make(map[string]string, len(list))
 	storeHashes := c.loadStoreFileHashes()
+	stale := false
 	for _, fp := range list {
-		hashes[fp] = c.fileContentHashWithMap(fp, storeHashes)
+		h, fileStale := c.fileContentHashAndStale(fp, storeHashes)
+		hashes[fp] = h
+		if fileStale {
+			stale = true
+		}
 	}
-	return hashes, list
+	return hashes, list, stale
 }
 
 func (c *Compiler) readRepoFile(relPath string) ([]byte, bool) {
@@ -1344,6 +1547,41 @@ func (c *Compiler) findBestSymbol(symbol string) (*model.Node, error) {
 		return &n, nil
 	}
 	return nil, nil
+}
+
+func (c *Compiler) findSymbolAlternatives(symbol, chosenID string, limit int) []NodeRef {
+	if limit <= 0 {
+		limit = 10
+	}
+	seen := map[string]bool{chosenID: true}
+	var out []NodeRef
+	for _, s := range c.stores {
+		if s == nil {
+			continue
+		}
+		if ns, err := s.GetNodesByName(symbol); err == nil {
+			for _, n := range ns {
+				if n.Kind != model.KindFile && !seen[n.ID] {
+					seen[n.ID] = true
+					out = append(out, toNodeRef(n))
+					if len(out) >= limit {
+						return out
+					}
+				}
+			}
+		}
+	}
+	results := c.searchAcrossStores(symbol, limit*2)
+	for _, r := range results {
+		if r.Node.Kind != model.KindFile && !seen[r.Node.ID] {
+			seen[r.Node.ID] = true
+			out = append(out, toNodeRef(r.Node))
+			if len(out) >= limit {
+				return out
+			}
+		}
+	}
+	return out
 }
 
 func (c *Compiler) searchAcrossStores(rawQuery string, limit int) []model.SearchResult {

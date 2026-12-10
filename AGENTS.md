@@ -5,25 +5,18 @@ codegrapher is a behavior-parity Go port of codegraph
 See AGENT-BRIEF.md for the original mandate, KNOWN-BUGS.md for the parity
 policy and bug ledger.
 
-## Quiet-experiment policy (owner decision, 2026-06-11)
+## Quiet-experiment policy (LIFTED, 2026-12-10; originally 2026-06-11)
 
-This port is an experiment we're not ready to show around yet. We're not
-hiding anything — attribution is full and honest — we just don't want to
-bother the codegraph project before we know this is real:
+The initial quiet-experiment hold is **lifted** by owner decision (2026-12-10).
+CodeGrapher is positioned openly on its own terms as **CodeGrapher Intelligence**,
+while preserving full and honest attribution:
 
-- **Don't reach out to codegraph yet**: no PRs, issues, or comments on
-  github.com/colbymchenry/codegraph until the owner says we're ready.
-- In contributions to other projects (e.g. gotreesitter), describe
-  codegrapher on its own terms ("a code-intelligence indexer") rather
-  than as a codegraph port — let the repo's own docs tell that story.
-- Attribution stays everywhere it belongs: LICENSE/NOTICE, README, and
-  the website keep the MIT attribution to the original.
-- Practical consequence: upstream-first bug fixing is paused. Fixes to
-  reproduced upstream bugs (KNOWN-BUGS §A) happen as our own documented
-  divergences with golden re-baselines for now; once we go public we can
-  offer them upstream.
-
-The owner lifts this explicitly; don't assume it expired.
+- Attribution stays everywhere it belongs: `LICENSE`, `NOTICE`, `README`, and
+  public documentation keep the MIT attribution to `github.com/colbymchenry/codegraph`.
+- Bug fixes, benchmarks, and public OpenFlange/Meaningful Engineering
+  architecture work may now be discussed and published openly.
+- Upstream outreach or PRs to `github.com/colbymchenry/codegraph` are permitted
+  where helpful and clearly attributed.
 
 ## Mandate change (owner decision, 2026-06-11, supersedes bug-for-bug parity)
 

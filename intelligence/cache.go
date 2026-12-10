@@ -14,14 +14,15 @@ import (
 
 // CachedEntry stores a serialized intelligence result alongside its dependency hashes.
 type CachedEntry struct {
-	Key              string            `json:"key"`
-	Operation        string            `json:"operation"`
-	SnapshotDigest   string            `json:"snapshotDigest,omitempty"`
-	FreshnessDigest  string            `json:"freshnessDigest"`
-	CompilerVersion  string            `json:"compilerVersion"`
-	DependencyHashes map[string]string `json:"dependencyHashes"`
-	Node             *IntelligenceNode `json:"node"`
-	Payload          json.RawMessage   `json:"payload"`
+	Key                string            `json:"key"`
+	Operation          string            `json:"operation"`
+	SnapshotDigest     string            `json:"snapshotDigest,omitempty"`
+	NeighborhoodDigest string            `json:"neighborhoodDigest,omitempty"`
+	FreshnessDigest    string            `json:"freshnessDigest"`
+	CompilerVersion    string            `json:"compilerVersion"`
+	DependencyHashes   map[string]string `json:"dependencyHashes"`
+	Node               *IntelligenceNode `json:"node"`
+	Payload            json.RawMessage   `json:"payload"`
 }
 
 // CacheStats tracks hit, miss, and invalidation counters.
@@ -177,7 +178,7 @@ type FileCache struct {
 // NewFileCache creates a JSON artifact cache rooted at dir.
 func NewFileCache(dir string) (*FileCache, error) {
 	cacheDir := filepath.Join(dir, fileCacheSubdir)
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
 		return nil, err
 	}
 	return &FileCache{dir: dir, cacheDir: cacheDir}, nil
@@ -209,14 +210,14 @@ func (f *FileCache) Get(key string) (*CachedEntry, bool) {
 func (f *FileCache) Put(key string, entry *CachedEntry) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := os.MkdirAll(f.cacheDir, 0o755); err != nil {
+	if err := os.MkdirAll(f.cacheDir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(entry, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(f.entryPath(key), data, 0o644)
+	return os.WriteFile(f.entryPath(key), data, 0o600)
 }
 
 func (f *FileCache) Delete(key string) error {
@@ -290,18 +291,16 @@ func (f *FileCache) Clear() error {
 	return nil
 }
 
-// computeFreshnessDigest hashes compiler version, operation identity, scope,
+// computeFreshnessDigest hashes compiler version, operation identity,
 // store/env snapshot digest, target identifier, and sorted dependency file hashes
-// into one SHA-256 digest.
-func computeFreshnessDigest(operation, target string, scope SharingScope, snapshotDigest string, depHashes map[string]string, depNodeIDs []string) string {
+// into one SHA-256 digest (sharingScope is policy metadata, not computation identity).
+func computeFreshnessDigest(operation, target, snapshotDigest string, depHashes map[string]string, depNodeIDs []string) string {
 	h := sha256.New()
 	h.Write([]byte(CompilerVersion))
 	h.Write([]byte{0})
 	h.Write([]byte(operation))
 	h.Write([]byte{0})
 	h.Write([]byte(target))
-	h.Write([]byte{0})
-	h.Write([]byte(scope))
 	h.Write([]byte{0})
 	h.Write([]byte(snapshotDigest))
 	h.Write([]byte{0})

@@ -4,6 +4,6 @@
   "title": "Changed business interpretation (net -> gross)",
   "expectedOutcome": "break",
   "expectedSeverity": "critical_semantic_break",
-  "expectedDimensions": ["interpretation"],
+  "expectedDimensions": ["interpretation", "semantic"],
   "isNegativeControl": false
 }

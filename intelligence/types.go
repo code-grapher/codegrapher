@@ -112,6 +112,7 @@ type IntelligenceNode struct {
 	UncertaintyNotes []string          `json:"uncertaintyNotes,omitempty"`
 	ExpandableIDs    []string          `json:"expandableIds,omitempty"`
 	CacheHit         bool              `json:"cacheHit"`
+	IndexStale       bool              `json:"indexStale,omitempty"`
 	CompiledAtMs     int64             `json:"compiledAtMs"`
 	ByteSize         int               `json:"byteSize"`
 	TokenEstimate    int               `json:"tokenEstimate"`
@@ -204,14 +205,19 @@ type SemanticChangeLevels struct {
 
 // ChangeImpact reports multi-level blast radius for a symbol, file, or flow.
 type ChangeImpact struct {
-	Node          *IntelligenceNode    `json:"node"`
-	Target        string               `json:"target"`
-	Depth         int                  `json:"depth"`
-	AffectedNodes []NodeRef            `json:"affectedNodes,omitempty"`
-	AffectedFiles []string             `json:"affectedFiles,omitempty"`
-	AffectedTests []NodeRef            `json:"affectedTests,omitempty"`
-	Levels        SemanticChangeLevels `json:"levels"`
-	RiskSummary   string               `json:"riskSummary"`
+	Node              *IntelligenceNode    `json:"node"`
+	Target            string               `json:"target"`
+	Depth             int                  `json:"depth"`
+	AppliedDepth      int                  `json:"appliedDepth"`
+	TotalAffected     int                  `json:"totalAffected"`
+	Truncated         bool                 `json:"truncated,omitempty"`
+	DepthLimitReached bool                 `json:"depthLimitReached,omitempty"`
+	Alternatives      []NodeRef            `json:"alternatives,omitempty"`
+	AffectedNodes     []NodeRef            `json:"affectedNodes,omitempty"`
+	AffectedFiles     []string             `json:"affectedFiles,omitempty"`
+	AffectedTests     []NodeRef            `json:"affectedTests,omitempty"`
+	Levels            SemanticChangeLevels `json:"levels"`
+	RiskSummary       string               `json:"riskSummary"`
 }
 
 // TaskContext returns a budget-capped progressive bundle tailored to a task query.

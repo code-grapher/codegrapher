@@ -1,6 +1,9 @@
 package intelligence
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -104,7 +107,7 @@ nodes:
 		}
 		if err := s.UpsertFile(model.FileRecord{
 			Path:        f.rel,
-			ContentHash: "hash:" + f.rel,
+			ContentHash: sha256Hex([]byte(f.content)),
 			Language:    f.lang,
 			Size:        int64(len(f.content)),
 		}); err != nil {
@@ -257,7 +260,9 @@ func TestDependencyAwareCacheInvalidationAndJSONPersistence(t *testing.T) {
 		t.Fatal("UnrelatedHelper MUST remain cached when only billing/round.go changed")
 	}
 
-	// Verify MemoryCache JSON persistence round-trip.
+	// Verify MemoryCache JSON persistence round-trip after re-indexing billing/round.go cleanly.
+	updatedRound := "package billing\n\nfunc applyRounding(v int) int { return v + 1 }\n"
+	_ = s.UpsertFile(model.FileRecord{Path: "billing/round.go", ContentHash: sha256Hex([]byte(updatedRound)), Language: model.LangGo, Size: int64(len(updatedRound))})
 	mem := NewMemoryCache()
 	mc := NewCompiler(s, WithProjectRoot(dir), WithCache(mem))
 	if _, err := mc.GetSymbolBrief("ComputeTotal"); err != nil {
@@ -348,7 +353,7 @@ func EmitPayout() {}
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = s.UpsertFile(model.FileRecord{Path: it.rel, ContentHash: "h:" + it.rel, Language: it.lang, Size: int64(len(it.body))})
+		_ = s.UpsertFile(model.FileRecord{Path: it.rel, ContentHash: sha256Hex([]byte(it.body)), Language: it.lang, Size: int64(len(it.body))})
 		_ = s.InsertNodes(res.Nodes)
 		_ = s.InsertEdges(res.Edges)
 		_ = s.InsertUnresolvedRefs(res.UnresolvedReferences)
@@ -420,7 +425,7 @@ func NewCaller() int { return ComputeTotal(5) }
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = s.UpsertFile(model.FileRecord{Path: newRel, ContentHash: "h:new_caller", Language: model.LangGo, Size: int64(len(newCaller))})
+	_ = s.UpsertFile(model.FileRecord{Path: newRel, ContentHash: sha256Hex([]byte(newCaller)), Language: model.LangGo, Size: int64(len(newCaller))})
 	_ = s.InsertNodes(res.Nodes)
 	_ = s.InsertEdges(res.Edges)
 	_ = s.InsertUnresolvedRefs(res.UnresolvedReferences)
@@ -467,7 +472,7 @@ func NewCaller() int { return ComputeTotal(5) }
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = s2.UpsertFile(model.FileRecord{Path: item.rel, ContentHash: "h:" + item.rel, Language: model.LangGo, Size: int64(len(item.body))})
+		_ = s2.UpsertFile(model.FileRecord{Path: item.rel, ContentHash: sha256Hex([]byte(item.body)), Language: model.LangGo, Size: int64(len(item.body))})
 		_ = s2.InsertNodes(r.Nodes)
 		_ = s2.InsertEdges(r.Edges)
 	}
@@ -495,5 +500,226 @@ func NewCaller() int { return ComputeTotal(5) }
 	}
 	if len(impBroken.Levels.Contractual) == 0 || len(impBroken.Node.UncertaintyNotes) < 2 {
 		t.Fatalf("expected broken OpenFlange flow parse error to surface in Contractual/UncertaintyNotes, got %+v / %v", impBroken.Levels.Contractual, impBroken.Node.UncertaintyNotes)
+	}
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func indexFixtureFiles(t *testing.T, root string, s *store.Store, files map[string]string) {
+	t.Helper()
+	for rel, body := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := extract.ExtractFile(rel, []byte(body), model.LangGo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpsertFile(model.FileRecord{Path: rel, ContentHash: sha256Hex([]byte(body)), Language: model.LangGo, Size: int64(len(body))}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertNodes(res.Nodes); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertEdges(res.Edges); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertUnresolvedRefs(res.UnresolvedReferences); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := resolve.Resolve(s, root); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHardenedIntelligenceSoundnessAndCrossWorktree(t *testing.T) {
+	// 1. Cross-worktree cache reuse + FileCache 0o700/0o600 permissions + scope-independent FreshnessDigest.
+	sharedCacheDir := t.TempDir()
+	fc, err := NewFileCache(sharedCacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirInfo, err := os.Stat(filepath.Join(sharedCacheDir, fileCacheSubdir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("cache dir perm = %o, want 0700", dirInfo.Mode().Perm())
+	}
+
+	fixtures := map[string]string{
+		"pkg/core.go":  "package pkg\n\nfunc Helper(x int) int { return x + 1 }\n\nfunc Compute(x int) int { return Helper(x) * 2 }\n",
+		"pkg/other.go": "package pkg\n\nfunc Unrelated() int { return 42 }\n",
+	}
+	wtA := t.TempDir()
+	sA, err := store.Initialize(filepath.Join(wtA, store.DatabaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sA.Close() })
+	indexFixtureFiles(t, wtA, sA, fixtures)
+
+	wtB := t.TempDir()
+	sB, err := store.Initialize(filepath.Join(wtB, store.DatabaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sB.Close() })
+	indexFixtureFiles(t, wtB, sB, fixtures)
+
+	cA := NewCompiler(sA, WithProjectRoot(wtA), WithCache(fc), WithSharingScope(ScopeWorkspace))
+	bA, err := cA.GetSymbolBrief("Compute")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bA.Node.CacheHit || bA.Node.IndexStale {
+		t.Fatalf("expected cold fresh brief from wtA, got CacheHit=%v IndexStale=%v", bA.Node.CacheHit, bA.Node.IndexStale)
+	}
+	// Verify written cache file permission is 0o600.
+	entries, err := os.ReadDir(filepath.Join(sharedCacheDir, fileCacheSubdir))
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("expected cache file written: err=%v count=%d", err, len(entries))
+	}
+	fInfo, err := entries[0].Info()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("cache file perm = %o, want 0600", fInfo.Mode().Perm())
+	}
+
+	cB := NewCompiler(sB, WithProjectRoot(wtB), WithCache(fc), WithSharingScope(ScopeWorkspace))
+	bB, err := cB.GetSymbolBrief("Compute")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bB.Node.CacheHit {
+		t.Fatalf("expected cross-worktree cache hit from wtB sharing FileCache with wtA, got CacheHit=false")
+	}
+	if bA.Node.FreshnessDigest != bB.Node.FreshnessDigest {
+		t.Fatalf("cross-worktree FreshnessDigest mismatch: %s vs %s", bA.Node.FreshnessDigest, bB.Node.FreshnessDigest)
+	}
+
+	// Verify FreshnessDigest is independent of SharingScope.
+	cOrg := NewCompiler(sA, WithProjectRoot(wtA), WithSharingScope(ScopeOrganization))
+	bOrg, err := cOrg.GetSymbolBrief("Compute")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bOrg.Node.FreshnessDigest != bA.Node.FreshnessDigest {
+		t.Fatalf("FreshnessDigest depended on sharingScope: workspace=%s vs org=%s", bA.Node.FreshnessDigest, bOrg.Node.FreshnessDigest)
+	}
+
+	// 2. Stale disk-vs-index sets IndexStale=true and MUST NOT cache the stale brief.
+	if err := fc.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cA.GetSymbolBrief("Unrelated"); err != nil {
+		t.Fatal(err)
+	}
+	// Warm Unrelated first then clear and test stale Compute compilation.
+	if err := fc.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtA, "pkg/core.go"), []byte("package pkg\n\nfunc Helper(x int) int { return x + 99 }\n\nfunc Compute(x int) int { return Helper(x) * 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bStale, err := cA.GetSymbolBrief("Compute")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bStale.Node.IndexStale {
+		t.Fatalf("expected IndexStale=true when disk differs from store")
+	}
+	if stats := fc.Stats(); stats.Entries != 0 {
+		t.Fatalf("stale brief must NOT be stored in cache, got Entries=%d", stats.Entries)
+	}
+
+	// Re-index clean file so store matches disk again.
+	indexFixtureFiles(t, wtA, sA, map[string]string{
+		"pkg/core.go": "package pkg\n\nfunc Helper(x int) int { return x + 99 }\n\nfunc Compute(x int) int { return Helper(x) * 2 }\n",
+	})
+
+	// 3. New caller added & re-indexed invalidates Compute via neighborhood digest while preserving Unrelated cache hit.
+	if _, err := cA.GetSymbolBrief("Compute"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cA.GetSymbolBrief("Unrelated"); err != nil {
+		t.Fatal(err)
+	}
+	uWarm, err := cA.GetSymbolBrief("Unrelated")
+	if err != nil || !uWarm.Node.CacheHit {
+		t.Fatalf("expected Unrelated cache hit before new caller edit, got hit=%v err=%v", uWarm.Node.CacheHit, err)
+	}
+	indexFixtureFiles(t, wtA, sA, map[string]string{
+		"pkg/new_caller.go": "package pkg\n\nfunc NewCaller() int { return Compute(10) }\n",
+	})
+	bAfterCaller, err := cA.GetSymbolBrief("Compute")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bAfterCaller.Node.CacheHit {
+		t.Fatalf("expected Compute cache invalidation after indexing new caller NewCaller")
+	}
+	if len(bAfterCaller.Callers) == 0 {
+		t.Fatalf("expected NewCaller in refreshed Compute brief callers")
+	}
+	uAfterCaller, err := cA.GetSymbolBrief("Unrelated")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !uAfterCaller.Node.CacheHit {
+		t.Fatalf("expected Unrelated to remain a warm cache hit after unrelated new caller index")
+	}
+
+	// 4. GetChangeImpact exposes DepthLimitReached, TotalAffected, Truncated, and ambiguous Alternatives.
+	wtAmb := t.TempDir()
+	sAmb, err := store.Initialize(filepath.Join(wtAmb, store.DatabaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sAmb.Close() })
+	ambFixtures := map[string]string{
+		"alpha/h.go": "package alpha\n\nfunc SharedOp() int { return 1 }\n\nfunc DepthLeaf() int { return 1 }\nfunc Call1() int { return DepthLeaf() }\nfunc Call2() int { return Call1() }\n",
+		"beta/h.go":  "package beta\n\nfunc SharedOp() int { return 2 }\n",
+	}
+	// Also test TotalAffected/Truncated >50 callers on BigLeaf.
+	var manyCallers string
+	manyCallers = "package alpha\n\nfunc BigLeaf() int { return 1 }\n"
+	for i := 0; i < 55; i++ {
+		manyCallers += fmt.Sprintf("func Caller%02d() int { return BigLeaf() }\n", i)
+	}
+	ambFixtures["alpha/many.go"] = manyCallers
+	indexFixtureFiles(t, wtAmb, sAmb, ambFixtures)
+
+	cAmb := NewCompiler(sAmb, WithProjectRoot(wtAmb))
+	impShared, err := cAmb.GetChangeImpact("SharedOp", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(impShared.Alternatives) == 0 {
+		t.Fatalf("expected non-empty Alternatives for ambiguous symbol SharedOp")
+	}
+	impDepth, err := cAmb.GetChangeImpact("DepthLeaf", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !impDepth.DepthLimitReached || impDepth.AppliedDepth != 1 {
+		t.Fatalf("expected DepthLimitReached=true at depth=1 (Call1->Call2), got DepthLimitReached=%v AppliedDepth=%d", impDepth.DepthLimitReached, impDepth.AppliedDepth)
+	}
+	impBig, err := cAmb.GetChangeImpact("BigLeaf", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if impBig.TotalAffected < 55 || !impBig.Truncated || len(impBig.AffectedNodes) != 50 {
+		t.Fatalf("expected TotalAffected>=55, Truncated=true, len(AffectedNodes)=50, got total=%d truncated=%v len=%d", impBig.TotalAffected, impBig.Truncated, len(impBig.AffectedNodes))
 	}
 }
