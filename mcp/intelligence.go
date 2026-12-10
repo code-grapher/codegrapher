@@ -194,3 +194,40 @@ func (h *toolHandlers) handleExpandContext(args map[string]any) toolResult {
 		return c.ExpandContextNode(nodeID)
 	})
 }
+
+func (h *toolHandlers) handleReviewPacket(args map[string]any) toolResult {
+	baseRef := "HEAD~1"
+	if args["baseRef"] != nil {
+		v, errRes := h.validateString(args["baseRef"], "baseRef")
+		if errRes != nil {
+			return *errRes
+		}
+		baseRef = v
+	}
+	headRef := "HEAD"
+	if args["headRef"] != nil {
+		v, errRes := h.validateString(args["headRef"], "headRef")
+		if errRes != nil {
+			return *errRes
+		}
+		headRef = v
+	}
+	var target string
+	if args["target"] != nil {
+		v, errRes := h.validateString(args["target"], "target")
+		if errRes != nil {
+			return *errRes
+		}
+		target = v
+	}
+	depth := intArg(args, "depth", 2)
+	if depth <= 0 {
+		depth = 2
+	}
+	return h.withIntelligenceCompiler(args, func(c *intelligence.Compiler) (any, error) {
+		return c.GetReviewPacket(baseRef, headRef, intelligence.ReviewPacketOptions{
+			Target: target,
+			Depth:  depth,
+		})
+	})
+}

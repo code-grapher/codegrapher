@@ -1,0 +1,300 @@
+{
+  "scopeNotice": "Pilot Calibration Run — NOT BLK-06 30-day multi-principal proof",
+  "generatedAtUtc": "2026-12-10T21:58:50Z",
+  "seed": 20261210,
+  "dryRun": false,
+  "maxBudgetUsd": 0.5,
+  "repos": [
+    {
+      "name": "code-grapher/codegrapher",
+      "sourceDir": "/Users/alex/projects/.worktrees/codegrapher-wave3-review-ab/github.com/code-grapher/codegrapher",
+      "baseCommit": "908114b"
+    },
+    {
+      "name": "specscore/specscore-cli",
+      "sourceDir": "/Users/alex/projects/specscore/specscore-cli",
+      "baseCommit": "3b9a319"
+    }
+  ],
+  "schedule": [
+    {
+      "sequence": 1,
+      "taskId": "cg-flowedge-unknown-keys",
+      "repo": "code-grapher/codegrapher",
+      "category": "graph-dependent",
+      "arm": "baseline-grep"
+    },
+    {
+      "sequence": 2,
+      "taskId": "specscore-sourceref-relation",
+      "repo": "specscore/specscore-cli",
+      "category": "graph-dependent",
+      "arm": "baseline-grep"
+    },
+    {
+      "sequence": 3,
+      "taskId": "cg-flowedge-unknown-keys",
+      "repo": "code-grapher/codegrapher",
+      "category": "graph-dependent",
+      "arm": "codegraph-intel-cold"
+    },
+    {
+      "sequence": 4,
+      "taskId": "specscore-sourceref-relation",
+      "repo": "specscore/specscore-cli",
+      "category": "graph-dependent",
+      "arm": "codegraph-intel-cold"
+    }
+  ],
+  "trials": [
+    {
+      "sequence": 1,
+      "taskId": "cg-flowedge-unknown-keys",
+      "repo": "code-grapher/codegrapher",
+      "category": "graph-dependent",
+      "arm": "baseline-grep",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "auth_unavailable_in_isolated_env",
+      "input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 0,
+      "total_cost_usd": 0,
+      "elapsed_ms": 186,
+      "tool_calls": 0,
+      "api_error": "no_credential",
+      "commandPreview": [
+        "/Users/alex/.local/bin/claude",
+        "-p",
+        "In the openflange package, unrecognized YAML keys on a FlowEdge (excluding x- extension keys) are currently silently ignored during YAML unmarshaling, causing AnalyzeFlowCompatibility to report StatusCompatible even when an edge uses legacy or typoed keys like contractTerms or expectation.\n\nUpdate FlowEdge YAML parsing, flow normalization, and AnalyzeFlowCompatibility so any unknown key on a FlowEdge (not starting with \"x-\") is captured and emitted as a CompatibilityFinding with SeverityUncertain (Dimension \"unknown_edge_key\"), resulting in StatusUncertain and Compatible == false.\n\nRun the existing openflange tests to verify nothing regresses.",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-001-cg-flowedge-unknown-keys-baseline-grep-129203460/mcp-config.json",
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "bypassPermissions",
+        "--max-budget-usd",
+        "0.50"
+      ],
+      "isolation": {
+        "homeDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-001-cg-flowedge-unknown-keys-baseline-grep-129203460/home",
+        "claudeConfigDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-001-cg-flowedge-unknown-keys-baseline-grep-129203460/claude-config",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-001-cg-flowedge-unknown-keys-baseline-grep-129203460/mcp-config.json",
+        "mcpServerNames": null,
+        "benchmarksExcluded": true,
+        "indexedFileCount": 0,
+        "authFilesCopied": [
+          ".claude.json(minimal-auth-only)"
+        ]
+      },
+      "verifyOutput": "Not logged in · Please run /login"
+    },
+    {
+      "sequence": 2,
+      "taskId": "specscore-sourceref-relation",
+      "repo": "specscore/specscore-cli",
+      "category": "graph-dependent",
+      "arm": "baseline-grep",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "auth_unavailable_in_isolated_env",
+      "input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 0,
+      "total_cost_usd": 0,
+      "elapsed_ms": 165,
+      "tool_calls": 0,
+      "api_error": "no_credential",
+      "commandPreview": [
+        "/Users/alex/.local/bin/claude",
+        "-p",
+        "In pkg/sourceref, ScanOpenFlangeDirective parses comment-prefixed OpenFlange directives but does not validate relation/target compatibility (for example, an incompatible produces-\u003eexpectation directive such as \"// openflange:produces openflange:///feed#expectation:req-zero\").\n\nUpdate ScanOpenFlangeDirective so directives failing ValidateOpenFlangeDirective return nil. Verify with go test ./pkg/sourceref/....",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-002-specscore-sourceref-relation-baseline-grep-1774750139/mcp-config.json",
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "bypassPermissions",
+        "--max-budget-usd",
+        "0.50"
+      ],
+      "isolation": {
+        "homeDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-002-specscore-sourceref-relation-baseline-grep-1774750139/home",
+        "claudeConfigDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-002-specscore-sourceref-relation-baseline-grep-1774750139/claude-config",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-002-specscore-sourceref-relation-baseline-grep-1774750139/mcp-config.json",
+        "mcpServerNames": null,
+        "benchmarksExcluded": true,
+        "indexedFileCount": 0,
+        "authFilesCopied": [
+          ".claude.json(minimal-auth-only)"
+        ]
+      },
+      "verifyOutput": "Not logged in · Please run /login"
+    },
+    {
+      "sequence": 3,
+      "taskId": "cg-flowedge-unknown-keys",
+      "repo": "code-grapher/codegrapher",
+      "category": "graph-dependent",
+      "arm": "codegraph-intel-cold",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "auth_unavailable_in_isolated_env",
+      "input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 0,
+      "total_cost_usd": 0,
+      "elapsed_ms": 41,
+      "tool_calls": 0,
+      "api_error": "no_credential",
+      "commandPreview": [
+        "/Users/alex/.local/bin/claude",
+        "-p",
+        "In the openflange package, unrecognized YAML keys on a FlowEdge (excluding x- extension keys) are currently silently ignored during YAML unmarshaling, causing AnalyzeFlowCompatibility to report StatusCompatible even when an edge uses legacy or typoed keys like contractTerms or expectation.\n\nUpdate FlowEdge YAML parsing, flow normalization, and AnalyzeFlowCompatibility so any unknown key on a FlowEdge (not starting with \"x-\") is captured and emitted as a CompatibilityFinding with SeverityUncertain (Dimension \"unknown_edge_key\"), resulting in StatusUncertain and Compatible == false.\n\nRun the existing openflange tests to verify nothing regresses.",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-003-cg-flowedge-unknown-keys-codegraph-intel-cold-2885298756/mcp-config.json",
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "bypassPermissions",
+        "--max-budget-usd",
+        "0.50"
+      ],
+      "isolation": {
+        "homeDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-003-cg-flowedge-unknown-keys-codegraph-intel-cold-2885298756/home",
+        "claudeConfigDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-003-cg-flowedge-unknown-keys-codegraph-intel-cold-2885298756/claude-config",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-003-cg-flowedge-unknown-keys-codegraph-intel-cold-2885298756/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "cciDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-003-cg-flowedge-unknown-keys-codegraph-intel-cold-2885298756/cci-cold",
+        "intelCacheDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-003-cg-flowedge-unknown-keys-codegraph-intel-cold-2885298756/intel-cold",
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1487,
+        "authFilesCopied": [
+          ".claude.json(minimal-auth-only)"
+        ]
+      },
+      "verifyOutput": "Not logged in · Please run /login"
+    },
+    {
+      "sequence": 4,
+      "taskId": "specscore-sourceref-relation",
+      "repo": "specscore/specscore-cli",
+      "category": "graph-dependent",
+      "arm": "codegraph-intel-cold",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "auth_unavailable_in_isolated_env",
+      "input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 0,
+      "total_cost_usd": 0,
+      "elapsed_ms": 38,
+      "tool_calls": 0,
+      "api_error": "no_credential",
+      "commandPreview": [
+        "/Users/alex/.local/bin/claude",
+        "-p",
+        "In pkg/sourceref, ScanOpenFlangeDirective parses comment-prefixed OpenFlange directives but does not validate relation/target compatibility (for example, an incompatible produces-\u003eexpectation directive such as \"// openflange:produces openflange:///feed#expectation:req-zero\").\n\nUpdate ScanOpenFlangeDirective so directives failing ValidateOpenFlangeDirective return nil. Verify with go test ./pkg/sourceref/....",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-004-specscore-sourceref-relation-codegraph-intel-cold-2401537914/mcp-config.json",
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "bypassPermissions",
+        "--max-budget-usd",
+        "0.50"
+      ],
+      "isolation": {
+        "homeDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-004-specscore-sourceref-relation-codegraph-intel-cold-2401537914/home",
+        "claudeConfigDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-004-specscore-sourceref-relation-codegraph-intel-cold-2401537914/claude-config",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-004-specscore-sourceref-relation-codegraph-intel-cold-2401537914/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "cciDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-004-specscore-sourceref-relation-codegraph-intel-cold-2401537914/cci-cold",
+        "intelCacheDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-004-specscore-sourceref-relation-codegraph-intel-cold-2401537914/intel-cold",
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1470,
+        "authFilesCopied": [
+          ".claude.json(minimal-auth-only)"
+        ]
+      },
+      "verifyOutput": "Not logged in · Please run /login"
+    }
+  ],
+  "armSummaries": [
+    {
+      "arm": "baseline-grep",
+      "trials": 2,
+      "passed": 0,
+      "budget_cut_offs": 0,
+      "pass_rate": 0,
+      "total_input_tokens": 0,
+      "total_cache_read_input_tokens": 0,
+      "total_cache_creation_input_tokens": 0,
+      "total_output_tokens": 0,
+      "total_cost_usd": 0,
+      "mean_elapsed_ms": 175.5,
+      "total_tool_calls": 0
+    },
+    {
+      "arm": "codegraph-intel-cold",
+      "trials": 2,
+      "passed": 0,
+      "budget_cut_offs": 0,
+      "pass_rate": 0,
+      "total_input_tokens": 0,
+      "total_cache_read_input_tokens": 0,
+      "total_cache_creation_input_tokens": 0,
+      "total_output_tokens": 0,
+      "total_cost_usd": 0,
+      "mean_elapsed_ms": 39.5,
+      "total_tool_calls": 0
+    }
+  ],
+  "methodologyNotes": [
+    "Each trial uses a fresh per-trial HOME and CLAUDE_CONFIG_DIR with only minimal auth files (if present) and --setting-sources \"\" --strict-mcp-config.",
+    "Throwaway git checkouts are pinned to base commits with benchmarks/ removed and excluded prior to indexing; indexed files are verified benchmark-free.",
+    "Hidden test patches/files are applied strictly AFTER the agent completes and are absent from the trial workspace during execution.",
+    "Budget cut-offs (--max-budget-usd) are recorded as passed=false (failure_reason=budget_exceeded) and remain in the pass-rate denominator.",
+    "Token accounting keeps input_tokens, cache_read_input_tokens, cache_creation_input_tokens, and output_tokens strictly separated."
+  ]
+}

@@ -133,6 +133,7 @@ func TestMCPIntelligenceToolsListVisibility(t *testing.T) {
 		"codegraph_change_impact",
 		"codegraph_task_context",
 		"codegraph_expand_context",
+		"codegraph_review_packet",
 	}
 
 	t.Run("tiny repo hides intelligence tools by default", func(t *testing.T) {
@@ -455,5 +456,64 @@ func HandleOrders() {
 	}
 	if len(ci.CrossRepoFlows) != 1 || ci.CrossRepoFlows[0].PinStatus.Status != federation.StatusVerified {
 		t.Fatalf("expected 1 verified CrossRepoFlow from MCP repos map, got %+v", ci.CrossRepoFlows)
+	}
+}
+
+func TestMCPReviewPacketTool(t *testing.T) {
+	t.Setenv("CODEGRAPH_MCP_INTELLIGENCE", "1")
+	t.Setenv("WB_CCI_DIR", t.TempDir())
+
+	projDir := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", projDir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-q")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(projDir, "go.mod"), []byte("module example.com/mcprp\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "svc.go"), []byte("package mcprp\nfunc Run() int { return 1 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "base")
+	baseSHA := runGit("rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(projDir, "svc.go"), []byte("package mcprp\nfunc Run() int { return 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "head")
+	headSHA := runGit("rev-parse", "HEAD")
+
+	idx, _, err := indexer.Init(projDir, indexer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close() }()
+
+	backend := mcp.NewMultiBackend(idx.Stores(), projDir)
+	client := startTestMCPServer(t, mcp.NewServer(backend))
+
+	outText, isErr := client.callToolText(1, "codegraph_review_packet", map[string]any{
+		"baseRef": baseSHA,
+		"headRef": headSHA,
+	})
+	if isErr {
+		t.Fatalf("codegraph_review_packet failed: %s", outText)
+	}
+	var pkt intelligence.ReviewPacket
+	if err := json.Unmarshal([]byte(outText), &pkt); err != nil {
+		t.Fatalf("unmarshal review_packet: %v", err)
+	}
+	if pkt.BaseSHA != baseSHA || pkt.HeadSHA != headSHA || len(pkt.ChangedFiles) != 1 {
+		t.Fatalf("unexpected MCP review packet: %+v", pkt)
 	}
 }

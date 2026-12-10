@@ -243,6 +243,22 @@ var toolDefs = []toolDef{
 			"required": ["nodeId"]
 		}`),
 	},
+	{
+		Name:        "codegraph_review_packet",
+		Description: `DEC-08 4-part risky-change PR review packet across baseRef..headRef: 5-level change impact with S2 boundaries, OpenFlange/SpecsCore/MeaningGraph contract diffs & cross-repo federation pins, provenance-verified Rehearse scenario status, and explicit unknowns/verification gaps.`,
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"baseRef": {"type": "string", "description": "Base git ref to compare from (default: HEAD~1)"},
+				"headRef": {"type": "string", "description": "Head git ref to compare to (default: HEAD)"},
+				"target": {"type": "string", "description": "Optional symbol, file, or flow target override"},
+				"depth": {"type": "number", "description": "Dependency traversal depth (1-6, default: 2)", "default": 2},
+				"repos": {"description": "Optional explicit offline repo mappings (org/repo=path list/string or {org/repo: path} object; defaults to CODEGRAPH_REPOS)"},
+				"projectPath": ` + projectPathProperty + `
+			},
+			"required": []
+		}`),
+	},
 }
 
 // tinyRepoCoreTools mirrors TINY_REPO_CORE_TOOLS (ITER4 set).
@@ -259,6 +275,7 @@ var intelligenceTools = map[string]bool{
 	"codegraph_change_impact":      true,
 	"codegraph_task_context":       true,
 	"codegraph_expand_context":     true,
+	"codegraph_review_packet":      true,
 }
 
 const tinyRepoFileThreshold = 500
@@ -439,6 +456,8 @@ func (h *toolHandlers) execute(toolName string, args map[string]any) toolResult 
 		return h.handleTaskContext(args)
 	case "codegraph_expand_context":
 		return h.handleExpandContext(args)
+	case "codegraph_review_packet":
+		return h.handleReviewPacket(args)
 	default:
 		return errorResult(fmt.Sprintf("Unknown tool: %s", toolName))
 	}

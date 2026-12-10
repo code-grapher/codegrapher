@@ -1532,6 +1532,9 @@ func (c *Compiler) computeNeighborhoodDigest(cacheKey string) string {
 			_, _ = fmt.Fprintf(h, "%s=%s\n", f.Path, f.ContentHash)
 		}
 		return hex.EncodeToString(h.Sum(nil))
+
+	case strings.HasPrefix(cacheKey, "review-packet:"):
+		return c.reviewPacketNeighborhoodDigest(cacheKey)
 	}
 	return ""
 }

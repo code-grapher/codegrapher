@@ -1,0 +1,139 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	agentab "github.com/specscore/codegrapher/benchmarks/agent-ab"
+)
+
+func main() {
+	var (
+		seed            int64
+		armsFlag        string
+		maxTasks        int
+		maxBudgetUSD    float64
+		dryRun          bool
+		codegrapherRepo string
+		specscoreRepo   string
+		codegrapherBin  string
+		claudeBin       string
+		outDir          string
+	)
+
+	flag.Int64Var(&seed, "seed", 20261210, "Deterministic RNG seed for interleaved arm schedule")
+	flag.StringVar(&armsFlag, "arms", "baseline-grep,codegraph-core,codegraph-intel-cold,codegraph-intel-warm", "Comma-separated experimental arms")
+	flag.IntVar(&maxTasks, "max-tasks", 0, "Maximum number of curated tasks to run (0 = all)")
+	flag.Float64Var(&maxBudgetUSD, "max-budget-usd", 0.50, "Maximum USD budget per trial")
+	flag.BoolVar(&dryRun, "dry-run", true, "If true, validate isolation/schedule/configs without calling live claude CLI")
+	flag.StringVar(&codegrapherRepo, "codegrapher-repo", "", "Path to local code-grapher/codegrapher git repo (default: current repo root)")
+	flag.StringVar(&specscoreRepo, "specscore-repo", "/Users/alex/projects/specscore/specscore-cli", "Path to local specscore/specscore-cli git repo")
+	flag.StringVar(&codegrapherBin, "codegrapher-bin", "", "Path to compiled codegrapher binary (built automatically if empty)")
+	flag.StringVar(&claudeBin, "claude-bin", "claude", "Path to claude CLI binary")
+	flag.StringVar(&outDir, "out-dir", "benchmarks/agent-ab", "Directory to write pilot_report.json and PILOT_REPORT.md")
+	flag.Parse()
+
+	if codegrapherRepo == "" {
+		if cwd, err := os.Getwd(); err == nil {
+			codegrapherRepo = cwd
+		}
+	}
+
+	var arms []agentab.Arm
+	for part := range strings.SplitSeq(armsFlag, ",") {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			arms = append(arms, agentab.Arm(trimmed))
+		}
+	}
+
+	tasks := agentab.DefaultTasks()
+	if maxTasks > 0 && maxTasks < len(tasks) {
+		tasks = tasks[:maxTasks]
+	}
+
+	repos := map[string]agentab.RepoPin{
+		agentab.RepoCodeGrapher: {
+			Name:       agentab.RepoCodeGrapher,
+			SourceDir:  codegrapherRepo,
+			BaseCommit: "908114b",
+		},
+		agentab.RepoSpecScoreCLI: {
+			Name:       agentab.RepoSpecScoreCLI,
+			SourceDir:  specscoreRepo,
+			BaseCommit: "3b9a319",
+		},
+	}
+
+	// Filter tasks to repos present on disk when running outside full multi-repo setup.
+	var runnable []agentab.TaskSpec
+	for _, t := range tasks {
+		pin := repos[t.Repo]
+		if _, err := os.Stat(pin.SourceDir); err == nil {
+			runnable = append(runnable, t)
+		}
+	}
+	if len(runnable) == 0 {
+		fmt.Fprintf(os.Stderr, "agentab: no task repositories found on disk\n")
+		os.Exit(1)
+	}
+
+	if codegrapherBin == "" {
+		tmpBinDir, err := os.MkdirTemp("", "agentab-bin-*")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "agentab: mkdir temp bin: %v\n", err)
+			os.Exit(1)
+		}
+		defer func() { _ = os.RemoveAll(tmpBinDir) }()
+		binPath := filepath.Join(tmpBinDir, "codegrapher")
+		buildCmd := exec.Command("go", "build", "-o", binPath, "./cmd/codegrapher")
+		buildCmd.Dir = codegrapherRepo
+		buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := buildCmd.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "agentab: build codegrapher: %v\n%s\n", err, string(out))
+			os.Exit(1)
+		}
+		codegrapherBin = binPath
+	}
+
+	rep, err := agentab.RunBenchmark(agentab.RunConfig{
+		Seed:           seed,
+		Arms:           arms,
+		Tasks:          runnable,
+		Repos:          repos,
+		CodeGrapherBin: codegrapherBin,
+		ClaudeBin:      claudeBin,
+		MaxBudgetUSD:   maxBudgetUSD,
+		DryRun:         dryRun,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "agentab: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "agentab: mkdir %s: %v\n", outDir, err)
+		os.Exit(1)
+	}
+	jsonBytes, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "agentab: marshal report: %v\n", err)
+		os.Exit(1)
+	}
+	jsonPath := filepath.Join(outDir, "pilot_report.json")
+	if err := os.WriteFile(jsonPath, append(jsonBytes, '\n'), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "agentab: write %s: %v\n", jsonPath, err)
+		os.Exit(1)
+	}
+	mdPath := filepath.Join(outDir, "PILOT_REPORT.md")
+	if err := os.WriteFile(mdPath, []byte(agentab.FormatReportMarkdown(rep)), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "agentab: write %s: %v\n", mdPath, err)
+		os.Exit(1)
+	}
+	fmt.Printf("Wrote %s and %s (%d trials, dryRun=%t)\n", jsonPath, mdPath, len(rep.Trials), rep.DryRun)
+}
