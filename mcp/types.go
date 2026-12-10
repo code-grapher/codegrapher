@@ -3,7 +3,10 @@
 // (src/mcp/tools.ts + src/context/index.ts), served over stdio.
 package mcp
 
-import "github.com/specscore/codegrapher/model"
+import (
+	"github.com/specscore/codegrapher/model"
+	"github.com/specscore/codegrapher/store"
+)
 
 // GraphStats summarizes the index. Mirrors GraphStats in upstream types.
 type GraphStats struct {
@@ -177,6 +180,13 @@ type GraphBackend interface {
 	// GetCode reads a node's source slice from disk (ContextBuilder.getCode).
 	// Returns "" (no error) when the node or file is unavailable.
 	GetCode(nodeID string) (string, error)
+}
+
+// IntelligenceBackend is an optional GraphBackend extension implemented by
+// store-backed backends so the intelligence compiler can inspect all scope
+// stores directly without changing GraphBackend.
+type IntelligenceBackend interface {
+	IntelligenceStores() []*store.Store
 }
 
 // DominantFile is getDominantFile's result.

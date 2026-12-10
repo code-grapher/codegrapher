@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/specscore/codegrapher/intelligence"
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/query"
@@ -167,6 +168,79 @@ var toolDefs = []toolDef{
 			}
 		}`),
 	},
+	{
+		Name:        "codegraph_symbol_brief",
+		Description: `Progressive, dependency-freshness-verified intelligence brief for a symbol (callers, callees, linked specs/flows, evidence refs, and expandable IDs).`,
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"symbol": {"type": "string", "description": "Name or node ID of the symbol to summarize"},
+				"projectPath": ` + projectPathProperty + `
+			},
+			"required": ["symbol"]
+		}`),
+	},
+	{
+		Name:        "codegraph_component_brief",
+		Description: `Progressive intelligence brief for a directory/package component (exported symbols, inbound/outbound dependencies, OpenFlange pipes, and spec links).`,
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"path": {"type": "string", "description": "Directory or package component path (e.g., \"internal/extract\" or \".\")"},
+				"projectPath": ` + projectPathProperty + `
+			},
+			"required": ["path"]
+		}`),
+	},
+	{
+		Name:        "codegraph_architecture_brief",
+		Description: `Repository-wide progressive architecture brief (languages, components, entry points, OpenFlange flows, SpecsCore features, and MeaningGraphs).`,
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"projectPath": ` + projectPathProperty + `
+			},
+			"required": []
+		}`),
+	},
+	{
+		Name:        "codegraph_change_impact",
+		Description: `Five-level semantic change intelligence (syntactic, structural, contractual, behavioral, meaning) for a target symbol or flow.`,
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"target": {"type": "string", "description": "Target symbol name or node ID to analyze"},
+				"depth": {"type": "number", "description": "Dependency traversal depth (1-6, default: 2)", "default": 2},
+				"projectPath": ` + projectPathProperty + `
+			},
+			"required": ["target"]
+		}`),
+	},
+	{
+		Name:        "codegraph_task_context",
+		Description: `Budget-capped progressive context bundle tailored to a task query, returning ranked symbol briefs, related flows/specs, and omitted items.`,
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"query": {"type": "string", "description": "Task query or topic terms"},
+				"budgetTokens": {"type": "number", "description": "Approximate token budget (default: 2000)", "default": 2000},
+				"projectPath": ` + projectPathProperty + `
+			},
+			"required": ["query"]
+		}`),
+	},
+	{
+		Name:        "codegraph_expand_context",
+		Description: `Drill down into an expandable node ID surfaced by an intelligence brief, returning full source and incoming/outgoing typed edges.`,
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"nodeId": {"type": "string", "description": "Expandable node ID from a previous intelligence brief"},
+				"projectPath": ` + projectPathProperty + `
+			},
+			"required": ["nodeId"]
+		}`),
+	},
 }
 
 // tinyRepoCoreTools mirrors TINY_REPO_CORE_TOOLS (ITER4 set).
@@ -176,11 +250,22 @@ var tinyRepoCoreTools = map[string]bool{
 	"codegraph_node":    true,
 }
 
+var intelligenceTools = map[string]bool{
+	"codegraph_symbol_brief":       true,
+	"codegraph_component_brief":    true,
+	"codegraph_architecture_brief": true,
+	"codegraph_change_impact":      true,
+	"codegraph_task_context":       true,
+	"codegraph_expand_context":     true,
+}
+
 const tinyRepoFileThreshold = 500
 
 // toolHandlers binds the tool handlers to a backend.
 type toolHandlers struct {
-	backend GraphBackend
+	backend           GraphBackend
+	intelCache        intelligence.Cache
+	intelToolsVisible *bool
 }
 
 // toolAllowlist mirrors the CODEGRAPH_MCP_TOOLS allowlist.
@@ -225,9 +310,14 @@ func (h *toolHandlers) getTools() []toolDef {
 	budget := getExploreBudget(stats.FileCount)
 
 	if stats.FileCount < tinyRepoFileThreshold {
+		showIntel := h.showIntelligenceTools()
 		gated := visible[:0:0]
 		for _, t := range visible {
 			if tinyRepoCoreTools[t.Name] {
+				gated = append(gated, t)
+				continue
+			}
+			if intelligenceTools[t.Name] && (showIntel || (allow != nil && allow[strings.TrimPrefix(t.Name, "codegraph_")])) {
 				gated = append(gated, t)
 			}
 		}
@@ -334,6 +424,18 @@ func (h *toolHandlers) execute(toolName string, args map[string]any) toolResult 
 		return h.handleStatus(args)
 	case "codegraph_files":
 		return h.handleFiles(args)
+	case "codegraph_symbol_brief":
+		return h.handleSymbolBrief(args)
+	case "codegraph_component_brief":
+		return h.handleComponentBrief(args)
+	case "codegraph_architecture_brief":
+		return h.handleArchitectureBrief(args)
+	case "codegraph_change_impact":
+		return h.handleChangeImpact(args)
+	case "codegraph_task_context":
+		return h.handleTaskContext(args)
+	case "codegraph_expand_context":
+		return h.handleExpandContext(args)
 	default:
 		return errorResult(fmt.Sprintf("Unknown tool: %s", toolName))
 	}

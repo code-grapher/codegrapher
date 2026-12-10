@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"io"
 	"sync"
+
+	"github.com/specscore/codegrapher/intelligence"
+	json "github.com/specscore/codegrapher/internal/jsoncompat"
 )
 
 const serverName = "codegraph"
@@ -27,9 +29,55 @@ type Server struct {
 	handlers *toolHandlers
 }
 
+// ServerOption configures optional behavior of an MCP Server.
+type ServerOption func(*serverConfig)
+
+type serverConfig struct {
+	intelCache        intelligence.Cache
+	intelToolsVisible *bool
+}
+
+// WithIntelligenceCache configures the intelligence brief cache used by
+// intelligence MCP tools (defaults to an ephemeral MemoryCache).
+func WithIntelligenceCache(cache intelligence.Cache) ServerOption {
+	return func(cfg *serverConfig) {
+		cfg.intelCache = cache
+	}
+}
+
+// WithIntelligenceToolsVisible controls whether the intelligence tools are
+// exposed in tools/list regardless of repository file count.
+func WithIntelligenceToolsVisible(visible bool) ServerOption {
+	return func(cfg *serverConfig) {
+		v := visible
+		cfg.intelToolsVisible = &v
+	}
+}
+
 // NewServer creates a new MCP server backed by backend.
 func NewServer(backend GraphBackend) *Server {
-	return &Server{handlers: &toolHandlers{backend: backend}}
+	return NewServerWithOptions(backend)
+}
+
+// NewServerWithOptions creates a new MCP server backed by backend with
+// optional configuration.
+func NewServerWithOptions(backend GraphBackend, opts ...ServerOption) *Server {
+	var cfg serverConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	if cfg.intelCache == nil {
+		cfg.intelCache = intelligence.NewMemoryCache()
+	}
+	return &Server{
+		handlers: &toolHandlers{
+			backend:           backend,
+			intelCache:        cfg.intelCache,
+			intelToolsVisible: cfg.intelToolsVisible,
+		},
+	}
 }
 
 // jsonRPCRequest is an incoming JSON-RPC message.

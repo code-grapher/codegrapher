@@ -24,11 +24,25 @@ type StoreBackend struct {
 
 // NewStoreBackend creates a StoreBackend. projectRoot is the absolute path to
 // the project root (the directory containing .codegraph/).
+var (
+	_ GraphBackend        = (*StoreBackend)(nil)
+	_ IntelligenceBackend = (*StoreBackend)(nil)
+)
+
 func NewStoreBackend(st *store.Store, projectRoot string) *StoreBackend {
 	return &StoreBackend{st: st, projectRoot: projectRoot}
 }
 
 func (b *StoreBackend) GetProjectRoot() string { return b.projectRoot }
+
+// IntelligenceStores returns the underlying SQLite store for progressive
+// intelligence compilation.
+func (b *StoreBackend) IntelligenceStores() []*store.Store {
+	if b == nil || b.st == nil {
+		return nil
+	}
+	return []*store.Store{b.st}
+}
 
 func (b *StoreBackend) GetStats() (GraphStats, error) {
 	s, err := b.st.GetStats()
