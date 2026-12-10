@@ -3,6 +3,7 @@
 package intelligence
 
 import (
+	"github.com/specscore/codegrapher/federation"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/openflange"
 )
@@ -203,21 +204,39 @@ type SemanticChangeLevels struct {
 	Meaning     []NodeRef                         `json:"meaning,omitempty"`
 }
 
+// CrossRepoFlowImpact summarizes a federated producer or consumer OpenFlange
+// flow relationship verified against an explicitly mapped local checkout.
+type CrossRepoFlowImpact struct {
+	Direction             string               `json:"direction"`
+	Repo                  string               `json:"repo"`
+	FilePath              string               `json:"filePath,omitempty"`
+	FlowID                string               `json:"flowId,omitempty"`
+	MatchedTargets        []string             `json:"matchedTargets,omitempty"`
+	PinStatus             federation.PinStatus `json:"pinStatus"`
+	EdgesAnalyzed         int                  `json:"edgesAnalyzed,omitempty"`
+	Compatible            bool                 `json:"compatible"`
+	CriticalBreaks        int                  `json:"criticalBreaks,omitempty"`
+	UndeclaredAssumptions int                  `json:"undeclaredAssumptions,omitempty"`
+	Diagnostic            string               `json:"diagnostic,omitempty"`
+}
+
 // ChangeImpact reports multi-level blast radius for a symbol, file, or flow.
 type ChangeImpact struct {
-	Node              *IntelligenceNode    `json:"node"`
-	Target            string               `json:"target"`
-	Depth             int                  `json:"depth"`
-	AppliedDepth      int                  `json:"appliedDepth"`
-	TotalAffected     int                  `json:"totalAffected"`
-	Truncated         bool                 `json:"truncated,omitempty"`
-	DepthLimitReached bool                 `json:"depthLimitReached,omitempty"`
-	Alternatives      []NodeRef            `json:"alternatives,omitempty"`
-	AffectedNodes     []NodeRef            `json:"affectedNodes,omitempty"`
-	AffectedFiles     []string             `json:"affectedFiles,omitempty"`
-	AffectedTests     []NodeRef            `json:"affectedTests,omitempty"`
-	Levels            SemanticChangeLevels `json:"levels"`
-	RiskSummary       string               `json:"riskSummary"`
+	Node              *IntelligenceNode      `json:"node"`
+	Target            string                 `json:"target"`
+	Depth             int                    `json:"depth"`
+	AppliedDepth      int                    `json:"appliedDepth"`
+	TotalAffected     int                    `json:"totalAffected"`
+	Truncated         bool                   `json:"truncated,omitempty"`
+	DepthLimitReached bool                   `json:"depthLimitReached,omitempty"`
+	Alternatives      []NodeRef              `json:"alternatives,omitempty"`
+	AffectedNodes     []NodeRef              `json:"affectedNodes,omitempty"`
+	AffectedFiles     []string               `json:"affectedFiles,omitempty"`
+	AffectedTests     []NodeRef              `json:"affectedTests,omitempty"`
+	Levels            SemanticChangeLevels   `json:"levels"`
+	CrossRepoFlows    []CrossRepoFlowImpact  `json:"crossRepoFlows,omitempty"`
+	PinVerifications  []federation.PinStatus `json:"pinVerifications,omitempty"`
+	RiskSummary       string                 `json:"riskSummary"`
 }
 
 // TaskContext returns a budget-capped progressive bundle tailored to a task query.

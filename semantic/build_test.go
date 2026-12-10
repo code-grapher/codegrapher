@@ -2,10 +2,13 @@ package semantic
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/specscore/codegrapher/federation"
+	"github.com/specscore/codegrapher/internal/extract"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 )
@@ -36,7 +39,11 @@ concepts:
 
 func write(t *testing.T, root, name, body string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+	full := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -378,5 +385,137 @@ func TestInvalidBindingRoleDoesNotProduceAcceptedEdge(t *testing.T) {
 	concepts := findKind(g, model.KindMeaningConcept)
 	if len(concepts) != 1 || concepts[0].Metadata["diagnostics"] == nil {
 		t.Fatal("invalid role diagnostic missing")
+	}
+}
+
+func initSemanticGitRepo(t *testing.T, dir string, files map[string]string) string {
+	t.Helper()
+	for rel, body := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+		return string(out)
+	}
+	runGit("init", "-q")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "initial")
+	sha := strings.TrimSpace(runGit("rev-parse", "HEAD"))
+	return sha
+}
+
+func TestSemanticBuildOpenFlangeDirectivesAndFederatedPinVerification(t *testing.T) {
+	extDir := t.TempDir()
+	extMeaning := `format: meaning/draft-1
+id: shared-glossary
+name: Shared Glossary
+concepts:
+  - id: customer-id
+    kind: identifier
+    labels: {en: Customer ID}
+    description: Canonical customer identifier.
+`
+	pinnedSHA := initSemanticGitRepo(t, extDir, map[string]string{
+		"shared.meaning.yaml": extMeaning,
+	})
+
+	root := t.TempDir()
+	flowYAML := `spec: openflange.org/flow/v0.1
+id: pay-flow
+nodes:
+  emitter:
+    outputs:
+      events:
+        kind: records
+        guarantees:
+          completeness:
+            id: guar_tx
+            notNull: [tx_id]
+`
+	goSrc := `package pay
+
+// openflange:produces openflange:///pay-flow#port:emitter.outputs.events
+// openflange:implements openflange:///pay-flow#guarantee:guar_tx
+func EmitPayment() {}
+`
+	meaningYAML := `format: meaning/draft-1
+id: local-pay
+name: Local Pay
+concepts:
+  - id: pay-customer
+    kind: identifier
+    extends: meaning://github.com/acme/shared/customer-id?ref=` + pinnedSHA + `
+    labels: {en: Pay Customer}
+    description: Local specialization.
+`
+	write(t, root, "flows/pay.flow.yaml", flowYAML)
+	write(t, root, "pay/emit.go", goSrc)
+	write(t, root, "local.meaning.yaml", meaningYAML)
+
+	s, err := store.Initialize(filepath.Join(root, ".codegraph", store.DatabaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	for _, it := range []struct {
+		p, body string
+		lang    model.Language
+	}{
+		{"flows/pay.flow.yaml", flowYAML, model.LangOpenFlange},
+		{"pay/emit.go", goSrc, model.LangGo},
+	} {
+		res, err := extract.ExtractFile(it.p, []byte(it.body), it.lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertNodes(res.Nodes); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertEdges(res.Edges); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reg, err := federation.NewRegistry(map[string]string{
+		"github.com/acme/shared": extDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := BuildWithOptions(root, []string{"pay/emit.go", "local.meaning.yaml"}, []*store.Store{s}, BuildOptions{Federation: reg})
+	if err != nil {
+		t.Fatalf("BuildWithOptions: %v", err)
+	}
+
+	var producesCount, implementsCount, extendsCount int
+	for _, e := range g.Edges {
+		switch e.Kind {
+		case model.EdgeProduces:
+			producesCount++
+		case model.EdgeImplements:
+			implementsCount++
+		case model.EdgeExtends:
+			extendsCount++
+		}
+	}
+	if producesCount != 1 || implementsCount != 1 {
+		t.Fatalf("expected 1 produces + 1 implements openflange semantic edge, got produces=%d implements=%d", producesCount, implementsCount)
+	}
+	if extendsCount != 1 {
+		t.Fatalf("expected 1 pin-verified federated EdgeExtends edge, got %d", extendsCount)
 	}
 }

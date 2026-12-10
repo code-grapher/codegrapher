@@ -5,11 +5,16 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/specscore/codegrapher/federation"
 	"github.com/specscore/codegrapher/internal/extract"
 	"github.com/specscore/codegrapher/model"
+	"github.com/specscore/codegrapher/openflange"
 	"github.com/specscore/codegrapher/resolve"
 	"github.com/specscore/codegrapher/store"
 )
@@ -721,5 +726,201 @@ func TestHardenedIntelligenceSoundnessAndCrossWorktree(t *testing.T) {
 	}
 	if impBig.TotalAffected < 55 || !impBig.Truncated || len(impBig.AffectedNodes) != 50 {
 		t.Fatalf("expected TotalAffected>=55, Truncated=true, len(AffectedNodes)=50, got total=%d truncated=%v len=%d", impBig.TotalAffected, impBig.Truncated, len(impBig.AffectedNodes))
+	}
+}
+
+func initIntelGitRepo(t *testing.T, dir, originURL string, files map[string]string) string {
+	t.Helper()
+	for rel, body := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-q")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	if originURL != "" {
+		runGit("remote", "add", "origin", originURL)
+	}
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "initial")
+	return runGit("rev-parse", "HEAD")
+}
+
+func TestGetChangeImpact_CrossRepoFederationAndPinMismatch(t *testing.T) {
+	producerDir := t.TempDir()
+	producerFlow := `spec: openflange.org/flow/v0.1
+id: orders-flow
+nodes:
+  emitter:
+    outputs:
+      events:
+        kind: records
+        guarantees:
+          units:
+            id: g_usd
+            unit: USD
+`
+	producerGo := `package orders
+
+func EmitOrder() {
+	// openflange:produces openflange:///orders-flow#port:emitter.outputs.events
+}
+`
+	producerSHA := initIntelGitRepo(t, producerDir, "https://github.com/acme/orders.git", map[string]string{
+		"flows/orders.flow.yaml": producerFlow,
+		"orders/emit.go":         producerGo,
+	})
+
+	consumerDir := t.TempDir()
+	consumerFlow := `spec: openflange.org/flow/v0.1
+id: billing-consumer
+pins:
+  - repo: github.com/acme/orders
+    ref: ` + producerSHA + `
+  - repo: github.com/acme/unmapped
+    ref: ` + producerSHA + `
+nodes:
+  orders-src:
+    pipe: openflange://github.com/acme/orders/orders-flow?ref=` + producerSHA + `#port:emitter.outputs.events
+    outputs:
+      events:
+        kind: records
+        guarantees:
+          units:
+            id: g_cons_usd
+            unit: USD
+  ledger:
+    inputs:
+      in:
+        kind: records
+        expectations:
+          units:
+            id: e_eur
+            unit: EUR
+flows:
+  - id: f_consume
+    from: orders-src.outputs.events
+    to: ledger.inputs.in
+`
+	_ = initIntelGitRepo(t, consumerDir, "https://github.com/acme/billing.git", map[string]string{
+		"flows/billing.flow.yaml": consumerFlow,
+	})
+
+	s, err := store.Initialize(filepath.Join(producerDir, store.DatabaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	for _, it := range []struct {
+		p, body string
+		lang    model.Language
+	}{
+		{"flows/orders.flow.yaml", producerFlow, model.LangOpenFlange},
+		{"orders/emit.go", producerGo, model.LangGo},
+	} {
+		res, err := extract.ExtractFile(it.p, []byte(it.body), it.lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertNodes(res.Nodes); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertEdges(res.Edges); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertUnresolvedRefs(res.UnresolvedReferences); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := resolve.Resolve(s, producerDir); err != nil {
+		t.Fatal(err)
+	}
+
+	reg, err := federation.NewRegistry(map[string]string{
+		"github.com/acme/billing": consumerDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cNoFed := NewCompiler(s, WithProjectRoot(producerDir))
+	impNoFed, err := cNoFed.GetChangeImpact("EmitOrder", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cFed := NewCompiler(s, WithProjectRoot(producerDir), WithFederationRegistry(reg))
+	impFed, err := cFed.GetChangeImpact("EmitOrder", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if impFed.Node.SnapshotDigest == impNoFed.Node.SnapshotDigest {
+		t.Fatalf("expected SnapshotDigest to reflect federation registry fingerprint")
+	}
+	if len(impFed.CrossRepoFlows) != 1 {
+		t.Fatalf("expected 1 inbound_consumer cross-repo flow from billing, got %+v", impFed.CrossRepoFlows)
+	}
+	cf := impFed.CrossRepoFlows[0]
+	if cf.Direction != "inbound_consumer" || cf.PinStatus.Status != federation.StatusVerified || cf.FlowID != "billing-consumer" {
+		t.Fatalf("unexpected CrossRepoFlowImpact: %+v", cf)
+	}
+	if cf.CriticalBreaks == 0 || cf.Compatible {
+		t.Fatalf("expected consumer USD vs EUR mismatch to surface CriticalBreaks > 0, got %+v", cf)
+	}
+
+	// Advance producer HEAD and verify fresh registry detects pin_mismatch instead of silently succeeding.
+	if err := os.WriteFile(filepath.Join(producerDir, "README.md"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "-C", producerDir, "add", ".")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, string(out))
+	}
+	cmd = exec.Command("git", "-C", producerDir, "commit", "-q", "-m", "bump head")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, string(out))
+	}
+
+	reg2, err := federation.NewRegistry(map[string]string{
+		"github.com/acme/billing": consumerDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cMismatch := NewCompiler(s, WithProjectRoot(producerDir), WithFederationRegistry(reg2))
+	impMis, err := cMismatch.GetChangeImpact("EmitOrder", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(impMis.CrossRepoFlows) != 1 || impMis.CrossRepoFlows[0].PinStatus.Status != federation.StatusPinMismatch {
+		t.Fatalf("expected CrossRepoFlow with status=pin_mismatch, got %+v", impMis.CrossRepoFlows)
+	}
+	var sawPinFinding bool
+	for _, f := range impMis.Levels.Contractual {
+		if f.Dimension == "federation_pin" && f.Severity == openflange.SeverityUncertain {
+			sawPinFinding = true
+		}
+	}
+	if !sawPinFinding {
+		t.Errorf("expected Levels.Contractual federation_pin uncertain finding on pin_mismatch")
+	}
+	if !slices.ContainsFunc(impMis.Node.UncertaintyNotes, func(s string) bool {
+		return strings.Contains(s, "pins github.com/acme/orders") && strings.Contains(s, "local HEAD is")
+	}) {
+		t.Errorf("expected UncertaintyNotes to explain pin mismatch, got %v", impMis.Node.UncertaintyNotes)
 	}
 }

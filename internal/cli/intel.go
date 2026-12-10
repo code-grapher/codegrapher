@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/specscore/codegrapher/federation"
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/intelligence"
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
@@ -28,6 +29,7 @@ type intelOptions struct {
 	format    string
 	jsonOut   bool
 	refresh   bool
+	repos     []string
 }
 
 func newIntelCmd() *cobra.Command {
@@ -54,6 +56,7 @@ with persistent local FileCache reuse across worktrees.`,
 	pf.StringVar(&opts.format, "format", "text", "Output format (text, json)")
 	pf.BoolVarP(&opts.jsonOut, "json", "j", false, "Output as JSON (shortcut for --format=json)")
 	pf.BoolVar(&opts.refresh, "refresh", false, "Sync the index first (read-write; also upgrades an old index), then answer")
+	pf.StringSliceVar(&opts.repos, "repos", nil, "Explicit cross-repo federation checkout mappings org/repo=path,... (defaults to "+federation.EnvRepos+")")
 
 	cmd.AddCommand(
 		newIntelSymbolCmd(opts),
@@ -371,11 +374,17 @@ func runIntelCompile[T any](
 		}
 	}
 
+	fedReg, rerr := federation.NewRegistryFromFlags(opts.repos, os.Getenv(federation.EnvRepos))
+	if rerr != nil {
+		return fmt.Errorf("invalid --repos: %w", rerr)
+	}
+
 	comp := intelligence.NewMultiStoreCompiler(
 		idx.Stores(),
 		intelligence.WithProjectRoot(projectPath),
 		intelligence.WithCache(cache),
 		intelligence.WithSharingScope(scope),
+		intelligence.WithFederationRegistry(fedReg),
 	)
 
 	res, err := fn(comp)
@@ -489,6 +498,26 @@ func printChangeImpactText(w io.Writer, imp *intelligence.ChangeImpact) {
 	_, _ = fmt.Fprintf(w, "Depth:            %d (applied=%d, limitReached=%t)\n", imp.Depth, imp.AppliedDepth, imp.DepthLimitReached)
 	_, _ = fmt.Fprintf(w, "Affected:         %d symbols across %d files (%d tests)\n", imp.TotalAffected, len(imp.AffectedFiles), len(imp.AffectedTests))
 	_, _ = fmt.Fprintf(w, "RiskSummary:      %s\n", imp.RiskSummary)
+	if len(imp.CrossRepoFlows) > 0 {
+		_, _ = fmt.Fprintf(w, "CrossRepoFlows (%d):\n", len(imp.CrossRepoFlows))
+		for _, cf := range imp.CrossRepoFlows {
+			_, _ = fmt.Fprintf(w, "  - [%s] %s flow=%s pin=%s compatible=%t", cf.Direction, cf.Repo, cf.FlowID, cf.PinStatus.Status, cf.Compatible)
+			if cf.Diagnostic != "" {
+				_, _ = fmt.Fprintf(w, " (%s)", cf.Diagnostic)
+			}
+			_, _ = fmt.Fprintln(w)
+		}
+	}
+	if len(imp.PinVerifications) > 0 {
+		_, _ = fmt.Fprintf(w, "PinVerifications (%d):\n", len(imp.PinVerifications))
+		for _, pst := range imp.PinVerifications {
+			_, _ = fmt.Fprintf(w, "  - %s pin=%s status=%s", pst.Repo, pst.ExpectedPin, pst.Status)
+			if pst.Reason != "" {
+				_, _ = fmt.Fprintf(w, ": %s", pst.Reason)
+			}
+			_, _ = fmt.Fprintln(w)
+		}
+	}
 	printIntelNodeFooter(w, imp.Node)
 }
 

@@ -9,21 +9,34 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/specscore/codegrapher/federation"
 	"github.com/specscore/codegrapher/gomod"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 )
 
+// Options configures optional cross-repository resolution behavior.
+type Options struct {
+	Federation *federation.Registry
+}
+
 // Stats reports how many references were resolved vs. left unresolved.
 type Stats struct {
-	Resolved   int
-	Unresolved int
+	Resolved    int
+	Unresolved  int
+	Diagnostics []federation.PinStatus
 }
 
 // Resolve processes all unresolved_refs in s, inserts edges for every ref that
 // can be matched to a node, and then clears the table. projectRoot is used to
 // read go.mod (if present) for cross-package Go module resolution.
 func Resolve(s *store.Store, projectRoot string) (Stats, error) {
+	return ResolveWithOptions(s, projectRoot, Options{})
+}
+
+// ResolveWithOptions processes all unresolved_refs in s with optional cross-repo
+// federation pin verification.
+func ResolveWithOptions(s *store.Store, projectRoot string, opts Options) (Stats, error) {
 	refs, err := s.GetUnresolvedReferences()
 	if err != nil {
 		return Stats{}, err
@@ -47,15 +60,24 @@ func Resolve(s *store.Store, projectRoot string) (Stats, error) {
 	openFlangeCache := &openFlangeIndex{}
 
 	var edges []model.Edge
+	var fedNodes []model.Node
+	var diags []federation.PinStatus
 	stats := Stats{}
 
 	for _, ref := range refs {
-		edge := resolveRef(ref, s, projectRoot, goModulePath, importCache, pyVarTypeCache, jvmCtxCache, specsCoreCache, openFlangeCache)
+		edge := resolveRef(ref, s, projectRoot, goModulePath, importCache, pyVarTypeCache, jvmCtxCache, specsCoreCache, openFlangeCache, opts.Federation, &fedNodes, &diags)
 		if edge != nil {
 			edges = append(edges, *edge)
 			stats.Resolved++
 		} else {
 			stats.Unresolved++
+		}
+	}
+	stats.Diagnostics = diags
+
+	if len(fedNodes) > 0 {
+		if err := s.InsertNodes(dedupeNodesByID(fedNodes)); err != nil {
+			return stats, err
 		}
 	}
 
@@ -105,6 +127,9 @@ func resolveRef(
 	jvmCtxCache map[string]*jvmFileContext,
 	specsCoreCache *specsCoreIndex,
 	openFlangeCache *openFlangeIndex,
+	reg *federation.Registry,
+	fedNodes *[]model.Node,
+	diags *[]federation.PinStatus,
 ) *model.Edge {
 	// Fill in missing FilePath / Language from the from-node.
 	if ref.FilePath == "" || ref.Language == "" || ref.Language == model.LangUnknown {
@@ -119,7 +144,7 @@ func resolveRef(
 	}
 
 	if isOpenFlangeDirectiveRef(ref) {
-		return resolveOpenFlangeRef(ref, s, openFlangeCache, specsCoreCache)
+		return resolveOpenFlangeRef(ref, s, openFlangeCache, specsCoreCache, reg, fedNodes, diags)
 	}
 
 	switch ref.Language {
@@ -174,12 +199,25 @@ func resolveRef(
 	case model.LangSql, model.LangSQLite:
 		return resolveSqlRef(ref, s)
 	case model.LangSpecsCore:
-		return resolveSpecsCoreRef(ref, s, specsCoreCache)
+		return resolveSpecsCoreRef(ref, s, specsCoreCache, openFlangeCache, reg, fedNodes, diags)
 	case model.LangOpenFlange:
-		return resolveOpenFlangeRef(ref, s, openFlangeCache, specsCoreCache)
+		return resolveOpenFlangeRef(ref, s, openFlangeCache, specsCoreCache, reg, fedNodes, diags)
 	default:
 		return resolveGenericRef(ref, s)
 	}
+}
+
+func dedupeNodesByID(nodes []model.Node) []model.Node {
+	seen := make(map[string]bool, len(nodes))
+	out := make([]model.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if n.ID == "" || seen[n.ID] {
+			continue
+		}
+		seen[n.ID] = true
+		out = append(out, n)
+	}
+	return out
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

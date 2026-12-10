@@ -19,6 +19,7 @@ import (
 	"github.com/specscore/specscore-cli/pkg/feature"
 	"github.com/specscore/specscore-cli/pkg/idea"
 	"github.com/specscore/specscore-cli/pkg/plan"
+	"github.com/specscore/specscore-cli/pkg/sourceref"
 )
 
 // Kind is the SpecsCore artifact kind.
@@ -159,16 +160,72 @@ func safeMirrorPath(p string) string {
 }
 
 func parse(path string, data []byte) (*Doc, error) {
+	var (
+		doc *Doc
+		err error
+	)
 	switch frontmatterFormat(data) {
 	case formatFeature:
-		return parseFeature(path)
+		doc, err = parseFeature(path)
 	case formatIdea:
-		return parseIdea(path)
+		doc, err = parseIdea(path)
 	case formatPlan:
-		return parsePlan(path)
+		doc, err = parsePlan(path)
 	default:
 		return nil, fmt.Errorf("specdoc: %s: unrecognized or missing format", path)
 	}
+	if err != nil {
+		return nil, err
+	}
+	if err := appendMarkdownSemanticURLs(doc, string(data)); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+func appendMarkdownSemanticURLs(d *Doc, markdown string) error {
+	if d == nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(d.Refs))
+	for _, r := range d.Refs {
+		seen[r.Kind+"\x00"+r.Target] = true
+	}
+	for _, ref := range sourceref.ExtractOpenFlangeURLs(markdown) {
+		if ref.Err != nil {
+			if strings.Contains(strings.ToLower(ref.Err.Error()), "head") {
+				return fmt.Errorf("specdoc: %w", ref.Err)
+			}
+			continue
+		}
+		if ref.Target == nil {
+			continue
+		}
+		canon := ref.Target.Canonical()
+		key := "openflange\x00" + canon
+		if !seen[key] {
+			seen[key] = true
+			d.Refs = append(d.Refs, Ref{Kind: "openflange", Target: canon})
+		}
+	}
+	for _, ref := range sourceref.ExtractMeaningURLs(markdown) {
+		if ref.Err != nil {
+			if strings.Contains(strings.ToLower(ref.Err.Error()), "head") {
+				return fmt.Errorf("specdoc: %w", ref.Err)
+			}
+			continue
+		}
+		if ref.Target == nil {
+			continue
+		}
+		canon := ref.Target.Canonical()
+		key := "meaning\x00" + canon
+		if !seen[key] {
+			seen[key] = true
+			d.Refs = append(d.Refs, Ref{Kind: "meaning", Target: canon})
+		}
+	}
+	return nil
 }
 
 func parseIdea(path string) (*Doc, error) {

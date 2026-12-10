@@ -3,12 +3,14 @@ package extract
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/openflange"
+	"github.com/specscore/specscore-cli/pkg/sourceref"
 )
 
 const openFlangeProvenance = "openflange"
@@ -61,6 +63,21 @@ func (e *extractor) extractOpenFlangePipeManifest(fileID string, doc *openflange
 	if len(p.Implementation) > 0 {
 		meta["implementation"] = p.Implementation
 	}
+	if len(p.Pins) > 0 {
+		meta["pins"] = p.Pins
+	}
+	if len(p.Meanings.Pins) > 0 {
+		meta["meaningPins"] = p.Meanings.Pins
+	}
+	if len(p.Specs.Pins) > 0 {
+		meta["specPins"] = p.Specs.Pins
+	}
+	if p.Verification != nil {
+		meta["verification"] = p.Verification
+	}
+	if p.ChangePropagation != nil {
+		meta["changePropagation"] = p.ChangePropagation
+	}
 
 	sig := p.Spec
 	if p.Version != "" {
@@ -112,6 +129,37 @@ func (e *extractor) extractOpenFlangeFlow(fileID string, doc *openflange.Documen
 	}
 	if len(flow.SpecRefs) > 0 {
 		flowMeta["specRefs"] = flow.SpecRefs
+	}
+	if len(flow.ModelSpecRefs) > 0 {
+		flowMeta["modelSpecRefs"] = flow.ModelSpecRefs
+	}
+	if len(flow.Pins) > 0 {
+		flowMeta["pins"] = flow.Pins
+	}
+	if len(flow.Meanings.Pins) > 0 {
+		flowMeta["meaningPins"] = flow.Meanings.Pins
+	}
+	if len(flow.Specs.Pins) > 0 {
+		flowMeta["specPins"] = flow.Specs.Pins
+	}
+	if flow.Baseline != nil {
+		flowMeta["baseline"] = flow.Baseline
+	}
+	if flow.Verification != nil {
+		flowMeta["verification"] = flow.Verification
+	}
+	if flow.ChangePropagation != nil {
+		flowMeta["changePropagation"] = flow.ChangePropagation
+	}
+	var flowEdgeIDs []string
+	for _, fe := range flow.ResolvedEdges {
+		if fe.ID != "" && !slices.Contains(flowEdgeIDs, fe.ID) {
+			flowEdgeIDs = append(flowEdgeIDs, fe.ID)
+		}
+	}
+	if len(flowEdgeIDs) > 0 {
+		sort.Strings(flowEdgeIDs)
+		flowMeta["flowEdgeIDs"] = flowEdgeIDs
 	}
 
 	e.nodes = append(e.nodes, model.Node{
@@ -337,6 +385,18 @@ func (e *extractor) emitPorts(ownerID, ownerQual string, ports map[string]openfl
 		if len(p.SpecRefs) > 0 {
 			meta["specRefs"] = p.SpecRefs
 		}
+		if p.ID != "" {
+			meta["portID"] = p.ID
+		}
+		if p.SchemaRef != "" {
+			meta["schemaRef"] = p.SchemaRef
+		}
+		if len(p.ModelSpecRefs) > 0 {
+			meta["modelSpecRefs"] = p.ModelSpecRefs
+		}
+		if p.ChangePropagation != nil {
+			meta["changePropagation"] = p.ChangePropagation
+		}
 
 		sig := dir
 		if p.Kind != "" {
@@ -381,10 +441,44 @@ func (e *extractor) emitPorts(ownerID, ownerQual string, ports map[string]openfl
 	return ids
 }
 
+func collectContractClauseIDs(c openflange.SemanticContract) []string {
+	var ids []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s != "" && !slices.Contains(ids, s) {
+			ids = append(ids, s)
+		}
+	}
+	add(c.ID)
+	var dimKeys []string
+	for k := range c.DimensionIDs {
+		dimKeys = append(dimKeys, k)
+	}
+	sort.Strings(dimKeys)
+	for _, k := range dimKeys {
+		add(c.DimensionIDs[k])
+	}
+	for _, bi := range c.BusinessInvariants {
+		add(bi.ID)
+	}
+	return ids
+}
+
 func (e *extractor) emitContractNode(ownerID, ownerQual, label string, line int, prov string, guarantees, expectations openflange.SemanticContract, now int64) {
 	if guarantees.HasData() {
 		qual := ownerQual + "::guarantees"
 		cid := model.GenerateNodeID(e.filePath, model.KindFlowContract, qual, line)
+		meta := map[string]any{
+			"role":       "guarantees",
+			"provenance": prov,
+			"contract":   guarantees,
+		}
+		if guarantees.ID != "" {
+			meta["contractID"] = guarantees.ID
+		}
+		if clauseIDs := collectContractClauseIDs(guarantees); len(clauseIDs) > 0 {
+			meta["clauseIDs"] = clauseIDs
+		}
 		e.nodes = append(e.nodes, model.Node{
 			ID:            cid,
 			Kind:          model.KindFlowContract,
@@ -395,12 +489,8 @@ func (e *extractor) emitContractNode(ownerID, ownerQual, label string, line int,
 			StartLine:     line,
 			EndLine:       line,
 			Signature:     "guarantees",
-			Metadata: map[string]any{
-				"role":       "guarantees",
-				"provenance": prov,
-				"contract":   guarantees,
-			},
-			UpdatedAt: now,
+			Metadata:      meta,
+			UpdatedAt:     now,
 		})
 		e.edges = append(e.edges,
 			model.Edge{Source: ownerID, Target: cid, Kind: model.EdgeContains, Line: line, Provenance: openFlangeProvenance},
@@ -410,6 +500,17 @@ func (e *extractor) emitContractNode(ownerID, ownerQual, label string, line int,
 	if expectations.HasData() {
 		qual := ownerQual + "::expectations"
 		cid := model.GenerateNodeID(e.filePath, model.KindFlowContract, qual, line)
+		meta := map[string]any{
+			"role":       "expectations",
+			"provenance": prov,
+			"contract":   expectations,
+		}
+		if expectations.ID != "" {
+			meta["contractID"] = expectations.ID
+		}
+		if clauseIDs := collectContractClauseIDs(expectations); len(clauseIDs) > 0 {
+			meta["clauseIDs"] = clauseIDs
+		}
 		e.nodes = append(e.nodes, model.Node{
 			ID:            cid,
 			Kind:          model.KindFlowContract,
@@ -420,12 +521,8 @@ func (e *extractor) emitContractNode(ownerID, ownerQual, label string, line int,
 			StartLine:     line,
 			EndLine:       line,
 			Signature:     "expectations",
-			Metadata: map[string]any{
-				"role":       "expectations",
-				"provenance": prov,
-				"contract":   expectations,
-			},
-			UpdatedAt: now,
+			Metadata:      meta,
+			UpdatedAt:     now,
 		})
 		e.edges = append(e.edges,
 			model.Edge{Source: ownerID, Target: cid, Kind: model.EdgeContains, Line: line, Provenance: openFlangeProvenance},
@@ -484,10 +581,18 @@ type OpenFlangeCommentDirective struct {
 // ScanOpenFlangeDirectives extracts openflange:(produces|consumes|transforms|implements)
 // directives found inside source comments.
 func ScanOpenFlangeDirectives(content string) []OpenFlangeCommentDirective {
+	dirs, _ := ScanOpenFlangeDirectivesWithErrors(content)
+	return dirs
+}
+
+// ScanOpenFlangeDirectivesWithErrors extracts openflange directives and reports
+// validation/parsing errors such as symbolic ?ref=HEAD targets.
+func ScanOpenFlangeDirectivesWithErrors(content string) ([]OpenFlangeCommentDirective, []model.ExtractionError) {
 	if !strings.Contains(content, "openflange:") {
-		return nil
+		return nil, nil
 	}
 	var out []OpenFlangeCommentDirective
+	var errs []model.ExtractionError
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 	inBlock := false
@@ -501,20 +606,46 @@ func ScanOpenFlangeDirectives(content string) []OpenFlangeCommentDirective {
 		matches := openFlangeDirectiveRe.FindAllStringSubmatchIndex(commentText, -1)
 		for _, m := range matches {
 			rel := commentText[m[2]:m[3]]
-			target := strings.TrimSpace(commentText[m[4]:m[5]])
+			target := strings.TrimRight(strings.TrimSpace(commentText[m[4]:m[5]]), ".,;:")
 			if target == "" {
+				continue
+			}
+			if strings.HasPrefix(strings.ToLower(target), "openflange:") {
+				parsed, err := sourceref.ParseOpenFlangeTarget(target)
+				if err == nil {
+					err = sourceref.ValidateOpenFlangeRelationTarget(sourceref.OpenFlangeRelation(rel), parsed)
+				}
+				if err != nil {
+					errs = append(errs, model.ExtractionError{
+						Message:  err.Error(),
+						Line:     lineNo,
+						Column:   col + m[0],
+						Severity: "warning",
+						Code:     "openflange_directive_error",
+					})
+					continue
+				}
+				target = parsed.Canonical()
+			} else if strings.Contains(strings.ToLower(target), "?ref=head") {
+				errs = append(errs, model.ExtractionError{
+					Message:  fmt.Sprintf("symbolic ?ref=HEAD is not allowed in %q", target),
+					Line:     lineNo,
+					Column:   col + m[0],
+					Severity: "warning",
+					Code:     "openflange_directive_error",
+				})
 				continue
 			}
 			out = append(out, OpenFlangeCommentDirective{
 				Relation: rel,
 				Target:   target,
-				EdgeKind: openFlangeDirectiveEdgeKind(rel),
+				EdgeKind: OpenFlangeDirectiveEdgeKind(rel),
 				Line:     lineNo,
 				Column:   col + m[0],
 			})
 		}
 	}
-	return out
+	return out, errs
 }
 
 func extractCommentSegment(line string, inBlock bool) (segment string, col int, nextInBlock bool) {
@@ -571,7 +702,8 @@ func extractCommentSegment(line string, inBlock bool) (segment string, col int, 
 	return "", 0, false
 }
 
-func openFlangeDirectiveEdgeKind(rel string) model.EdgeKind {
+// OpenFlangeDirectiveEdgeKind maps an openflange comment relationship verb to a graph edge kind.
+func OpenFlangeDirectiveEdgeKind(rel string) model.EdgeKind {
 	switch rel {
 	case "produces":
 		return model.EdgeProduces
@@ -587,7 +719,11 @@ func openFlangeDirectiveEdgeKind(rel string) model.EdgeKind {
 }
 
 func (e *extractor) scanOpenFlangeDirectives() {
-	directives := ScanOpenFlangeDirectives(e.content)
+	directives, errs := ScanOpenFlangeDirectivesWithErrors(e.content)
+	for _, err := range errs {
+		err.FilePath = e.filePath
+		e.errors = append(e.errors, err)
+	}
 	if len(directives) == 0 {
 		return
 	}

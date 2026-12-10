@@ -1017,3 +1017,114 @@ flows:
 			typoRep.Status, typoRep.Compatible, typoRep.Findings)
 	}
 }
+
+func TestCompat_MeaningCanonicalizationDistinctAndRenamedFields(t *testing.T) {
+	// 1. CanonicalMeaningRef normalizes scheme/host/trailing slash and rejects ?ref=HEAD.
+	got, err := CanonicalMeaningRef("meaning://GITHUB.COM/Acme/Semantics/posted-tx?ref=abc123")
+	if err != nil {
+		t.Fatalf("CanonicalMeaningRef: %v", err)
+	}
+	if got != "meaning://github.com/Acme/Semantics/posted-tx?ref=abc123" {
+		t.Fatalf("CanonicalMeaningRef = %q", got)
+	}
+	if _, err := CanonicalMeaningRef("meaning://github.com/acme/sem/posted-tx?ref=HEAD"); err == nil {
+		t.Fatal("expected error for ?ref=HEAD")
+	}
+
+	// 2. Structurally identical fields (`amount`, units=cents) with distinct meanings -> CriticalBreak.
+	distinctYAML := `spec: openflange.org/flow/v0.1
+id: distinct-meanings-same-field
+mode: declared
+systems:
+  prod:
+    kind: pipe
+    outputs:
+      ev:
+        meanings:
+          - ref: meaning://github.com/acme/fin/gross-amount
+            field: amount
+        guarantees:
+          units:
+            fields:
+              amount: cents
+  cons:
+    kind: pipe
+    inputs:
+      ev:
+        meanings:
+          - ref: meaning://github.com/acme/fin/net-amount
+            field: amount
+        expectations:
+          units:
+            fields:
+              amount: cents
+flows:
+  - id: p-to-c
+    from: prod.outputs.ev
+    to: cons.inputs.ev
+`
+	distinctFlow, err := ParseFlowFile("distinct.flow.yaml", []byte(distinctYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	distinctRep := AnalyzeFlowCompatibility(distinctFlow)
+	if distinctRep.Compatible || !hasFinding(distinctRep, SeverityCriticalBreak, "semantic") {
+		t.Fatalf("expected semantic critical break for structurally identical field with distinct meanings, got %+v", distinctRep.Findings)
+	}
+
+	// 3. Renamed fields (`gross_cents` -> `orderTotal`) with shared canonical meaning:// URI:
+	//    matching units -> compatible; mismatched units -> critical units break (not false one-sided semantic!).
+	renamedOKYAML := `spec: openflange.org/flow/v0.1
+id: renamed-fields-shared-meaning-ok
+mode: declared
+systems:
+  prod:
+    kind: pipe
+    outputs:
+      ev:
+        meanings:
+          - ref: meaning://github.com/acme/fin/order-total?ref=abc123
+            field: gross_cents
+        guarantees:
+          units:
+            fields:
+              gross_cents: cents
+  cons:
+    kind: pipe
+    inputs:
+      ev:
+        meanings:
+          - ref: meaning://GITHUB.COM/acme/fin/order-total
+            field: orderTotal
+        expectations:
+          units:
+            fields:
+              orderTotal: cents
+flows:
+  - id: p-to-c
+    from: prod.outputs.ev
+    to: cons.inputs.ev
+`
+	renamedOK, err := ParseFlowFile("renamed-ok.flow.yaml", []byte(renamedOKYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamedOKRep := AnalyzeFlowCompatibility(renamedOK)
+	if !renamedOKRep.Compatible || renamedOKRep.Status != StatusCompatible || len(renamedOKRep.Findings) != 0 {
+		t.Fatalf("expected compatible with 0 findings for renamed fields sharing canonical meaning, got status=%q findings=%+v",
+			renamedOKRep.Status, renamedOKRep.Findings)
+	}
+
+	renamedBreakYAML := strings.Replace(renamedOKYAML, "orderTotal: cents", "orderTotal: usd", 1)
+	renamedBreak, err := ParseFlowFile("renamed-break.flow.yaml", []byte(renamedBreakYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamedBreakRep := AnalyzeFlowCompatibility(renamedBreak)
+	if renamedBreakRep.Compatible || !hasFinding(renamedBreakRep, SeverityCriticalBreak, "units") {
+		t.Fatalf("expected units critical break across renamed fields sharing meaning, got %+v", renamedBreakRep.Findings)
+	}
+	if hasFinding(renamedBreakRep, SeverityUncertain, "semantic") {
+		t.Fatalf("did not expect false one-sided semantic warning for meaning-aligned renamed fields, got %+v", renamedBreakRep.Findings)
+	}
+}

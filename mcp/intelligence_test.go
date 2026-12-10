@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/specscore/codegrapher/federation"
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/intelligence"
 	"github.com/specscore/codegrapher/mcp"
@@ -380,5 +383,77 @@ func TestMCPIntelligenceToolsCallAndCacheReuse(t *testing.T) {
 	}
 	if hits < 2 || misses < 5 {
 		t.Errorf("expected >=2 hits and >=5 misses in MCP ledger, got hits=%d misses=%d", hits, misses)
+	}
+}
+
+func TestMCPChangeImpactWithReposFederation(t *testing.T) {
+	t.Setenv("CODEGRAPH_MCP_INTELLIGENCE", "1")
+	t.Setenv("WB_CCI_DIR", t.TempDir())
+
+	upstreamDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(upstreamDir, "flows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(upstreamDir, "flows", "orders.flow.yaml"), []byte(`spec: openflange.org/flow/v0.1
+id: orders-flow
+nodes:
+  emitter:
+    outputs:
+      events:
+        kind: records
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", upstreamDir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-q")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "initial")
+	sha := runGit("rev-parse", "HEAD")
+
+	projDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(projDir, "go.mod"), []byte("module example.com/billing\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "orders.go"), []byte(`package billing
+
+func HandleOrders() {
+	// openflange:consumes openflange://github.com/acme/orders/orders-flow?ref=`+sha+`#port:emitter.outputs.events
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	idx, _, err := indexer.Init(projDir, indexer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close() }()
+
+	backend := mcp.NewMultiBackend(idx.Stores(), projDir)
+	server := mcp.NewServer(backend)
+	client := startTestMCPServer(t, server)
+
+	outText, isErr := client.callToolText(1, "codegraph_change_impact", map[string]any{
+		"target": "HandleOrders",
+		"repos":  map[string]any{"github.com/acme/orders": upstreamDir},
+	})
+	if isErr {
+		t.Fatalf("codegraph_change_impact failed: %s", outText)
+	}
+	var ci intelligence.ChangeImpact
+	if err := json.Unmarshal([]byte(outText), &ci); err != nil {
+		t.Fatalf("unmarshal ci: %v", err)
+	}
+	if len(ci.CrossRepoFlows) != 1 || ci.CrossRepoFlows[0].PinStatus.Status != federation.StatusVerified {
+		t.Fatalf("expected 1 verified CrossRepoFlow from MCP repos map, got %+v", ci.CrossRepoFlows)
 	}
 }

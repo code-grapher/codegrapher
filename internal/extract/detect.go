@@ -151,12 +151,16 @@ func DetectLanguageContent(path string, content []byte) model.Language {
 var openFlangeSpecLine = regexp.MustCompile(`(?m)^[ \t]*spec:[ \t]*["']?openflange\.org/`)
 
 // DetectOpenFlange reports whether the file at filePath is an OpenFlange pipe
-// manifest (basename == "OPENFLANGE.md") or an OpenFlange YAML pipeline/flow
-// (`.yaml`/`.yml` whose content declares `spec: openflange.org/`). Generic
-// `.yaml`/`.yml` files remain LangYAML with zero nodes.
+// manifest (basename == "OPENFLANGE.md" or `*.openflange.md`) or an OpenFlange
+// YAML pipeline/flow (`.yaml`/`.yml` whose content declares `spec: openflange.org/`).
+// Generic `.yaml`/`.yml` files remain LangYAML with zero nodes.
 func DetectOpenFlange(filePath string, content []byte) bool {
-	if filepath.Base(filePath) == "OPENFLANGE.md" {
+	base := filepath.Base(filePath)
+	if base == "OPENFLANGE.md" {
 		return true
+	}
+	if strings.HasSuffix(base, ".openflange.md") {
+		return openFlangeSpecLine.Match(content)
 	}
 	ext := strings.ToLower(filepath.Ext(filePath))
 	if ext != ".yaml" && ext != ".yml" {

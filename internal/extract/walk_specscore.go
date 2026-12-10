@@ -97,13 +97,17 @@ func (e *extractor) extractSpecsCore(content []byte) {
 	// ReferenceKind is the SpecsCore edge kind it maps to. Task 5 resolves
 	// ReferenceName to a concrete target node id and emits the final edge.
 	for _, r := range d.Refs {
-		e.unresolvedRefs = append(e.unresolvedRefs, model.UnresolvedReference{
+		ur := model.UnresolvedReference{
 			FromNodeID:    artifactID,
 			ReferenceName: r.Target,
 			ReferenceKind: specsCoreRefKind(r.Kind),
 			FilePath:      e.filePath,
 			Language:      e.lang,
-		})
+		}
+		if r.Kind == "openflange" || r.Kind == "meaning" {
+			ur.Candidates = []string{"openflange"}
+		}
+		e.unresolvedRefs = append(e.unresolvedRefs, ur)
 	}
 }
 
@@ -145,6 +149,8 @@ func specsCoreRefKind(kind string) model.EdgeKind {
 		return model.EdgeSupersedes
 	case "depends_on":
 		return model.EdgeDependsOn
+	case "meaning":
+		return model.EdgeReferencesMeaning
 	default:
 		return model.EdgeReferences
 	}

@@ -2,10 +2,14 @@ package openflange
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	meaning "github.com/meaninggraph/cli/pkg/meaning"
+	"github.com/specscore/specscore-cli/pkg/sourceref"
 )
 
 // StaticAnalysisDisclaimer makes explicit that static contract analysis never
@@ -262,8 +266,9 @@ func AnalyzeFlowCompatibility(flow *FlowDocument) *CompatibilityReport {
 		expectations, edgeExpectationConflicts = mergeAdditiveEdgeContract(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, "expectations", expectations, edge.Expectations, len(edgeFindings))
 		edgeFindings = append(edgeFindings, edgeExpectationConflicts...)
 
-		edgeFindings = append(edgeFindings, compareContractPair(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, guarantees, expectations)...)
-		edgeFindings = append(edgeFindings, compareFieldMeanings(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, prodPort, consPort, guarantees, expectations, len(edgeFindings))...)
+		renamedConsToProd := matchRenamedFieldsByMeaning(prodPort, consPort, guarantees, expectations)
+		edgeFindings = append(edgeFindings, compareContractPair(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, guarantees, expectations, renamedConsToProd)...)
+		edgeFindings = append(edgeFindings, compareFieldMeanings(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, prodPort, consPort, guarantees, expectations, renamedConsToProd, len(edgeFindings))...)
 		for i, uk := range edge.UnknownKeys {
 			edgeFindings = append(edgeFindings, CompatibilityFinding{
 				ID:                 fmt.Sprintf("%s:unknown_edge_key.%s#%d", edgeLabel, uk, len(edgeFindings)+i+1),
@@ -476,8 +481,10 @@ func CompareFlows(baseline, proposed *FlowDocument) *FlowDiffReport {
 		}
 
 		// Check MeaningGraph and SpecsCore reference drift on nodes (dropped refs require human approval).
-		if !stringSlicesEqual(bn.MeaningRefs, pn.MeaningRefs) {
-			dropped := missingRefs(bn.MeaningRefs, pn.MeaningRefs)
+		canonBaseMeanings := canonicalizeMeaningList(bn.MeaningRefs)
+		canonPropMeanings := canonicalizeMeaningList(pn.MeaningRefs)
+		if !stringSlicesEqual(canonBaseMeanings, canonPropMeanings) {
+			dropped := missingRefs(canonBaseMeanings, canonPropMeanings)
 			sev := SeverityInfo
 			msg := fmt.Sprintf("node %q meaning references changed from [%s] to [%s]", nodeID, strings.Join(bn.MeaningRefs, ", "), strings.Join(pn.MeaningRefs, ", "))
 			if len(dropped) > 0 {
@@ -557,11 +564,208 @@ func nodesReachable(adj map[string][]string, src, dst string) bool {
 	return false
 }
 
+// CanonicalMeaningRef returns the canonical form of a meaning:// or external
+// concept IRI, normalizing scheme/host case, trailing slashes, and
+// meaning://{host}/{org}/{repo}/{concept}?ref=... forms via sourceref.
+// If raw carries a symbolic ?ref=HEAD, an error is returned.
+func CanonicalMeaningRef(raw string) (string, error) {
+	canon, _, _, err := parseMeaningIdentity(raw)
+	return canon, err
+}
+
+func parseMeaningIdentity(raw string) (canonical, identity, pin string, err error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", "", "", nil
+	}
+	if symbolicHEADQueryRe.MatchString(s) {
+		return "", "", "", fmt.Errorf("symbolic ?ref=HEAD is not allowed in %q; pin an immutable commit", raw)
+	}
+	low := strings.ToLower(s)
+	if strings.HasPrefix(low, "meaning://") {
+		s = "meaning://" + s[len("meaning://"):]
+		if t, perr := sourceref.ParseMeaningTarget(strings.TrimSuffix(s, "/")); perr == nil {
+			t.Host = strings.ToLower(t.Host)
+			canon := t.Canonical()
+			tNoRef := *t
+			tNoRef.Ref = ""
+			return canon, tNoRef.Canonical(), t.Ref, nil
+		}
+		if cr, ok := meaning.ParseConceptRef(s); ok {
+			base := strings.TrimSuffix(s, "/")
+			if q := strings.IndexByte(base, '?'); q >= 0 {
+				base = base[:q]
+			}
+			return strings.TrimSuffix(s, "/"), base, cr.Pin, nil
+		}
+		// Fallback for legacy 2/3-segment meaning://org/concept forms.
+		body := strings.TrimPrefix(s, "meaning://")
+		if q := strings.IndexByte(body, '?'); q >= 0 {
+			query := body[q+1:]
+			body = strings.TrimSuffix(body[:q], "/")
+			if after, ok := strings.CutPrefix(query, "ref="); ok {
+				pin = strings.TrimSpace(after)
+				if strings.EqualFold(pin, "HEAD") {
+					return "", "", "", fmt.Errorf("symbolic ?ref=HEAD is not allowed in %q", raw)
+				}
+				return "meaning://" + body + "?ref=" + pin, "meaning://" + body, pin, nil
+			}
+		}
+		norm := "meaning://" + strings.TrimSuffix(body, "/")
+		return norm, norm, "", nil
+	}
+	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
+		if u, uerr := url.Parse(s); uerr == nil && u.Scheme != "" && u.Host != "" {
+			u.Scheme = strings.ToLower(u.Scheme)
+			u.Host = strings.ToLower(u.Host)
+			u.Path = strings.TrimSuffix(u.Path, "/")
+			pin = u.Query().Get("ref")
+			if strings.EqualFold(strings.TrimSpace(pin), "HEAD") {
+				return "", "", "", fmt.Errorf("symbolic ?ref=HEAD is not allowed in %q", raw)
+			}
+			canon := u.String()
+			uNoRef := *u
+			q := uNoRef.Query()
+			q.Del("ref")
+			uNoRef.RawQuery = q.Encode()
+			return canon, uNoRef.String(), pin, nil
+		}
+	}
+	norm := strings.TrimSuffix(s, "/")
+	return norm, norm, "", nil
+}
+
+func canonicalizeMeaningList(refs []string) []string {
+	var out []string
+	seen := make(map[string]struct{}, len(refs))
+	for _, r := range refs {
+		canon, _, _, err := parseMeaningIdentity(r)
+		if err != nil {
+			canon = strings.TrimSpace(r)
+		}
+		if canon == "" {
+			continue
+		}
+		if _, ok := seen[canon]; !ok {
+			seen[canon] = struct{}{}
+			out = append(out, canon)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func meaningRefSatisfied(expected string, provided []string) bool {
+	expCanon, expID, expPin, expErr := parseMeaningIdentity(expected)
+	if expErr != nil {
+		return false
+	}
+	for _, p := range provided {
+		pCanon, pID, pPin, pErr := parseMeaningIdentity(p)
+		if pErr != nil {
+			continue
+		}
+		if pCanon == expCanon {
+			return true
+		}
+		if expID != "" && pID == expID {
+			if expPin == "" || pPin == "" || expPin == pPin {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasMissingMeaning(expected, provided []string) bool {
+	for _, e := range expected {
+		if !meaningRefSatisfied(e, provided) {
+			return true
+		}
+	}
+	return false
+}
+
+func collectFieldMeaningsMap(port FlowPort, contract SemanticContract) map[string][]string {
+	out := map[string][]string{}
+	for f, refs := range port.FieldMeanings {
+		out[f] = append(out[f], canonicalizeMeaningList(refs)...)
+	}
+	for f, fc := range contract.Fields {
+		if len(fc.Meaning) > 0 {
+			out[f] = append(out[f], canonicalizeMeaningList(fc.Meaning)...)
+		}
+	}
+	for f, refs := range out {
+		out[f] = appendUniqueStrings(refs)
+	}
+	return out
+}
+
+// matchRenamedFieldsByMeaning pairs consumer fields with renamed producer fields
+// when they lack an exact-name match on the producer and unambiguously share a
+// canonical meaning:// URI.
+func matchRenamedFieldsByMeaning(prodPort, consPort FlowPort, guarantees, expectations SemanticContract) map[string]string {
+	prodMeanings := collectFieldMeaningsMap(prodPort, guarantees)
+	consMeanings := collectFieldMeaningsMap(consPort, expectations)
+	if len(prodMeanings) == 0 || len(consMeanings) == 0 {
+		return nil
+	}
+
+	byIdentity := map[string][]string{}
+	for pField, refs := range prodMeanings {
+		if _, sameNameOnCons := consMeanings[pField]; sameNameOnCons {
+			continue
+		}
+		if _, sameExpOnCons := expectations.Fields[pField]; sameExpOnCons {
+			continue
+		}
+		for _, r := range refs {
+			_, id, _, err := parseMeaningIdentity(r)
+			if err != nil || id == "" {
+				continue
+			}
+			byIdentity[id] = appendUniqueRef(byIdentity[id], pField)
+		}
+	}
+
+	consToProd := map[string]string{}
+	consNames := make([]string, 0, len(consMeanings))
+	for cField := range consMeanings {
+		consNames = append(consNames, cField)
+	}
+	sort.Strings(consNames)
+
+	for _, cField := range consNames {
+		if _, exactMeaning := prodMeanings[cField]; exactMeaning {
+			continue
+		}
+		if _, exactGuarantee := guarantees.Fields[cField]; exactGuarantee {
+			continue
+		}
+		var matches []string
+		for _, r := range consMeanings[cField] {
+			_, id, _, err := parseMeaningIdentity(r)
+			if err != nil || id == "" {
+				continue
+			}
+			for _, pf := range byIdentity[id] {
+				matches = appendUniqueRef(matches, pf)
+			}
+		}
+		if len(matches) == 1 {
+			consToProd[cField] = matches[0]
+		}
+	}
+	return consToProd
+}
+
 func compareFieldMeanings(
 	edgeLabel, prodNode, prodPortName, consNode, consPortName string,
 	prodProv, consProv, edgeProv string,
 	prodPort, consPort FlowPort,
 	guarantees, expectations SemanticContract,
+	renamedConsToProd map[string]string,
 	seqOffset int,
 ) []CompatibilityFinding {
 	var out []CompatibilityFinding
@@ -572,8 +776,8 @@ func compareFieldMeanings(
 	}
 
 	// Port-level semantic meanings (without field scoping).
-	pPortMeanings := appendUniqueStrings(prodPort.PortMeanings)
-	cPortMeanings := appendUniqueStrings(consPort.PortMeanings)
+	pPortMeanings := canonicalizeMeaningList(prodPort.PortMeanings)
+	cPortMeanings := canonicalizeMeaningList(consPort.PortMeanings)
 	switch {
 	case len(pPortMeanings) > 0 && len(cPortMeanings) == 0:
 		out = append(out, CompatibilityFinding{
@@ -608,7 +812,7 @@ func compareFieldMeanings(
 			Message:            fmt.Sprintf("one-sided port semantic meaning on %s: consumer expects %v, producer port declares no semantic meaning", edgeLabel, cPortMeanings),
 		})
 	case len(cPortMeanings) > 0 && len(pPortMeanings) > 0:
-		if hasMissingString(cPortMeanings, pPortMeanings) {
+		if hasMissingMeaning(cPortMeanings, pPortMeanings) {
 			out = append(out, CompatibilityFinding{
 				ID:                 nextID("port"),
 				Severity:           SeverityCriticalBreak,
@@ -628,28 +832,26 @@ func compareFieldMeanings(
 		}
 	}
 
-	prodFields := map[string][]string{}
-	for f, refs := range prodPort.FieldMeanings {
-		prodFields[f] = append(prodFields[f], refs...)
+	prodFields := collectFieldMeaningsMap(prodPort, guarantees)
+	consFields := collectFieldMeaningsMap(consPort, expectations)
+
+	matchedProd := make(map[string]bool, len(renamedConsToProd))
+	for _, pField := range renamedConsToProd {
+		matchedProd[pField] = true
 	}
-	for f, fc := range guarantees.Fields {
-		if len(fc.Meaning) > 0 {
-			prodFields[f] = append(prodFields[f], fc.Meaning...)
-		}
-	}
-	consFields := map[string][]string{}
-	for f, refs := range consPort.FieldMeanings {
-		consFields[f] = append(consFields[f], refs...)
-	}
-	for f, fc := range expectations.Fields {
-		if len(fc.Meaning) > 0 {
-			consFields[f] = append(consFields[f], fc.Meaning...)
-		}
-	}
+
 	fNames := unionSortedKeys(prodFields, consFields)
 	for _, fn := range fNames {
 		cRefs := consFields[fn]
 		pRefs := prodFields[fn]
+		if len(pRefs) == 0 {
+			if pAlias, ok := renamedConsToProd[fn]; ok {
+				pRefs = prodFields[pAlias]
+			}
+		}
+		if len(cRefs) == 0 && matchedProd[fn] {
+			continue
+		}
 		switch {
 		case len(cRefs) > 0 && len(pRefs) == 0:
 			out = append(out, CompatibilityFinding{
@@ -685,7 +887,7 @@ func compareFieldMeanings(
 				ConsumerProvenance: consProv,
 				Message:            fmt.Sprintf("one-sided field semantic meaning on %s field %q: producer binds %v, consumer declares no semantic binding", edgeLabel, fn, pRefs),
 			})
-		case len(cRefs) > 0 && len(pRefs) > 0 && hasMissingString(cRefs, pRefs):
+		case len(cRefs) > 0 && len(pRefs) > 0 && hasMissingMeaning(cRefs, pRefs):
 			out = append(out, CompatibilityFinding{
 				ID:                 nextID(fn),
 				Severity:           SeverityCriticalBreak,
@@ -810,6 +1012,7 @@ func compareContractPair(
 	edgeLabel, prodNode, prodPort, consNode, consPort string,
 	prodProv, consProv, edgeProv string,
 	guarantees, expectations SemanticContract,
+	renamedConsToProd map[string]string,
 ) []CompatibilityFinding {
 	var findings []CompatibilityFinding
 	seq := 0
@@ -867,6 +1070,15 @@ func compareContractPair(
 	}
 
 	// 3. Per-field contract checks.
+	resolveProducerField := func(consField string) (FieldContract, string) {
+		if pg, ok := guarantees.Fields[consField]; ok {
+			return pg, guarantees.Defaults[consField]
+		}
+		if alias, ok := renamedConsToProd[consField]; ok {
+			return guarantees.Fields[alias], firstNonEmpty(guarantees.Defaults[consField], guarantees.Defaults[alias])
+		}
+		return FieldContract{}, guarantees.Defaults[consField]
+	}
 	fieldNames := make([]string, 0, len(expectations.Fields))
 	for fn := range expectations.Fields {
 		fieldNames = append(fieldNames, fn)
@@ -874,7 +1086,7 @@ func compareContractPair(
 	sort.Strings(fieldNames)
 	for _, fn := range fieldNames {
 		ce := expectations.Fields[fn]
-		pg := guarantees.Fields[fn]
+		pg, pDefault := resolveProducerField(fn)
 		fieldDims := []struct {
 			dim  string
 			got  string
@@ -887,7 +1099,7 @@ func compareContractPair(
 			{"ordering", firstNonEmpty(pg.Ordering, guarantees.Ordering), ce.Ordering},
 			{"completeness", firstNonEmpty(pg.Completeness, guarantees.Completeness), ce.Completeness},
 			{"timing", firstNonEmpty(pg.Timing, guarantees.Timing), ce.Timing},
-			{"defaults", firstNonEmpty(pg.Default, guarantees.Defaults[fn]), ce.Default},
+			{"defaults", firstNonEmpty(pg.Default, pDefault), ce.Default},
 		}
 		for _, fd := range fieldDims {
 			if fd.want == "" {
@@ -1071,7 +1283,7 @@ func compareContractPair(
 	}
 	for _, fn := range fieldNames {
 		ce := expectations.Fields[fn]
-		pg := guarantees.Fields[fn]
+		pg, _ := resolveProducerField(fn)
 		if ce.ScaleFactor != nil && pg.ScaleFactor != nil && *pg.ScaleFactor != *ce.ScaleFactor {
 			findings = append(findings, CompatibilityFinding{
 				ID: nextID("units_scale", fn), Severity: SeverityCriticalBreak, Edge: edgeLabel,
@@ -2125,8 +2337,8 @@ func mergeAdditiveEdgeContract(
 }
 
 func compareDroppedPortMeanings(nodeID, portName, dir string, bp, pp FlowPort, bc, pc SemanticContract, sev Severity, breaking bool, diff *FlowDiffReport) {
-	basePort := append([]string(nil), bp.PortMeanings...)
-	propPort := append([]string(nil), pp.PortMeanings...)
+	basePort := canonicalizeMeaningList(bp.PortMeanings)
+	propPort := canonicalizeMeaningList(pp.PortMeanings)
 	if dropped := missingRefs(basePort, propPort); len(dropped) > 0 {
 		if breaking {
 			diff.HasBreakingDiff = true
@@ -2139,24 +2351,8 @@ func compareDroppedPortMeanings(nodeID, portName, dir string, bp, pp FlowPort, b
 			Message:    fmt.Sprintf("%s.%s.%s dropped port semantic meanings %v (requires human approval)", nodeID, dir, portName, dropped),
 		})
 	}
-	baseFields := map[string][]string{}
-	for fn, refs := range bp.FieldMeanings {
-		baseFields[fn] = append(baseFields[fn], refs...)
-	}
-	for fn, fc := range bc.Fields {
-		if len(fc.Meaning) > 0 {
-			baseFields[fn] = append(baseFields[fn], fc.Meaning...)
-		}
-	}
-	propFields := map[string][]string{}
-	for fn, refs := range pp.FieldMeanings {
-		propFields[fn] = append(propFields[fn], refs...)
-	}
-	for fn, fc := range pc.Fields {
-		if len(fc.Meaning) > 0 {
-			propFields[fn] = append(propFields[fn], fc.Meaning...)
-		}
-	}
+	baseFields := collectFieldMeaningsMap(bp, bc)
+	propFields := collectFieldMeaningsMap(pp, pc)
 	fieldNames := make([]string, 0, len(baseFields))
 	for fn := range baseFields {
 		fieldNames = append(fieldNames, fn)
@@ -2380,19 +2576,6 @@ func appendUniqueStrings(vals []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func hasMissingString(expected, provided []string) bool {
-	pSet := make(map[string]bool, len(provided))
-	for _, p := range provided {
-		pSet[p] = true
-	}
-	for _, e := range expected {
-		if !pSet[e] {
-			return true
-		}
-	}
-	return false
 }
 
 func orderingScopeRank(scope string) int {

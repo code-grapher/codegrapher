@@ -12,12 +12,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/specscore/codegrapher/federation"
 	"github.com/specscore/codegrapher/internal/extract"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/openflange"
 	"github.com/specscore/codegrapher/query"
 	"github.com/specscore/codegrapher/resolve"
 	"github.com/specscore/codegrapher/store"
+	"github.com/specscore/specscore-cli/pkg/projectdef"
+	"github.com/specscore/specscore-cli/pkg/sourceref"
 )
 
 // Option configures a Compiler instance.
@@ -74,6 +77,12 @@ func WithBuildTags(tags ...string) Option {
 	}
 }
 
+// WithFederationRegistry attaches an explicit offline pin-verified repository
+// registry (--repos / CODEGRAPH_REPOS) for cross-repo impact and contract analysis.
+func WithFederationRegistry(reg *federation.Registry) Option {
+	return func(c *Compiler) { c.federation = reg }
+}
+
 // Compiler lazily builds and caches progressive intelligence briefs over one or
 // more CodeGrapher SQLite stores.
 type Compiler struct {
@@ -82,6 +91,7 @@ type Compiler struct {
 	cache        Cache
 	sharingScope SharingScope
 	buildTags    []string
+	federation   *federation.Registry
 	hashResolver func(filePath string) string
 	now          func() int64
 }
@@ -768,18 +778,45 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 	}
 
 	// Also inspect outgoing edges for SpecsCore, MeaningGraph, and OpenFlange contracts.
-	openFlangeLinks := c.crossStoreOpenFlangeLinks(*sym)
+	openFlangeLinks, fedLinks, pinDiags := c.crossStoreOpenFlangeLinksDetailed(*sym)
 	flowFiles := map[string]struct{}{}
+	var crossRepoFlows []CrossRepoFlowImpact
+	var pinVerifications []federation.PinStatus
+	localTargetIDs := []string{sym.Name, sym.QualifiedName}
+
+	addPinStatus := func(st federation.PinStatus) {
+		for _, existing := range pinVerifications {
+			if existing.Repo == st.Repo && existing.ExpectedPin == st.ExpectedPin && existing.Status == st.Status && existing.Reason == st.Reason {
+				return
+			}
+		}
+		pinVerifications = append(pinVerifications, st)
+	}
+	for _, st := range pinDiags {
+		addPinStatus(st)
+	}
+
 	for _, e := range outgoing[sym.ID] {
 		if n, ok := byID[e.Target]; ok {
-			affectedFileSet[n.FilePath] = struct{}{}
-			depNodeIDs = append(depNodeIDs, n.ID)
+			isFed, _ := n.Metadata["federated"].(bool)
+			if pst, ok := pinStatusFromMetadata(n.Metadata["pinVerification"]); ok {
+				addPinStatus(pst)
+			}
+			if !isFed && n.FilePath != "" {
+				affectedFileSet[n.FilePath] = struct{}{}
+				depNodeIDs = append(depNodeIDs, n.ID)
+			}
 			if isSpecKind(n.Kind) {
 				levels.Behavioral = appendUniqueRef(levels.Behavioral, toNodeRef(n))
 			} else if isMeaningOrModelKind(n.Kind) {
 				levels.Meaning = appendUniqueRef(levels.Meaning, toNodeRef(n))
 			} else if isOpenFlangeKind(n.Kind) {
-				flowFiles[n.FilePath] = struct{}{}
+				if isFed {
+					crossRepoFlows = append(crossRepoFlows, crossRepoFlowFromFederatedNode(n))
+				} else if n.FilePath != "" {
+					flowFiles[n.FilePath] = struct{}{}
+				}
+				localTargetIDs = appendOpenFlangeTargetIDs(localTargetIDs, n)
 			}
 		}
 	}
@@ -787,12 +824,29 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 		affectedFileSet[fn.FilePath] = struct{}{}
 		depNodeIDs = append(depNodeIDs, fn.ID)
 		flowFiles[fn.FilePath] = struct{}{}
+		localTargetIDs = appendOpenFlangeTargetIDs(localTargetIDs, fn)
+	}
+	for _, fn := range fedLinks {
+		if pst, ok := pinStatusFromMetadata(fn.Metadata["pinVerification"]); ok {
+			addPinStatus(pst)
+		}
+		if isOpenFlangeKind(fn.Kind) {
+			crossRepoFlows = append(crossRepoFlows, crossRepoFlowFromFederatedNode(fn))
+		} else if isSpecKind(fn.Kind) {
+			levels.Behavioral = appendUniqueRef(levels.Behavioral, toNodeRef(fn))
+		} else if isMeaningOrModelKind(fn.Kind) {
+			levels.Meaning = appendUniqueRef(levels.Meaning, toNodeRef(fn))
+		}
 	}
 	if isOpenFlangeKind(sym.Kind) {
-		flowFiles[sym.FilePath] = struct{}{}
+		if sym.FilePath != "" {
+			flowFiles[sym.FilePath] = struct{}{}
+		}
+		localTargetIDs = appendOpenFlangeTargetIDs(localTargetIDs, *sym)
 	}
 
-	// Level 3: Run deterministic OpenFlange compatibility analysis on touched flows.
+	// Level 3: Run deterministic OpenFlange compatibility analysis on touched flows
+	// and verify declared/cross-repo pins against explicitly mapped local checkouts.
 	flowUncertainty := []string{
 		"Static blast radius cannot observe reflection or runtime-only consumers; Rehearsal is required for dynamic contract proof.",
 	}
@@ -810,9 +864,9 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 			})
 			continue
 		}
-		flow, parseErr := openflange.ParseFlowFile(fp, data)
-		if parseErr != nil {
-			msg := fmt.Sprintf("failed to parse OpenFlange flow %q: %v", fp, parseErr)
+		doc, docErr := openflange.ParseFile(fp, data)
+		if docErr != nil {
+			msg := fmt.Sprintf("failed to parse OpenFlange flow %q: %v", fp, docErr)
 			flowUncertainty = append(flowUncertainty, msg)
 			levels.Contractual = append(levels.Contractual, openflange.CompatibilityFinding{
 				ID:        "flow_parse:" + fp,
@@ -822,8 +876,66 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 			})
 			continue
 		}
-		rep := openflange.AnalyzeFlowCompatibility(flow)
-		levels.Contractual = append(levels.Contractual, rep.Findings...)
+		localTargetIDs = appendOpenFlangeDocTargetIDs(localTargetIDs, doc)
+		if doc.Flow != nil {
+			rep := openflange.AnalyzeFlowCompatibility(doc.Flow)
+			levels.Contractual = append(levels.Contractual, rep.Findings...)
+		}
+		c.analyzeOpenFlangeDocFederation(doc, addPinStatus, &crossRepoFlows, &levels, &flowUncertainty)
+	}
+
+	for _, pst := range pinVerifications {
+		if pst.Status != federation.StatusVerified && pst.Reason != "" {
+			flowUncertainty = appendUniqueString(flowUncertainty, pst.Reason)
+			levels.Contractual = append(levels.Contractual, openflange.CompatibilityFinding{
+				ID:        "pin_diag:" + pst.Repo + ":" + pst.ExpectedPin,
+				Severity:  openflange.SeverityUncertain,
+				Dimension: "federation_pin",
+				Message:   pst.Reason,
+			})
+		}
+	}
+
+	if c.federation != nil && c.projectRoot != "" {
+		localRepoID, localHEAD := c.federation.RepoIdentityForDir(c.projectRoot)
+		if localRepoID != "" {
+			consumers := c.federation.FindConsumerFlows(localRepoID, localHEAD, dedupeStrings(localTargetIDs))
+			for _, m := range consumers {
+				addPinStatus(m.PinStatus)
+				cf := CrossRepoFlowImpact{
+					Direction:      "inbound_consumer",
+					Repo:           m.Repo,
+					FilePath:       m.FilePath,
+					FlowID:         m.FlowID,
+					MatchedTargets: m.MatchedTargets,
+					PinStatus:      m.PinStatus,
+				}
+				if m.PinStatus.Status == federation.StatusVerified && m.Compat != nil {
+					cf.EdgesAnalyzed = m.Compat.EdgesAnalyzed
+					cf.Compatible = m.Compat.Compatible
+					cf.CriticalBreaks = m.Compat.CriticalBreaks
+					cf.UndeclaredAssumptions = m.Compat.UndeclaredAssumptions
+					for _, f := range m.Compat.Findings {
+						prefixed := f
+						prefixed.ID = fmt.Sprintf("%s/%s:%s", m.Repo, m.FlowID, f.ID)
+						prefixed.Message = fmt.Sprintf("[%s flow %s] %s", m.Repo, m.FlowID, f.Message)
+						levels.Contractual = append(levels.Contractual, prefixed)
+					}
+				} else if m.PinStatus.Status != federation.StatusVerified {
+					cf.Diagnostic = m.PinStatus.Reason
+					if m.PinStatus.Reason != "" {
+						flowUncertainty = appendUniqueString(flowUncertainty, m.PinStatus.Reason)
+					}
+					levels.Contractual = append(levels.Contractual, openflange.CompatibilityFinding{
+						ID:        fmt.Sprintf("federation_pin:%s:%s", m.Repo, m.FlowID),
+						Severity:  openflange.SeverityUncertain,
+						Dimension: "federation_pin",
+						Message:   m.PinStatus.Reason,
+					})
+				}
+				crossRepoFlows = append(crossRepoFlows, cf)
+			}
+		}
 	}
 
 	sortNodeRefs(affectedRefs)
@@ -841,6 +953,9 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 
 	risk := fmt.Sprintf("impact=%d structural, %d contractual findings, %d behavioral/test links, %d meaning links across %d files",
 		len(levels.Structural), len(levels.Contractual), len(levels.Behavioral), len(levels.Meaning), len(affectedFiles))
+	if len(crossRepoFlows) > 0 {
+		risk += fmt.Sprintf(", %d cross-repo flows", len(crossRepoFlows))
+	}
 
 	totalAffected := len(affectedRefs)
 	depthLimitReached := false
@@ -906,6 +1021,8 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 		AffectedFiles:     affectedFiles,
 		AffectedTests:     testRefs,
 		Levels:            levels,
+		CrossRepoFlows:    crossRepoFlows,
+		PinVerifications:  pinVerifications,
 		RiskSummary:       risk,
 	}
 	finalizeNodeSize(node, impact)
@@ -1247,6 +1364,10 @@ func (c *Compiler) computeSnapshotDigest() string {
 	h.Write([]byte(c.computeEnvFingerprint()))
 	h.Write([]byte{0})
 	_, _ = fmt.Fprintf(h, "stores=%d", len(c.stores))
+	if c.federation != nil {
+		h.Write([]byte{0})
+		_, _ = fmt.Fprintf(h, "federation=%s", c.federation.Fingerprint())
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -1752,16 +1873,32 @@ func (c *Compiler) collectDirectNeighbors(target model.Node) (callers, callees [
 // crossStoreOpenFlangeLinks resolves source-code `openflange:` directives
 // against OpenFlange nodes in other scope stores when multi-store indexing is used.
 func (c *Compiler) crossStoreOpenFlangeLinks(target model.Node) []model.Node {
-	if len(c.stores) <= 1 {
-		return nil
+	localNodes, _, _ := c.crossStoreOpenFlangeLinksDetailed(target)
+	return localNodes
+}
+
+// crossStoreOpenFlangeLinksDetailed resolves source-code `openflange:` directives
+// against OpenFlange nodes in other scope stores and optional verified federation checkouts.
+func (c *Compiler) crossStoreOpenFlangeLinksDetailed(target model.Node) (localNodes []model.Node, fedNodes []model.Node, pinDiags []federation.PinStatus) {
+	if len(c.stores) <= 1 && c.federation == nil {
+		return nil, nil, nil
 	}
 	data, ok := c.readRepoFile(target.FilePath)
 	if !ok {
-		return nil
+		return nil, nil, nil
 	}
-	dirs := extract.ScanOpenFlangeDirectives(string(data))
+	dirs, scanErrs := extract.ScanOpenFlangeDirectivesWithErrors(string(data))
+	for _, perr := range scanErrs {
+		if (target.StartLine <= perr.Line && perr.Line <= target.EndLine) || (target.StartLine > perr.Line && target.StartLine-perr.Line <= 5) {
+			pinDiags = append(pinDiags, federation.PinStatus{
+				ExpectedPin: "HEAD",
+				Status:      federation.StatusInvalidPin,
+				Reason:      perr.Message,
+			})
+		}
+	}
 	if len(dirs) == 0 {
-		return nil
+		return nil, nil, pinDiags
 	}
 	var refs []model.UnresolvedReference
 	for _, d := range dirs {
@@ -1779,16 +1916,324 @@ func (c *Compiler) crossStoreOpenFlangeLinks(target model.Node) []model.Node {
 		}
 	}
 	if len(refs) == 0 {
-		return nil
+		return nil, nil, pinDiags
 	}
-	edges := resolve.ResolveOpenFlangeDirectivesAcrossStores(c.stores, refs)
-	var out []model.Node
+	edges, resolvedFedNodes, resolveDiags := resolve.ResolveOpenFlangeDirectivesAcrossStoresWithFederation(c.stores, refs, c.federation)
+	pinDiags = append(pinDiags, resolveDiags...)
+	fedByID := make(map[string]model.Node, len(resolvedFedNodes))
+	for _, fn := range resolvedFedNodes {
+		fedByID[fn.ID] = fn
+	}
 	for _, e := range edges {
-		if n := c.getNodeByIDAcrossStores(e.Target); n != nil {
-			out = append(out, *n)
+		if fn, isFed := fedByID[e.Target]; isFed {
+			fedNodes = append(fedNodes, fn)
+		} else if n := c.getNodeByIDAcrossStores(e.Target); n != nil {
+			localNodes = append(localNodes, *n)
 		}
 	}
-	return out
+	return localNodes, fedNodes, pinDiags
+}
+
+func (c *Compiler) analyzeOpenFlangeDocFederation(
+	doc *openflange.Document,
+	addPinStatus func(federation.PinStatus),
+	crossRepoFlows *[]CrossRepoFlowImpact,
+	levels *SemanticChangeLevels,
+	flowUncertainty *[]string,
+) {
+	if doc == nil {
+		return
+	}
+	var allPins []projectdef.RepoPin
+	var meaningRefs, specRefs, openflangeRefs, modelSpecRefs []string
+	if doc.Flow != nil {
+		allPins = append(allPins, doc.Flow.Pins...)
+		allPins = append(allPins, doc.Flow.Meanings.Pins...)
+		allPins = append(allPins, doc.Flow.Specs.Pins...)
+		meaningRefs = append(meaningRefs, doc.Flow.MeaningRefs...)
+		specRefs = append(specRefs, doc.Flow.SpecRefs...)
+		modelSpecRefs = append(modelSpecRefs, doc.Flow.ModelSpecRefs...)
+		for _, fn := range doc.Flow.Nodes {
+			if strings.HasPrefix(fn.Pipe, "openflange://") {
+				openflangeRefs = append(openflangeRefs, fn.Pipe)
+			}
+			meaningRefs = append(meaningRefs, fn.MeaningRefs...)
+			specRefs = append(specRefs, fn.SpecRefs...)
+			for _, p := range fn.Inputs {
+				meaningRefs = append(meaningRefs, p.MeaningRefs...)
+				specRefs = append(specRefs, p.SpecRefs...)
+				modelSpecRefs = append(modelSpecRefs, p.ModelSpecRefs...)
+			}
+			for _, p := range fn.Outputs {
+				meaningRefs = append(meaningRefs, p.MeaningRefs...)
+				specRefs = append(specRefs, p.SpecRefs...)
+				modelSpecRefs = append(modelSpecRefs, p.ModelSpecRefs...)
+			}
+		}
+	}
+
+	for _, pin := range allPins {
+		st := c.federation.VerifyPin(pin.Repo, pin.Ref)
+		addPinStatus(st)
+		if st.Status != federation.StatusVerified && st.Reason != "" {
+			*flowUncertainty = appendUniqueString(*flowUncertainty, st.Reason)
+			levels.Contractual = append(levels.Contractual, openflange.CompatibilityFinding{
+				ID:        "pin:" + pin.Repo + ":" + pin.Ref,
+				Severity:  openflange.SeverityUncertain,
+				Dimension: "federation_pin",
+				Message:   st.Reason,
+			})
+		}
+	}
+
+	seenOF := map[string]bool{}
+	for _, ref := range openflangeRefs {
+		if seenOF[ref] {
+			continue
+		}
+		seenOF[ref] = true
+		parsed, err := sourceref.ParseOpenFlangeTarget(ref)
+		if err != nil {
+			st := federation.PinStatus{Status: federation.StatusInvalidPin, Reason: err.Error()}
+			addPinStatus(st)
+			*flowUncertainty = appendUniqueString(*flowUncertainty, err.Error())
+			continue
+		}
+		if parsed.IsLocal() {
+			continue
+		}
+		res, rerr := c.federation.ResolveOpenFlange(ref, allPins)
+		if res != nil {
+			addPinStatus(res.PinStatus)
+			if res.PinStatus.Status == federation.StatusVerified {
+				cf := CrossRepoFlowImpact{
+					Direction:      "outbound",
+					Repo:           res.PinStatus.Repo,
+					FilePath:       res.FilePath,
+					FlowID:         parsed.ID,
+					MatchedTargets: []string{ref},
+					PinStatus:      res.PinStatus,
+				}
+				if res.Compat != nil {
+					cf.EdgesAnalyzed = res.Compat.EdgesAnalyzed
+					cf.Compatible = res.Compat.Compatible
+					cf.CriticalBreaks = res.Compat.CriticalBreaks
+					cf.UndeclaredAssumptions = res.Compat.UndeclaredAssumptions
+				}
+				*crossRepoFlows = append(*crossRepoFlows, cf)
+			} else if res.PinStatus.Reason != "" {
+				*flowUncertainty = appendUniqueString(*flowUncertainty, res.PinStatus.Reason)
+				levels.Contractual = append(levels.Contractual, openflange.CompatibilityFinding{
+					ID:        "federation_pin:" + ref,
+					Severity:  openflange.SeverityUncertain,
+					Dimension: "federation_pin",
+					Message:   res.PinStatus.Reason,
+				})
+			}
+		} else if rerr != nil {
+			*flowUncertainty = appendUniqueString(*flowUncertainty, rerr.Error())
+		}
+	}
+
+	for _, ref := range meaningRefs {
+		parsed, err := sourceref.ParseMeaningTarget(ref)
+		if err != nil {
+			if strings.Contains(strings.ToLower(ref), "?ref=head") {
+				addPinStatus(federation.PinStatus{ExpectedPin: "HEAD", Status: federation.StatusInvalidPin, Reason: err.Error()})
+				*flowUncertainty = appendUniqueString(*flowUncertainty, err.Error())
+			}
+			continue
+		}
+		if parsed.IsLocal() {
+			continue
+		}
+		res, _ := c.federation.ResolveMeaning(ref, allPins)
+		if res != nil {
+			addPinStatus(res.PinStatus)
+			if res.PinStatus.Status != federation.StatusVerified && res.PinStatus.Reason != "" {
+				*flowUncertainty = appendUniqueString(*flowUncertainty, res.PinStatus.Reason)
+			}
+		}
+	}
+
+	for _, ref := range specRefs {
+		parsed, err := sourceref.ParseReference(ref)
+		if err != nil || parsed.CrossRepoSuffix == "" {
+			continue
+		}
+		res, _ := c.federation.ResolveSpec(ref, allPins)
+		if res != nil {
+			addPinStatus(res.PinStatus)
+			if res.PinStatus.Status != federation.StatusVerified && res.PinStatus.Reason != "" {
+				*flowUncertainty = appendUniqueString(*flowUncertainty, res.PinStatus.Reason)
+			}
+		}
+	}
+
+	for _, ref := range modelSpecRefs {
+		if !strings.HasPrefix(ref, "modelspec://") || strings.HasPrefix(ref, "modelspec:///") {
+			continue
+		}
+		res, _ := c.federation.ResolveModelSpec(ref, allPins)
+		if res != nil {
+			addPinStatus(res.PinStatus)
+			if res.PinStatus.Status != federation.StatusVerified && res.PinStatus.Reason != "" {
+				*flowUncertainty = appendUniqueString(*flowUncertainty, res.PinStatus.Reason)
+			}
+		}
+	}
+}
+
+func pinStatusFromMetadata(raw any) (federation.PinStatus, bool) {
+	if raw == nil {
+		return federation.PinStatus{}, false
+	}
+	if pst, ok := raw.(federation.PinStatus); ok {
+		return pst, pst.Status != ""
+	}
+	if m, ok := raw.(map[string]any); ok {
+		var pst federation.PinStatus
+		if v, _ := m["repo"].(string); v != "" {
+			pst.Repo = v
+		}
+		if v, _ := m["repoDir"].(string); v != "" {
+			pst.RepoDir = v
+		}
+		if v, _ := m["expectedPin"].(string); v != "" {
+			pst.ExpectedPin = v
+		}
+		if v, _ := m["actualHead"].(string); v != "" {
+			pst.ActualHEAD = v
+		}
+		if v, _ := m["status"].(string); v != "" {
+			pst.Status = federation.VerificationStatus(v)
+		}
+		if v, _ := m["reason"].(string); v != "" {
+			pst.Reason = v
+		}
+		return pst, pst.Status != ""
+	}
+	return federation.PinStatus{}, false
+}
+
+func crossRepoFlowFromFederatedNode(n model.Node) CrossRepoFlowImpact {
+	repo, _ := n.Metadata["repo"].(string)
+	filePath, _ := n.Metadata["filePath"].(string)
+	if filePath == "" {
+		filePath = n.FilePath
+	}
+	flowID, _ := n.Metadata["flowId"].(string)
+	if flowID == "" {
+		flowID, _ = n.Metadata["flowID"].(string)
+	}
+	if flowID == "" {
+		flowID = n.Name
+	}
+	pst, ok := pinStatusFromMetadata(n.Metadata["pinVerification"])
+	if !ok {
+		if sha, _ := n.Metadata["verifiedCommit"].(string); sha != "" {
+			pst = federation.PinStatus{
+				Repo:        repo,
+				ExpectedPin: sha,
+				ActualHEAD:  sha,
+				Status:      federation.StatusVerified,
+			}
+		}
+	}
+	compat := true
+	if v, ok := n.Metadata["compatible"].(bool); ok {
+		compat = v
+	}
+	edgesAnalyzed, _ := intFromMeta(n.Metadata["edgesAnalyzed"])
+	criticalBreaks, _ := intFromMeta(n.Metadata["criticalBreaks"])
+	undeclaredAssumptions, _ := intFromMeta(n.Metadata["undeclaredAssumptions"])
+	cf := CrossRepoFlowImpact{
+		Direction:             "outbound",
+		Repo:                  repo,
+		FilePath:              filePath,
+		FlowID:                flowID,
+		PinStatus:             pst,
+		EdgesAnalyzed:         edgesAnalyzed,
+		Compatible:            compat,
+		CriticalBreaks:        criticalBreaks,
+		UndeclaredAssumptions: undeclaredAssumptions,
+	}
+	if canon, _ := n.Metadata["canonicalURI"].(string); canon != "" {
+		cf.MatchedTargets = []string{canon}
+	}
+	return cf
+}
+
+func intFromMeta(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case float64:
+		return int(v), true
+	default:
+		return 0, false
+	}
+}
+
+func appendOpenFlangeTargetIDs(dst []string, n model.Node) []string {
+	for _, s := range []string{n.Name, n.QualifiedName} {
+		if s != "" {
+			dst = append(dst, s)
+		}
+	}
+	if canon, _ := n.Metadata["canonicalURI"].(string); canon != "" {
+		dst = append(dst, canon)
+	}
+	if pid, _ := n.Metadata["portID"].(string); pid != "" {
+		dst = append(dst, pid)
+	}
+	if sysID, _ := n.Metadata["systemID"].(string); sysID != "" {
+		dst = append(dst, sysID)
+	}
+	if flowID, _ := n.Metadata["flowID"].(string); flowID != "" {
+		dst = append(dst, flowID)
+	}
+	return dst
+}
+
+func appendOpenFlangeDocTargetIDs(dst []string, doc *openflange.Document) []string {
+	if doc == nil {
+		return dst
+	}
+	if doc.ID != "" {
+		dst = append(dst, doc.ID)
+	}
+	if doc.Pipe != nil {
+		for pName := range doc.Pipe.Inputs {
+			dst = append(dst, doc.Pipe.ID+".inputs."+pName)
+		}
+		for pName := range doc.Pipe.Outputs {
+			dst = append(dst, doc.Pipe.ID+".outputs."+pName)
+		}
+	}
+	if doc.Flow != nil {
+		for nodeID, fn := range doc.Flow.Nodes {
+			dst = append(dst, nodeID, doc.Flow.ID+"::"+nodeID)
+			for pName := range fn.Inputs {
+				dst = append(dst, nodeID+".inputs."+pName)
+			}
+			for pName := range fn.Outputs {
+				dst = append(dst, nodeID+".outputs."+pName)
+			}
+		}
+	}
+	return dst
+}
+
+func appendUniqueString(dst []string, val string) []string {
+	for _, existing := range dst {
+		if existing == val {
+			return dst
+		}
+	}
+	return append(dst, val)
 }
 
 func (c *Compiler) evidenceForNode(n model.Node) EvidenceRef {
