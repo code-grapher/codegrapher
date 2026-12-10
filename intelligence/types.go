@@ -11,6 +11,10 @@ import (
 // invalidate cached intelligence artifacts automatically.
 const CompilerVersion = "codegrapher-intelligence/v1"
 
+// ResolverVersion is folded into every SnapshotDigest so resolver changes
+// invalidate cached intelligence artifacts automatically.
+const ResolverVersion = "codegrapher-resolve/v1"
+
 // KnowledgeLayer distinguishes authoritative truth, deterministic graph facts,
 // and derived summaries.
 type KnowledgeLayer string
@@ -97,6 +101,7 @@ type IntelligenceNode struct {
 	Authority        AuthorityLevel    `json:"authority"`
 	Provenance       string            `json:"provenance"`
 	SharingScope     SharingScope      `json:"sharingScope"`
+	SnapshotDigest   string            `json:"snapshotDigest,omitempty"`
 	FreshnessDigest  string            `json:"freshnessDigest"`
 	DependencyFiles  []string          `json:"dependencyFiles,omitempty"`
 	DependencyHashes map[string]string `json:"-"`

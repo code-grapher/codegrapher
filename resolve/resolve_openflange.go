@@ -9,13 +9,53 @@ import (
 	"github.com/specscore/codegrapher/store"
 )
 
+type indexBucket struct {
+	exact     map[string]model.Node
+	ambiguous map[string]bool
+	seenIDs   map[string]string
+}
+
+func newIndexBucket() indexBucket {
+	return indexBucket{
+		exact:     map[string]model.Node{},
+		ambiguous: map[string]bool{},
+		seenIDs:   map[string]string{},
+	}
+}
+
+func (b indexBucket) add(key string, n model.Node) {
+	if key == "" {
+		return
+	}
+	if b.ambiguous[key] {
+		return
+	}
+	if prevID, exists := b.seenIDs[key]; exists {
+		if prevID != n.ID {
+			delete(b.exact, key)
+			b.ambiguous[key] = true
+		}
+		return
+	}
+	b.seenIDs[key] = n.ID
+	b.exact[key] = n
+}
+
+func (b indexBucket) lookup(key string) (node model.Node, ok bool, ambiguous bool) {
+	if b.ambiguous[key] {
+		return model.Node{}, false, true
+	}
+	n, found := b.exact[key]
+	return n, found, false
+}
+
 type openFlangeIndex struct {
 	ready   bool
-	pipes   map[string]model.Node
-	ports   map[string]model.Node
-	flows   map[string]model.Node
-	meaning map[string]model.Node
-	specAll map[string]model.Node
+	pipes   indexBucket
+	ports   indexBucket
+	flows   indexBucket
+	meaning indexBucket
+	specAll indexBucket
 }
 
 func isOpenFlangeDirectiveRef(ref model.UnresolvedReference) bool {
@@ -105,11 +145,11 @@ func ResolveOpenFlangeDirectivesAcrossStores(stores []*store.Store, refs []model
 func buildOpenFlangeIndex(stores []*store.Store) openFlangeIndex {
 	idx := openFlangeIndex{
 		ready:   true,
-		pipes:   map[string]model.Node{},
-		ports:   map[string]model.Node{},
-		flows:   map[string]model.Node{},
-		meaning: map[string]model.Node{},
-		specAll: map[string]model.Node{},
+		pipes:   newIndexBucket(),
+		ports:   newIndexBucket(),
+		flows:   newIndexBucket(),
+		meaning: newIndexBucket(),
+		specAll: newIndexBucket(),
 	}
 	for _, s := range stores {
 		if s == nil {
@@ -122,44 +162,35 @@ func buildOpenFlangeIndex(stores []*store.Store) openFlangeIndex {
 		for _, n := range nodes {
 			switch n.Kind {
 			case model.KindFlowPipe:
-				addFirst(idx.pipes, n.QualifiedName, n)
-				addFirst(idx.pipes, n.Name, n)
+				idx.pipes.add(n.QualifiedName, n)
+				idx.pipes.add(n.Name, n)
 				if dir := path.Base(path.Dir(normalizePath(n.FilePath))); dir != "." && dir != "" {
-					addFirst(idx.pipes, dir, n)
+					idx.pipes.add(dir, n)
 				}
 			case model.KindFlowPort:
-				addFirst(idx.ports, n.QualifiedName, n)
+				idx.ports.add(n.QualifiedName, n)
 				// Also index suffix forms like "<pipe>.inputs.<port>" / "<pipe>.outputs.<port>"
 				if _, after, ok := strings.Cut(n.QualifiedName, "::"); ok {
-					addFirst(idx.ports, after, n)
+					idx.ports.add(after, n)
 				}
-				addFirst(idx.ports, n.Name, n)
+				idx.ports.add(n.Name, n)
 			case model.KindFlow:
-				addFirst(idx.flows, n.QualifiedName, n)
-				addFirst(idx.flows, n.Name, n)
+				idx.flows.add(n.QualifiedName, n)
+				idx.flows.add(n.Name, n)
 			case model.KindMeaningConcept:
-				addFirst(idx.meaning, n.QualifiedName, n)
-				addFirst(idx.meaning, n.Name, n)
+				idx.meaning.add(n.QualifiedName, n)
+				idx.meaning.add(n.Name, n)
 				if sid, ok := n.Metadata["semanticId"].(string); ok && sid != "" {
-					addFirst(idx.meaning, sid, n)
+					idx.meaning.add(sid, n)
 				}
 			case model.KindFeature, model.KindIdea, model.KindPlan, model.KindRequirement, model.KindAcceptanceCriterion, model.KindTask:
-				addFirst(idx.specAll, n.QualifiedName, n)
-				addFirst(idx.specAll, n.Name, n)
-				addFirst(idx.specAll, normalizePath(n.FilePath), n)
+				idx.specAll.add(n.QualifiedName, n)
+				idx.specAll.add(n.Name, n)
+				idx.specAll.add(normalizePath(n.FilePath), n)
 			}
 		}
 	}
 	return idx
-}
-
-func addFirst(m map[string]model.Node, key string, n model.Node) {
-	if key == "" {
-		return
-	}
-	if _, exists := m[key]; !exists {
-		m[key] = n
-	}
 }
 
 func (idx openFlangeIndex) lookupPipeOrPort(raw string) (model.Node, bool) {
@@ -167,20 +198,28 @@ func (idx openFlangeIndex) lookupPipeOrPort(raw string) (model.Node, bool) {
 	if target == "" {
 		return model.Node{}, false
 	}
-	if n, ok := idx.ports[target]; ok {
+	if n, ok, amb := idx.ports.lookup(target); amb {
+		return model.Node{}, false
+	} else if ok {
 		return n, true
 	}
-	if n, ok := idx.pipes[target]; ok {
+	if n, ok, amb := idx.pipes.lookup(target); amb {
+		return model.Node{}, false
+	} else if ok {
 		return n, true
 	}
-	if n, ok := idx.flows[target]; ok {
+	if n, ok, amb := idx.flows.lookup(target); amb {
+		return model.Node{}, false
+	} else if ok {
 		return n, true
 	}
 	// Handle relative pipe path such as "./pipes/lowercase" -> "lowercase".
 	clean := strings.TrimPrefix(target, "./")
 	base := path.Base(clean)
 	if base != "" && base != "." {
-		if n, ok := idx.pipes[base]; ok {
+		if n, ok, amb := idx.pipes.lookup(base); amb {
+			return model.Node{}, false
+		} else if ok {
 			return n, true
 		}
 	}
@@ -190,7 +229,9 @@ func (idx openFlangeIndex) lookupPipeOrPort(raw string) (model.Node, bool) {
 			pipePart + ".outputs." + portPart,
 			pipePart + ".inputs." + portPart,
 		} {
-			if n, found := idx.ports[candidate]; found {
+			if n, found, amb := idx.ports.lookup(candidate); amb {
+				return model.Node{}, false
+			} else if found {
 				return n, true
 			}
 		}
@@ -204,12 +245,16 @@ func (idx openFlangeIndex) lookupMeaning(raw string) (model.Node, bool) {
 	if target == "" {
 		return model.Node{}, false
 	}
-	if n, ok := idx.meaning[target]; ok {
+	if n, ok, amb := idx.meaning.lookup(target); amb {
+		return model.Node{}, false
+	} else if ok {
 		return n, true
 	}
 	// Try last segment (concept ID) of meaning://org/repo/concept-id.
 	if i := strings.LastIndexByte(target, '/'); i >= 0 && i+1 < len(target) {
-		if n, ok := idx.meaning[target[i+1:]]; ok {
+		if n, ok, amb := idx.meaning.lookup(target[i+1:]); amb {
+			return model.Node{}, false
+		} else if ok {
 			return n, true
 		}
 	}
@@ -227,17 +272,23 @@ func (idx openFlangeIndex) lookupSpec(raw, fromPath string, specsCache *specsCor
 			return n, true
 		}
 	}
-	if n, ok := idx.specAll[target]; ok {
+	if n, ok, amb := idx.specAll.lookup(target); amb {
+		return model.Node{}, false
+	} else if ok {
 		return n, true
 	}
 	// Try slug without spec/features/ prefix.
 	base := strings.TrimPrefix(target, "spec/features/")
 	base = strings.TrimPrefix(base, "feature/")
 	if slug, _, hasFrag := strings.Cut(base, "#"); hasFrag {
-		if n, ok := idx.specAll[slug]; ok {
+		if n, ok, amb := idx.specAll.lookup(slug); amb {
+			return model.Node{}, false
+		} else if ok {
 			return n, true
 		}
-	} else if n, ok := idx.specAll[base]; ok {
+	} else if n, ok, amb := idx.specAll.lookup(base); amb {
+		return model.Node{}, false
+	} else if ok {
 		return n, true
 	}
 	return model.Node{}, false

@@ -17,7 +17,15 @@ type Severity string
 const (
 	SeverityCriticalBreak     Severity = "critical_semantic_break"
 	SeverityWarningAssumption Severity = "warning_undeclared_assumption"
+	SeverityUncertain         Severity = "uncertain_compatibility"
 	SeverityInfo              Severity = "info"
+)
+
+// Compatibility status constants (3-valued static compatibility outcome).
+const (
+	StatusCompatible   = "compatible"
+	StatusIncompatible = "incompatible"
+	StatusUncertain    = "uncertain"
 )
 
 // CompatibilityFinding describes one detected mismatch or undeclared assumption
@@ -44,10 +52,14 @@ type CompatibilityFinding struct {
 type CompatibilityReport struct {
 	FlowID                string                 `json:"flowId"`
 	Provenance            string                 `json:"provenance"`
+	Status                string                 `json:"status"` // "compatible" | "incompatible" | "uncertain"
+	EdgesDeclared         int                    `json:"edgesDeclared"`
 	EdgesAnalyzed         int                    `json:"edgesAnalyzed"`
 	CompatibleEdges       int                    `json:"compatibleEdges"`
+	MissingEndpoints      int                    `json:"missingEndpoints"`
 	CriticalBreaks        int                    `json:"criticalBreaks"`
 	UndeclaredAssumptions int                    `json:"undeclaredAssumptions"`
+	UncertainFindings     int                    `json:"uncertainFindings"`
 	Compatible            bool                   `json:"compatible"`
 	Findings              []CompatibilityFinding `json:"findings"`
 	Disclaimer            string                 `json:"disclaimer"`
@@ -63,6 +75,8 @@ const (
 	ChangeGuaranteeChanged  ProposedChangeKind = "guarantee_changed"
 	ChangeGuaranteeRemoved  ProposedChangeKind = "guarantee_removed"
 	ChangeAssumptionExposed ProposedChangeKind = "assumption_exposed"
+	ChangeNodeRemoved       ProposedChangeKind = "node_removed"
+	ChangePathRemoved       ProposedChangeKind = "path_removed"
 	ChangeMeaningDrift      ProposedChangeKind = "meaning_drift"
 	ChangeSpecDrift         ProposedChangeKind = "spec_drift"
 	ChangeBenign            ProposedChangeKind = "benign_change"
@@ -89,6 +103,8 @@ type FlowDiffReport struct {
 	BaselineFlowID  string                  `json:"baselineFlowId"`
 	ProposedFlowID  string                  `json:"proposedFlowId"`
 	HasBreakingDiff bool                    `json:"hasBreakingDiff"`
+	RemovedNodes    int                     `json:"removedNodes,omitempty"`
+	RemovedEdges    int                     `json:"removedEdges,omitempty"`
 	BaselineReport  *CompatibilityReport    `json:"baselineReport"`
 	ProposedReport  *CompatibilityReport    `json:"proposedReport"`
 	Findings        []ProposedChangeFinding `json:"findings"`
@@ -101,37 +117,129 @@ type FlowDiffReport struct {
 func AnalyzeFlowCompatibility(flow *FlowDocument) *CompatibilityReport {
 	if flow == nil {
 		return &CompatibilityReport{
-			Compatible: true,
-			Findings:   []CompatibilityFinding{},
+			Status:            StatusUncertain,
+			Compatible:        false,
+			UncertainFindings: 1,
+			Findings: []CompatibilityFinding{
+				{
+					ID:         "flow:nil#1",
+					Severity:   SeverityUncertain,
+					Dimension:  "flow",
+					Provenance: ProvenanceDiscovered,
+					Message:    "nil flow document cannot be analyzed statically",
+				},
+			},
 			Disclaimer: StaticAnalysisDisclaimer,
 		}
 	}
 
 	report := &CompatibilityReport{
-		FlowID:     flow.ID,
-		Provenance: normalizeProvenance(flow.Provenance),
-		Compatible: true,
-		Findings:   []CompatibilityFinding{},
-		Disclaimer: StaticAnalysisDisclaimer,
+		FlowID:        flow.ID,
+		Provenance:    normalizeProvenance(flow.Provenance),
+		EdgesDeclared: len(flow.ResolvedEdges),
+		Status:        StatusCompatible,
+		Compatible:    true,
+		Findings:      []CompatibilityFinding{},
+		Disclaimer:    StaticAnalysisDisclaimer,
 	}
 
 	for _, edge := range flow.ResolvedEdges {
+		edgeLabel := fmt.Sprintf("%s.outputs.%s -> %s.inputs.%s", edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort)
 		prodNode, hasProd := flow.Nodes[edge.FromNode]
 		consNode, hasCons := flow.Nodes[edge.ToNode]
 		if !hasProd || !hasCons {
+			report.MissingEndpoints++
+			report.UncertainFindings++
+			var missing []string
+			if !hasProd {
+				missing = append(missing, "producer node "+edge.FromNode)
+			}
+			if !hasCons {
+				missing = append(missing, "consumer node "+edge.ToNode)
+			}
+			report.Findings = append(report.Findings, CompatibilityFinding{
+				ID:           edgeLabel + ":endpoint#missing",
+				Severity:     SeverityUncertain,
+				Edge:         edgeLabel,
+				ProducerNode: edge.FromNode,
+				ProducerPort: edge.FromPort,
+				ConsumerNode: edge.ToNode,
+				ConsumerPort: edge.ToPort,
+				Dimension:    "endpoint",
+				Provenance:   normalizeProvenance(edge.Provenance),
+				Message:      fmt.Sprintf("edge %s references missing %s; compatibility is uncertain", edgeLabel, strings.Join(missing, " and ")),
+			})
 			continue
 		}
-		report.EdgesAnalyzed++
-		edgeLabel := fmt.Sprintf("%s.outputs.%s -> %s.inputs.%s", edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort)
 
-		prodPort := prodNode.Outputs[edge.FromPort]
-		consPort := consNode.Inputs[edge.ToPort]
+		prodPort, hasProdPort := prodNode.Outputs[edge.FromPort]
+		if !hasProdPort && len(prodNode.Outputs) > 0 {
+			report.MissingEndpoints++
+			report.UncertainFindings++
+			report.Findings = append(report.Findings, CompatibilityFinding{
+				ID:           edgeLabel + ":producer_port#missing",
+				Severity:     SeverityUncertain,
+				Edge:         edgeLabel,
+				ProducerNode: edge.FromNode,
+				ProducerPort: edge.FromPort,
+				ConsumerNode: edge.ToNode,
+				ConsumerPort: edge.ToPort,
+				Dimension:    "endpoint",
+				Provenance:   normalizeProvenance(edge.Provenance),
+				Message:      fmt.Sprintf("edge %s references undeclared output port %s.outputs.%s; compatibility is uncertain", edgeLabel, edge.FromNode, edge.FromPort),
+			})
+			continue
+		}
+		consPort, hasConsPort := consNode.Inputs[edge.ToPort]
+		if !hasConsPort && len(consNode.Inputs) > 0 {
+			report.MissingEndpoints++
+			report.UncertainFindings++
+			report.Findings = append(report.Findings, CompatibilityFinding{
+				ID:           edgeLabel + ":consumer_port#missing",
+				Severity:     SeverityUncertain,
+				Edge:         edgeLabel,
+				ProducerNode: edge.FromNode,
+				ProducerPort: edge.FromPort,
+				ConsumerNode: edge.ToNode,
+				ConsumerPort: edge.ToPort,
+				Dimension:    "endpoint",
+				Provenance:   normalizeProvenance(edge.Provenance),
+				Message:      fmt.Sprintf("edge %s references undeclared input port %s.inputs.%s; compatibility is uncertain", edgeLabel, edge.ToNode, edge.ToPort),
+			})
+			continue
+		}
+
+		report.EdgesAnalyzed++
 
 		guarantees := mergeContracts(prodNode.Guarantees, prodPort.Guarantees)
+		guarantees = mergeContracts(guarantees, edge.Guarantees)
 		expectations := mergeContracts(consNode.Expectations, consPort.Expectations)
-		// Include port-level assumptions in expectations.
+		expectations = mergeContracts(expectations, edge.Expectations)
+		// Include port-level and edge-level assumptions in expectations.
 		if len(consPort.Assumptions) > 0 {
 			expectations.Assumptions = append(expectations.Assumptions, consPort.Assumptions...)
+		}
+		for _, da := range edge.Assumptions {
+			if strings.EqualFold(da.Status, "refuted") || strings.EqualFold(da.Status, "promoted") {
+				continue
+			}
+			docFalse := false
+			dim := strings.TrimSpace(da.XDimension)
+			if dim == "" {
+				dim = "discovered_assumption"
+			}
+			exp := strings.TrimSpace(da.XExpected)
+			if exp == "" {
+				exp = da.Description
+			}
+			expectations.Assumptions = append(expectations.Assumptions, ConsumerAssumption{
+				Dimension:   dim,
+				Field:       strings.TrimSpace(da.XField),
+				Expected:    exp,
+				Documented:  &docFalse,
+				Description: da.Description,
+				Provenance:  ProvenanceDiscovered,
+			})
 		}
 
 		prodProv := effectiveProvenance(guarantees.Provenance, prodPort.Provenance, prodNode.Provenance, flow.Provenance)
@@ -139,27 +247,41 @@ func AnalyzeFlowCompatibility(flow *FlowDocument) *CompatibilityReport {
 		edgeProv := combineProvenance(prodProv, consProv, edge.Provenance)
 
 		edgeFindings := compareContractPair(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, guarantees, expectations)
+		edgeFindings = append(edgeFindings, compareFieldMeanings(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, prodPort, consPort, guarantees, expectations, len(edgeFindings))...)
+
 		if len(edgeFindings) == 0 {
 			report.CompatibleEdges++
 			continue
 		}
-		hasBreak := false
+		edgeClean := true
 		for _, f := range edgeFindings {
 			switch f.Severity {
 			case SeverityCriticalBreak:
 				report.CriticalBreaks++
-				hasBreak = true
+				edgeClean = false
 			case SeverityWarningAssumption:
 				report.UndeclaredAssumptions++
+				edgeClean = false
+			case SeverityUncertain:
+				report.UncertainFindings++
+				edgeClean = false
 			}
 			report.Findings = append(report.Findings, f)
 		}
-		if !hasBreak {
+		if edgeClean {
 			report.CompatibleEdges++
 		}
 	}
 
-	report.Compatible = report.CriticalBreaks == 0
+	switch {
+	case report.CriticalBreaks > 0:
+		report.Status = StatusIncompatible
+	case report.UndeclaredAssumptions > 0 || report.UncertainFindings > 0 || report.MissingEndpoints > 0 || (report.EdgesDeclared > 0 && report.EdgesAnalyzed == 0):
+		report.Status = StatusUncertain
+	default:
+		report.Status = StatusCompatible
+	}
+	report.Compatible = report.Status == StatusCompatible
 	return report
 }
 
@@ -205,15 +327,18 @@ func CompareFlows(baseline, proposed *FlowDocument) *FlowDiffReport {
 		baseKeys[findingKey(f)] = f
 	}
 
-	// Surface newly introduced compatibility breaks or newly exposed assumptions.
+	// Surface newly introduced compatibility breaks, exposed assumptions, or uncertain findings.
 	for _, f := range propRep.Findings {
 		prev, existed := baseKeys[findingKey(f)]
 		if existed && prev.Severity == f.Severity && prev.ProducerValue == f.ProducerValue && prev.ConsumerExpected == f.ConsumerExpected {
 			continue
 		}
 		kind := ChangeNewBreak
-		if f.Severity == SeverityWarningAssumption {
+		switch f.Severity {
+		case SeverityWarningAssumption:
 			kind = ChangeAssumptionExposed
+		case SeverityUncertain:
+			kind = ChangeNewBreak
 		}
 		diff.Findings = append(diff.Findings, ProposedChangeFinding{
 			Kind:          kind,
@@ -231,12 +356,62 @@ func CompareFlows(baseline, proposed *FlowDocument) *FlowDiffReport {
 		}
 	}
 
+	// Detect deleted baseline nodes and removed/severed edges.
+	propEdgeSet := make(map[string]bool, len(proposed.ResolvedEdges))
+	propAdj := make(map[string][]string)
+	for _, pe := range proposed.ResolvedEdges {
+		propEdgeSet[pe.FromNode+"."+pe.FromPort+"->"+pe.ToNode+"."+pe.ToPort] = true
+		propAdj[pe.FromNode] = append(propAdj[pe.FromNode], pe.ToNode)
+	}
+	for _, be := range baseline.ResolvedEdges {
+		k := be.FromNode + "." + be.FromPort + "->" + be.ToNode + "." + be.ToPort
+		if propEdgeSet[k] {
+			continue
+		}
+		edgeLabel := fmt.Sprintf("%s.outputs.%s -> %s.inputs.%s", be.FromNode, be.FromPort, be.ToNode, be.ToPort)
+		if nodesReachable(propAdj, be.FromNode, be.ToNode) {
+			// Rerouted through an intermediate stage; compatibility of the new path is checked via propRep.
+			diff.Findings = append(diff.Findings, ProposedChangeFinding{
+				Kind:       ChangePathRemoved,
+				Severity:   SeverityInfo,
+				Edge:       edgeLabel,
+				Dimension:  "topology",
+				Provenance: ProvenanceProposed,
+				Message:    fmt.Sprintf("direct edge %s replaced by multi-hop path", edgeLabel),
+			})
+			continue
+		}
+		diff.RemovedEdges++
+		diff.HasBreakingDiff = true
+		diff.Findings = append(diff.Findings, ProposedChangeFinding{
+			Kind:       ChangePathRemoved,
+			Severity:   SeverityCriticalBreak,
+			Edge:       edgeLabel,
+			Dimension:  "topology",
+			Provenance: ProvenanceProposed,
+			Message:    fmt.Sprintf("baseline flow edge %s removed without an active path in proposed flow", edgeLabel),
+		})
+	}
+
 	// Compare node/port guarantee changes even where expectations aren't explicit.
 	nodeIDs := unionSortedKeys(baseline.Nodes, proposed.Nodes)
 	for _, nodeID := range nodeIDs {
 		bn, hasBase := baseline.Nodes[nodeID]
 		pn, hasProp := proposed.Nodes[nodeID]
-		if !hasBase || !hasProp {
+		if hasBase && !hasProp {
+			diff.RemovedNodes++
+			diff.HasBreakingDiff = true
+			diff.Findings = append(diff.Findings, ProposedChangeFinding{
+				Kind:       ChangeNodeRemoved,
+				Severity:   SeverityCriticalBreak,
+				Node:       nodeID,
+				Dimension:  "topology",
+				Provenance: ProvenanceProposed,
+				Message:    fmt.Sprintf("baseline node %q removed in proposed flow", nodeID),
+			})
+			continue
+		}
+		if !hasBase {
 			continue
 		}
 		outPorts := unionSortedKeys(bn.Outputs, pn.Outputs)
@@ -279,6 +454,104 @@ func CompareFlows(baseline, proposed *FlowDocument) *FlowDiffReport {
 		diff.HasBreakingDiff = true
 	}
 	return diff
+}
+
+func nodesReachable(adj map[string][]string, src, dst string) bool {
+	if src == "" || dst == "" {
+		return false
+	}
+	seen := map[string]bool{src: true}
+	q := []string{src}
+	for len(q) > 0 {
+		curr := q[0]
+		q = q[1:]
+		for _, nxt := range adj[curr] {
+			if nxt == dst {
+				return true
+			}
+			if !seen[nxt] {
+				seen[nxt] = true
+				q = append(q, nxt)
+			}
+		}
+	}
+	return false
+}
+
+func compareFieldMeanings(
+	edgeLabel, prodNode, prodPortName, consNode, consPortName string,
+	prodProv, consProv, edgeProv string,
+	prodPort, consPort FlowPort,
+	guarantees, expectations SemanticContract,
+	seqOffset int,
+) []CompatibilityFinding {
+	var out []CompatibilityFinding
+	seq := seqOffset
+	nextID := func(field string) string {
+		seq++
+		return fmt.Sprintf("%s:meaning.%s#%d", edgeLabel, field, seq)
+	}
+	prodFields := map[string][]string{}
+	for f, refs := range prodPort.FieldMeanings {
+		prodFields[f] = append(prodFields[f], refs...)
+	}
+	for f, fc := range guarantees.Fields {
+		if len(fc.Meaning) > 0 {
+			prodFields[f] = append(prodFields[f], fc.Meaning...)
+		}
+	}
+	consFields := map[string][]string{}
+	for f, refs := range consPort.FieldMeanings {
+		consFields[f] = append(consFields[f], refs...)
+	}
+	for f, fc := range expectations.Fields {
+		if len(fc.Meaning) > 0 {
+			consFields[f] = append(consFields[f], fc.Meaning...)
+		}
+	}
+	fNames := make([]string, 0, len(consFields))
+	for f := range consFields {
+		fNames = append(fNames, f)
+	}
+	sort.Strings(fNames)
+	for _, fn := range fNames {
+		cRefs := consFields[fn]
+		pRefs := prodFields[fn]
+		if len(cRefs) == 0 || len(pRefs) == 0 {
+			continue
+		}
+		pSet := map[string]bool{}
+		for _, r := range pRefs {
+			pSet[r] = true
+		}
+		missing := false
+		for _, cr := range cRefs {
+			if !pSet[cr] {
+				missing = true
+				break
+			}
+		}
+		if missing {
+			out = append(out, CompatibilityFinding{
+				ID:                 nextID(fn),
+				Severity:           SeverityCriticalBreak,
+				Edge:               edgeLabel,
+				ProducerNode:       prodNode,
+				ProducerPort:       prodPortName,
+				ConsumerNode:       consNode,
+				ConsumerPort:       consPortName,
+				Dimension:          "interpretation",
+				Field:              fn,
+				ProducerValue:      strings.Join(pRefs, ","),
+				ConsumerExpected:   strings.Join(cRefs, ","),
+				Provenance:         edgeProv,
+				ProducerProvenance: prodProv,
+				ConsumerProvenance: consProv,
+				Message:            fmt.Sprintf("semantic meaning mismatch on %s field %q: producer binds %v, consumer expects %v", edgeLabel, fn, pRefs, cRefs),
+			})
+		}
+	}
+	return out
 }
 
 func compareProducerGuaranteeDiffs(nodeID, portName string, bg, pg SemanticContract, proposed *FlowDocument, diff *FlowDiffReport) {
@@ -576,7 +849,26 @@ func checkDimension(
 		}
 	}
 
-	ok, reason := dimensionSatisfied(dim, prodVal, consWant)
+	ok, uncertain, reason := evalDimension(dim, prodVal, consWant)
+	if uncertain {
+		return &CompatibilityFinding{
+			ID:                 id,
+			Severity:           SeverityUncertain,
+			Edge:               edgeLabel,
+			ProducerNode:       prodNode,
+			ProducerPort:       prodPort,
+			ConsumerNode:       consNode,
+			ConsumerPort:       consPort,
+			Dimension:          dim,
+			Field:              field,
+			ProducerValue:      prodVal,
+			ConsumerExpected:   consWant,
+			Provenance:         edgeProv,
+			ProducerProvenance: prodProv,
+			ConsumerProvenance: consProv,
+			Message:            fmt.Sprintf("uncertain %s compatibility on %s: producer %q vs consumer %q (%s)", dim, edgeLabel, prodVal, consWant, reason),
+		}
+	}
 	if !ok {
 		return &CompatibilityFinding{
 			ID:                 id,
@@ -641,70 +933,86 @@ func formatBreakMsg(edgeLabel, dim, field, prodVal, consWant, reason string) str
 }
 
 func dimensionSatisfied(dim, prodRaw, consRaw string) (bool, string) {
+	ok, uncertain, reason := evalDimension(dim, prodRaw, consRaw)
+	if uncertain {
+		return false, reason
+	}
+	return ok, reason
+}
+
+func evalDimension(dim, prodRaw, consRaw string) (ok bool, uncertain bool, reason string) {
 	p := canonicalValue(dim, prodRaw)
 	c := canonicalValue(dim, consRaw)
 	if c == "" || c == "any" {
-		return true, ""
+		return true, false, ""
 	}
 	if p == c {
-		return true, ""
+		return true, false, ""
 	}
 
 	switch dim {
 	case "cardinality":
 		// one-to-one / exact satisfies any; anything else cannot satisfy one-to-one.
 		if p == "one-to-one" && (c == "any" || c == "zero-or-one" || c == "one-to-many") {
-			return true, ""
+			return true, false, ""
 		}
-		return false, "cardinality guarantee weaker than consumer requirement"
+		return false, false, "cardinality guarantee weaker than consumer requirement"
 
 	case "completeness":
 		if p == "complete" && (c == "partial" || c == "partial_window" || c == "best_effort") {
-			return true, ""
+			return true, false, ""
 		}
-		return false, "completeness guarantee does not cover consumer requirement"
+		return false, false, "completeness guarantee does not cover consumer requirement"
 
 	case "ordering":
 		if c == "unordered" {
-			return true, ""
+			return true, false, ""
 		}
 		// event_time_asc satisfies generic asc; processing_time_asc does not.
 		if p == "event_time_asc" && c == "asc" {
-			return true, ""
+			return true, false, ""
 		}
 		if p == "event_time_desc" && c == "desc" {
-			return true, ""
+			return true, false, ""
 		}
-		return false, "stream ordering mismatch"
+		return false, false, "stream ordering mismatch"
 
 	case "uniqueness":
 		if (p == "unique" || p == "exactly_once") && (c == "at_least_once" || c == "duplicates_possible") {
-			return true, ""
+			return true, false, ""
 		}
 		if strings.HasPrefix(p, "unique_by:") && c == "unique" {
-			return true, ""
+			return true, false, ""
 		}
-		return false, "uniqueness guarantee weaker than consumer requirement"
+		return false, false, "uniqueness guarantee weaker than consumer requirement"
 
 	case "freshness":
 		pLag, pOk := parseFreshnessLag(p)
 		cLag, cOk := parseFreshnessLag(c)
 		if pOk && cOk {
 			if pLag <= cLag {
-				return true, ""
+				return true, false, ""
 			}
-			return false, fmt.Sprintf("producer lag %s exceeds consumer max lag %s", pLag, cLag)
+			return false, false, fmt.Sprintf("producer lag %s exceeds consumer max lag %s", pLag, cLag)
 		}
-		return false, "freshness mismatch"
+		if (p == "realtime" || p == "streaming") && (c == "realtime" || c == "streaming") {
+			if p == c || p == "realtime" {
+				return true, false, ""
+			}
+		}
+		if (p == "streaming" || p == "realtime") && cOk {
+			return false, true, "unquantified streaming/realtime freshness cannot be proved against numeric consumer max lag statically"
+		}
+		return false, false, "freshness mismatch"
 
 	case "rounding":
 		if p == "exact" {
-			return true, ""
+			return true, false, ""
 		}
-		return false, "rounding mode mismatch"
+		return false, false, "rounding mode mismatch"
 
 	default:
-		return false, "contract value mismatch"
+		return false, false, "contract value mismatch"
 	}
 }
 
@@ -760,8 +1068,14 @@ func canonicalValue(dim, raw string) string {
 			return "milliseconds"
 		case "s", "sec", "second", "seconds":
 			return "seconds"
-		case "cent", "cents", "eur_cents", "minor_cents":
+		case "cent", "cents", "minor_cents":
 			return "cents"
+		case "eur_cent", "eur_cents":
+			return "eur_cents"
+		case "usd_cent", "usd_cents":
+			return "usd_cents"
+		case "gbp_cent", "gbp_cents":
+			return "gbp_cents"
 		case "eur", "euro", "euros":
 			return "eur"
 		case "usd", "dollar", "dollars":
@@ -783,8 +1097,10 @@ func canonicalValue(dim, raw string) string {
 		}
 	case "error_semantics":
 		switch v {
-		case "dlq", "dead_letter", "dead_letter_queue":
+		case "dlq", "dead_letter", "dead_letter_queue", "dead_letter_port":
 			return "dead_letter"
+		case "drop_invalid", "skip_and_log":
+			return "drop_invalid"
 		}
 	}
 	return v
@@ -792,8 +1108,6 @@ func canonicalValue(dim, raw string) string {
 
 func parseFreshnessLag(v string) (time.Duration, bool) {
 	switch v {
-	case "realtime", "real_time", "streaming":
-		return 0, true
 	case "hourly":
 		return time.Hour, true
 	case "daily":
@@ -900,16 +1214,22 @@ func effectiveProvenance(vals ...string) string {
 
 func combineProvenance(vals ...string) string {
 	hasDiscovered := false
+	hasObserved := false
 	for _, v := range vals {
 		switch strings.TrimSpace(v) {
 		case ProvenanceProposed:
 			return ProvenanceProposed
 		case ProvenanceDiscovered:
 			hasDiscovered = true
+		case ProvenanceObserved:
+			hasObserved = true
 		}
 	}
 	if hasDiscovered {
 		return ProvenanceDiscovered
+	}
+	if hasObserved {
+		return ProvenanceObserved
 	}
 	return ProvenanceDeclared
 }

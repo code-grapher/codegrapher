@@ -1,55 +1,57 @@
-# CodeGrapher Intelligence & OpenFlange PoC Benchmark Report
+# CodeGrapher Intelligence & OpenFlange Deterministic Benchmark Report
 
-- **Generated (UTC):** `2026-12-10T09:52:06Z`
+> **Scope Notice:** Deterministic Context Compaction & Synthetic Static-Contract Regression Suite — **NOT** live LLM multi-turn agent trials.
+
+- **Generated (UTC):** `2026-12-10T12:07:09Z`
 - **Go Version:** `go1.27.3` (`darwin/arm64`, `18` CPUs)
 - **Token Estimation Method:** `chars / 4` (`(bytes + 3) / 4`)
 
-## 1. Context Compaction & Retrieval Benchmark (Real Workspace Codebases)
+## 1. Deterministic Context Compaction & Retrieval Benchmark (Real Workspace Codebases)
 
-### Codebase: `codegrapher` (`49bc35b`)
+### Codebase: `codegrapher` (commit `4ba9c57`)
 
-- **Indexed:** 1530 files, 8819 nodes, 27555 edges in 7794.8 ms
-- **Total Repo Source:** 6896375 bytes (~1724094 est. tokens)
-- **Average Compaction vs Raw Traversal:** **64.21x** (95.8% token reduction)
+- **Indexed:** 1530 files, 8860 nodes, 27792 edges in 8172.3 ms
+- **Total Repo Source:** 6958743 bytes (~1739686 est. tokens)
+- **Pooled Compaction vs Raw Traversal:** **45.08x** (97.8% pooled byte/token reduction) | **Mean Per-Task Ratio:** 64.54x (96.4%)
 - **Warm Cache Hit Rate:** 100%
 - **Dependency-Aware Invalidation:** target `Resolve` (`resolve/resolve.go`) mutated upstream `indexer/init.go` -> invalidated=true, digestChanged=true, unrelated `capture` remainedHit=true (accuracy: **100%**)
 
 | Task | Operation | Target | Raw Bytes (Tokens) | Graph Query Bytes (ms) | Cold Intel Bytes (ms) | Warm Intel Bytes (ms) | Compaction vs Raw | Reduction |
 |---|---|---|---|---|---|---|---|---|
-| `symbol_brief_1` | `GetSymbolBrief` | `Resolve` | 1083035 (270759) | 17214 (27.57 ms) | 24782 (7.30 ms) | 24781 (2.45 ms) | 43.70x | 97.7% |
-| `symbol_brief_2` | `GetSymbolBrief` | `IndexAll` | 822884 (205721) | 3512 (21.33 ms) | 7210 (5.12 ms) | 7209 (2.11 ms) | 114.13x | 99.1% |
-| `component_brief` | `GetComponentBrief` | `internal/extract` | 756824 (189206) | 14056 (4.41 ms) | 16214 (40.35 ms) | 16213 (4.17 ms) | 46.68x | 97.9% |
-| `architecture_brief` | `GetArchitectureBrief` | `root` | 6896375 (1724094) | 150613 (2.25 ms) | 43592 (71.48 ms) | 43591 (30.59 ms) | 158.20x | 99.4% |
-| `change_impact` | `GetChangeImpact` | `ExtractFile` | 2269228 (567307) | 26617 (11.58 ms) | 159279 (41.12 ms) | 159278 (3.84 ms) | 14.25x | 93.0% |
-| `task_context` | `GetTaskContext` | `openflange contract compatibility` | 115397 (28850) | 35677 (11.27 ms) | 13936 (108.85 ms) | 13935 (1.97 ms) | 8.28x | 87.9% |
+| `symbol_brief_1` | `GetSymbolBrief` | `Resolve` | 1096187 (274047) | 17261 (29.45 ms) | 25645 (14.81 ms) | 25644 (10.84 ms) | 42.74x | 97.7% |
+| `symbol_brief_2` | `GetSymbolBrief` | `IndexAll` | 822884 (205721) | 3512 (23.20 ms) | 7294 (12.85 ms) | 7293 (9.82 ms) | 112.82x | 99.1% |
+| `component_brief` | `GetComponentBrief` | `internal/extract` | 758020 (189505) | 14056 (4.63 ms) | 16298 (51.14 ms) | 16297 (9.66 ms) | 46.51x | 97.8% |
+| `architecture_brief` | `GetArchitectureBrief` | `root` | 6958743 (1739686) | 150618 (2.23 ms) | 43676 (79.45 ms) | 43675 (33.27 ms) | 159.33x | 99.4% |
+| `change_impact` | `GetChangeImpact` | `ExtractFile` | 2283576 (570894) | 27046 (12.23 ms) | 161494 (49.00 ms) | 161493 (10.05 ms) | 14.14x | 92.9% |
+| `task_context` | `GetTaskContext` | `openflange contract compatibility` | 158344 (39586) | 35693 (12.53 ms) | 13510 (224.21 ms) | 13509 (8.19 ms) | 11.72x | 91.5% |
 
-### Codebase: `specscore-cli` (`d513cff`)
+### Codebase: `specscore-cli` (commit `9a36765`)
 
-- **Indexed:** 1470 files, 20022 nodes, 62390 edges in 8235.7 ms
-- **Total Repo Source:** 25737068 bytes (~6434267 est. tokens)
-- **Average Compaction vs Raw Traversal:** **222.83x** (89.5% token reduction)
+- **Indexed:** 1470 files, 20022 nodes, 62392 edges in 8475.0 ms
+- **Total Repo Source:** 25737384 bytes (~6434346 est. tokens)
+- **Pooled Compaction vs Raw Traversal:** **254.22x** (99.6% pooled byte/token reduction) | **Mean Per-Task Ratio:** 220.86x (88.3%)
 - **Warm Cache Hit Rate:** 100%
 - **Dependency-Aware Invalidation:** target `ParseReference` (`pkg/sourceref/sourceref.go`) mutated upstream `pkg/lint/implements_reference.go` -> invalidated=true, digestChanged=true, unrelated `ScanDirective` remainedHit=true (accuracy: **100%**)
 
 | Task | Operation | Target | Raw Bytes (Tokens) | Graph Query Bytes (ms) | Cold Intel Bytes (ms) | Warm Intel Bytes (ms) | Compaction vs Raw | Reduction |
 |---|---|---|---|---|---|---|---|---|
-| `symbol_brief_1` | `GetSymbolBrief` | `ParseReference` | 2114882 (528721) | 5301 (11.11 ms) | 11704 (3.07 ms) | 11703 (1.42 ms) | 180.70x | 99.4% |
-| `symbol_brief_2` | `GetSymbolBrief` | `ScanDirective` | 2114882 (528721) | 2631 (11.57 ms) | 4403 (2.61 ms) | 4402 (1.55 ms) | 480.33x | 99.8% |
-| `component_brief` | `GetComponentBrief` | `pkg/sourceref` | 130648 (32662) | 15640 (6.52 ms) | 14056 (74.45 ms) | 14055 (1.66 ms) | 9.29x | 89.2% |
-| `architecture_brief` | `GetArchitectureBrief` | `root` | 25737068 (6434267) | 144183 (1.50 ms) | 42034 (126.40 ms) | 42033 (33.98 ms) | 612.29x | 99.8% |
-| `change_impact` | `GetChangeImpact` | `ParseReference` | 2114882 (528721) | 5217 (5.23 ms) | 40413 (71.97 ms) | 40412 (1.78 ms) | 52.33x | 98.1% |
-| `task_context` | `GetTaskContext` | `trace discover feature` | 24263 (6066) | 40157 (10.17 ms) | 11958 (41.21 ms) | 11957 (1.29 ms) | 2.03x | 50.7% |
+| `symbol_brief_1` | `GetSymbolBrief` | `ParseReference` | 2115198 (528800) | 5301 (12.77 ms) | 11788 (10.60 ms) | 11787 (8.96 ms) | 179.44x | 99.4% |
+| `symbol_brief_2` | `GetSymbolBrief` | `ScanDirective` | 2115198 (528800) | 2631 (11.68 ms) | 4487 (9.81 ms) | 4486 (8.89 ms) | 471.41x | 99.8% |
+| `component_brief` | `GetComponentBrief` | `pkg/sourceref` | 130964 (32741) | 15676 (7.70 ms) | 14140 (101.97 ms) | 14139 (8.91 ms) | 9.26x | 89.2% |
+| `architecture_brief` | `GetArchitectureBrief` | `root` | 25737384 (6434346) | 144183 (1.60 ms) | 42118 (130.62 ms) | 42117 (42.72 ms) | 611.08x | 99.8% |
+| `change_impact` | `GetChangeImpact` | `ParseReference` | 2115198 (528800) | 5217 (6.03 ms) | 40497 (86.61 ms) | 40496 (8.54 ms) | 52.23x | 98.1% |
+| `task_context` | `GetTaskContext` | `trace discover feature` | 24263 (6066) | 40160 (11.34 ms) | 13783 (181.19 ms) | 13782 (8.16 ms) | 1.76x | 43.2% |
 
-## 2. 9-Class Semantic Impact & False-Positive Benchmark (`openflange.AnalyzeFlowCompatibility`)
+## 2. Synthetic 9-Class Static-Contract Regression Suite (`openflange.AnalyzeFlowCompatibility`)
 
-- **Corpus Suites:** 13 total (9 semantic-incompatibility classes + 4 benign negative controls)
+- **Corpus Suites:** 13 total (9 positive cases: 8 critical semantic breaks + 1 undeclared-assumption warning; 4 benign negative controls)
 - **Confusion Matrix:** TP=9, TN=4, FP=0, FN=0
 - **Precision:** **100.00%** | **Recall:** **100.00%** | **F1:** **100.00%** | **False Positive Rate:** **0.00%**
 
 | Case | Class | Expected | Critical Breaks | Undeclared Warnings | Detected Dimensions | Proposed Diff Findings (Break) | Verdict |
 |---|---|---|---|---|---|---|---|
-| `01-missing-zero-value` | `class_1_missing_records_zero_value_events` | `break` | 1 | 0 | `zero_value_handling` | 2 (true) | **TP** |
-| `02-changed-units` | `class_2_changed_units` | `break` | 2 | 0 | `units` | 2 (true) | **TP** |
+| `01-missing-zero-value` | `class_1_missing_records_zero_value_events` | `break` | 1 | 0 | `zero_value_handling` | 1 (true) | **TP** |
+| `02-changed-units` | `class_2_changed_units` | `break` | 1 | 0 | `units` | 1 (true) | **TP** |
 | `03-changed-rounding` | `class_3_changed_rounding` | `break` | 1 | 0 | `rounding` | 1 (true) | **TP** |
 | `04-changed-ordering` | `class_4_changed_ordering` | `break` | 1 | 0 | `ordering` | 1 (true) | **TP** |
 | `05-changed-completeness` | `class_5_changed_completeness` | `break` | 1 | 0 | `completeness` | 1 (true) | **TP** |

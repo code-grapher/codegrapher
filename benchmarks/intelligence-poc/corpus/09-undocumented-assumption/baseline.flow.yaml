@@ -1,18 +1,28 @@
 spec: openflange.org/flow/v0.1
 id: payment-dedup-assumption
-provenance: declared
-nodes:
+mode: declared
+systems:
   webhook_ingestor:
+    kind: pipe
     pipe: ./pipes/webhook-ingestor
     outputs:
       payments:
         kind: records
         guarantees:
-          units: cents
+          units:
+            fields:
+              amount: eur_cents
   ledger_entry:
+    kind: pipe
     pipe: ./pipes/ledger-entry
     inputs:
       payments:
-        from: webhook_ingestor.outputs.payments
+        kind: records
         expectations:
-          units: cents
+          units:
+            fields:
+              amount: eur_cents
+flows:
+  - id: webhooks-to-ledger
+    from: webhook_ingestor.outputs.payments
+    to: ledger_entry.inputs.payments

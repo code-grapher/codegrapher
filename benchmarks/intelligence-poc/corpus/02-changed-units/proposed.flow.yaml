@@ -1,24 +1,29 @@
 spec: openflange.org/flow/v0.1
 id: ledger-currency-units
-provenance: proposed
-nodes:
+mode: proposed
+baseline: ./baseline.flow.yaml
+systems:
   checkout_pricer:
+    kind: pipe
     pipe: ./pipes/checkout-pricer
     outputs:
       charges:
         kind: records
         guarantees:
-          units: eur
-          fields:
-            amount:
-              units: eur
+          units:
+            fields:
+              amount: eur
   ledger_poster:
+    kind: pipe
     pipe: ./pipes/ledger-poster
     inputs:
       charges:
-        from: checkout_pricer.outputs.charges
+        kind: records
         expectations:
-          units: cents
-          fields:
-            amount:
-              units: cents
+          units:
+            fields:
+              amount: eur_cents
+flows:
+  - id: charges-to-ledger
+    from: checkout_pricer.outputs.charges
+    to: ledger_poster.inputs.charges

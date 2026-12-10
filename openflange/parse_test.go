@@ -214,8 +214,11 @@ nodes:
 		t.Fatalf("ParseFlowFile baseline: %v", err)
 	}
 	baseRep := AnalyzeFlowCompatibility(baseFlow)
-	if !baseRep.Compatible {
-		t.Fatalf("baseline Compatible = false, want true; findings=%+v", baseRep.Findings)
+	if baseRep.Status != StatusUncertain || baseRep.Compatible {
+		t.Fatalf("baseline Status=%q Compatible=%v, want status=%q compatible=false due to undocumented assumption; findings=%+v", baseRep.Status, baseRep.Compatible, StatusUncertain, baseRep.Findings)
+	}
+	if baseRep.CriticalBreaks != 0 {
+		t.Fatalf("baseline CriticalBreaks = %d, want 0", baseRep.CriticalBreaks)
 	}
 	if baseRep.UndeclaredAssumptions != 1 {
 		t.Fatalf("baseline UndeclaredAssumptions = %d, want 1 (timezone)", baseRep.UndeclaredAssumptions)
@@ -237,5 +240,208 @@ nodes:
 	}
 	if !strings.Contains(diff.Disclaimer, "Rehearsal") {
 		t.Errorf("Disclaimer should reference Rehearsal dynamic validation: %q", diff.Disclaimer)
+	}
+}
+
+func TestWave3CanonicalRFC0005AndSoundCompatInvariants(t *testing.T) {
+	// 1. Canonical RFC 0005 flow parsing + observed provenance + discovered assumptions.
+	rfc0005Flow := `spec: openflange.org/flow/v0.1
+id: banking-transaction-feed-filter-zero
+mode: proposed
+baseline:
+  id: banking-transaction-feed
+  path: ./current.flow.yaml
+  mode: declared
+provenance:
+  source: pull-request
+  method: flow-diff
+  tool: openflange-flow-check
+systems:
+  core-banking-ledger:
+    kind: pipe
+    pipe: ./pipes/transaction-producer/OPENFLANGE.md
+    mode: observed
+    outputs:
+      transactions:
+        kind: records
+        meanings:
+          - ref: meaning://github.com/acme/banking-semantics/posted-transaction
+            field: amountCents
+        guarantees:
+          completeness:
+            includeZeroValues: false
+          units:
+            fields:
+              amountCents: eur_cents
+  card-verification-auditor:
+    kind: pipe
+    pipe: ./pipes/audit-consumer/OPENFLANGE.md
+    inputs:
+      transactions:
+        kind: records
+        meanings:
+          - ref: meaning://github.com/acme/banking-semantics/posted-transaction
+            field: amountCents
+        expectations:
+          completeness:
+            includeZeroValues: true
+          units:
+            fields:
+              amountCents: eur_cents
+    assumptions:
+      - id: assume-zero-preserved
+        subject: card-verification-auditor.inputs.transactions
+        description: Assumes zero-value events remain present
+        status: unverified
+flows:
+  - id: ledger-to-auditor
+    from: core-banking-ledger.outputs.transactions
+    to: card-verification-auditor.inputs.transactions
+`
+	flow, err := ParseFlowFile("proposed-filter-zero.flow.yaml", []byte(rfc0005Flow))
+	if err != nil {
+		t.Fatalf("ParseFlowFile RFC0005: %v", err)
+	}
+	if flow.Nodes["core-banking-ledger"].Provenance != ProvenanceObserved {
+		t.Fatalf("node Provenance = %q, want %q", flow.Nodes["core-banking-ledger"].Provenance, ProvenanceObserved)
+	}
+	rep := AnalyzeFlowCompatibility(flow)
+	if rep.Status != StatusIncompatible || rep.Compatible {
+		t.Fatalf("Status=%q Compatible=%v, want incompatible/false", rep.Status, rep.Compatible)
+	}
+	if rep.CriticalBreaks < 1 || rep.UndeclaredAssumptions < 1 {
+		t.Fatalf("expected >=1 break and >=1 assumption, got breaks=%d assumptions=%d findings=%+v", rep.CriticalBreaks, rep.UndeclaredAssumptions, rep.Findings)
+	}
+
+	// 2. AnalyzeFlowCompatibility(nil) -> uncertain, Compatible=false.
+	nilRep := AnalyzeFlowCompatibility(nil)
+	if nilRep.Status != StatusUncertain || nilRep.Compatible {
+		t.Fatalf("nil flow Status=%q Compatible=%v, want uncertain/false", nilRep.Status, nilRep.Compatible)
+	}
+
+	// 3. Dangling endpoint / undeclared port -> uncertain, MissingEndpoints > 0.
+	danglingYAML := `spec: openflange.org/flow/v0.1
+id: dangling-edge-flow
+mode: declared
+systems:
+  prod:
+    kind: service
+    outputs:
+      out_ok:
+        kind: records
+  cons:
+    kind: service
+    inputs:
+      in_ok:
+        kind: records
+flows:
+  - id: missing-port
+    from: prod.outputs.nonexistent
+    to: cons.inputs.in_ok
+`
+	danglingFlow, err := ParseFlowFile("dangling.flow.yaml", []byte(danglingYAML))
+	if err != nil {
+		t.Fatalf("ParseFlowFile dangling: %v", err)
+	}
+	dRep := AnalyzeFlowCompatibility(danglingFlow)
+	if dRep.Status != StatusUncertain || dRep.Compatible || dRep.MissingEndpoints != 1 {
+		t.Fatalf("dangling Status=%q Compatible=%v MissingEndpoints=%d, want uncertain/false/1", dRep.Status, dRep.Compatible, dRep.MissingEndpoints)
+	}
+
+	// 4. CompareFlows detects deleted baseline node & severed edge as breaking diff.
+	baseTwoNode := `spec: openflange.org/flow/v0.1
+id: two-node
+mode: declared
+systems:
+  a:
+    kind: pipe
+    outputs:
+      ev:
+        kind: records
+  b:
+    kind: pipe
+    inputs:
+      ev:
+        kind: records
+flows:
+  - id: a-to-b
+    from: a.outputs.ev
+    to: b.inputs.ev
+`
+	propOneNode := `spec: openflange.org/flow/v0.1
+id: two-node
+mode: declared
+systems:
+  a:
+    kind: pipe
+    outputs:
+      ev:
+        kind: records
+flows: []
+`
+	bFlow, err := ParseFlowFile("base.flow.yaml", []byte(baseTwoNode))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pFlow, err := ParseFlowFile("prop.flow.yaml", []byte(propOneNode))
+	if err != nil {
+		t.Fatal(err)
+	}
+	delDiff := CompareFlows(bFlow, pFlow)
+	if !delDiff.HasBreakingDiff || delDiff.RemovedNodes != 1 || delDiff.RemovedEdges != 1 {
+		t.Fatalf("CompareFlows deleted node/edge HasBreakingDiff=%v RemovedNodes=%d RemovedEdges=%d", delDiff.HasBreakingDiff, delDiff.RemovedNodes, delDiff.RemovedEdges)
+	}
+
+	// 5. Sibling-port isolation in mergeContracts (no map alias mutation).
+	baseContract := SemanticContract{
+		Defaults: map[string]string{"tax": "standard"},
+		Fields:   map[string]FieldContract{"amount": {Units: "eur_cents"}},
+		Extra:    map[string]string{"region": "eu"},
+	}
+	portA := mergeContracts(baseContract, SemanticContract{
+		Defaults: map[string]string{"tax": "0%"},
+		Fields:   map[string]FieldContract{"amount": {Units: "usd_cents"}},
+		Extra:    map[string]string{"region": "us"},
+	})
+	if baseContract.Defaults["tax"] != "standard" || baseContract.Fields["amount"].Units != "eur_cents" || baseContract.Extra["region"] != "eu" {
+		t.Fatalf("mergeContracts mutated base contract maps: %+v", baseContract)
+	}
+	if portA.Fields["amount"].Units != "usd_cents" {
+		t.Fatalf("portA units = %q, want usd_cents", portA.Fields["amount"].Units)
+	}
+
+	// 6. Currency isolation (eur_cents != usd_cents) & unquantified streaming freshness vs 500ms -> uncertain.
+	currencyFreshnessYAML := `spec: openflange.org/flow/v0.1
+id: currency-freshness
+mode: declared
+nodes:
+  p:
+    pipe: p
+    outputs:
+      out:
+        guarantees:
+          units: eur_cents
+          freshness: streaming
+  c:
+    pipe: c
+    inputs:
+      in:
+        from: p.outputs.out
+        expectations:
+          units: usd_cents
+          freshness: max_lag:500ms
+`
+	cfFlow, err := ParseFlowFile("cf.flow.yaml", []byte(currencyFreshnessYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfRep := AnalyzeFlowCompatibility(cfFlow)
+	if cfRep.CriticalBreaks != 1 || cfRep.UncertainFindings != 1 || cfRep.Compatible {
+		t.Fatalf("currency/freshness breaks=%d uncertain=%d compatible=%v findings=%+v", cfRep.CriticalBreaks, cfRep.UncertainFindings, cfRep.Compatible, cfRep.Findings)
+	}
+
+	// 7. normalizeProvenance preserves observed.
+	if got := normalizeProvenance("observed"); got != ProvenanceObserved {
+		t.Fatalf("normalizeProvenance(observed) = %q, want %q", got, ProvenanceObserved)
 	}
 }

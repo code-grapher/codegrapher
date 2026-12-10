@@ -1,18 +1,26 @@
 spec: openflange.org/flow/v0.1
 id: daily-settlement-completeness
-provenance: declared
-nodes:
+mode: declared
+systems:
   settlement_window:
+    kind: pipe
     pipe: ./pipes/settlement-window
     outputs:
       batches:
         kind: records
         guarantees:
-          completeness: complete
+          completeness:
+            completeSnapshot: true
   payout_disburser:
+    kind: pipe
     pipe: ./pipes/payout-disburser
     inputs:
       batches:
-        from: settlement_window.outputs.batches
+        kind: records
         expectations:
-          completeness: complete
+          completeness:
+            completeSnapshot: true
+flows:
+  - id: batches-to-disburser
+    from: settlement_window.outputs.batches
+    to: payout_disburser.inputs.batches

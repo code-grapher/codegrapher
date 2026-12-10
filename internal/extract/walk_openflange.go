@@ -460,8 +460,7 @@ func (e *extractor) emitSemanticRefs(fromNodeID string, line int, meaningRefs, s
 }
 
 var (
-	openFlangeCommentPrefixRe = regexp.MustCompile(`^\s*(?://+|#+|--+|/\*+|\*+|%+)\s*(.*)$`)
-	openFlangeDirectiveRe     = regexp.MustCompile(`\bopenflange:(produces|consumes|transforms|implements)\s+([^\s,;)"'` + "`" + `]+)`)
+	openFlangeDirectiveRe = regexp.MustCompile(`\bopenflange:(produces|consumes|transforms|implements)\s+([^\s,;)"'` + "`" + `]+)`)
 )
 
 func shouldScanOpenFlangeDirectives(lang model.Language) bool {
@@ -525,23 +524,49 @@ func extractCommentSegment(line string, inBlock bool) (segment string, col int, 
 		}
 		return line, 0, true
 	}
-	if m := openFlangeCommentPrefixRe.FindStringSubmatchIndex(line); m != nil {
-		seg := line[m[2]:m[3]]
-		if strings.Contains(line[:m[2]], "/*") && !strings.Contains(seg, "*/") {
-			return seg, m[2], true
+	var quote byte
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' && quote != '`' {
+				escaped = true
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
 		}
-		return strings.TrimSuffix(seg, "*/"), m[2], false
-	}
-	// Inline `//` or `/*` comment after code (skip `://` URLs).
-	if i := strings.Index(line, "//"); i > 0 && line[i-1] != ':' {
-		return line[i+2:], i + 2, false
-	}
-	if i := strings.Index(line, "/*"); i >= 0 {
-		rest := line[i+2:]
-		if end := strings.Index(rest, "*/"); end >= 0 {
-			return rest[:end], i + 2, false
+		switch ch {
+		case '"', '`', '\'':
+			quote = ch
+		case '#':
+			// Only treat '#' as a line comment outside strings (e.g. Python/Shell/YAML),
+			// ignoring C preprocessor directives like '#include'.
+			if i == 0 || line[i-1] == ' ' || line[i-1] == '\t' {
+				return line[i+1:], i + 1, false
+			}
+		case '-':
+			if i+1 < len(line) && line[i+1] == '-' {
+				return line[i+2:], i + 2, false
+			}
+		case '/':
+			if i+1 < len(line) && line[i+1] == '/' {
+				return line[i+2:], i + 2, false
+			}
+			if i+1 < len(line) && line[i+1] == '*' {
+				rest := line[i+2:]
+				if end := strings.Index(rest, "*/"); end >= 0 {
+					return rest[:end], i + 2, false
+				}
+				return rest, i + 2, true
+			}
 		}
-		return rest, i + 2, true
 	}
 	return "", 0, false
 }

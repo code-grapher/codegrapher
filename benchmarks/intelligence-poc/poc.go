@@ -44,20 +44,22 @@ type MeasurementBoundaryDoc struct {
 // CodebaseBenchmark captures context compaction, retrieval latency, cache hits,
 // and dependency-aware invalidation over one real workspace codebase.
 type CodebaseBenchmark struct {
-	Name                 string                `json:"name"`
-	Path                 string                `json:"path"`
-	GitRevision          string                `json:"gitRevision"`
-	IndexedFiles         int                   `json:"indexedFiles"`
-	IndexedNodes         int                   `json:"indexedNodes"`
-	IndexedEdges         int                   `json:"indexedEdges"`
-	TotalRepoSourceBytes int64                 `json:"totalRepoSourceBytes"`
-	TotalRepoEstTokens   int64                 `json:"totalRepoEstTokens"`
-	IndexDurationMs      float64               `json:"indexDurationMs"`
-	Tasks                []TaskBenchmarkResult `json:"tasks"`
-	AvgCompactionRatio   float64               `json:"avgCompactionRatio"`
-	AvgTokenReductionPct float64               `json:"avgTokenReductionPct"`
-	WarmCacheHitRate     float64               `json:"warmCacheHitRate"`
-	InvalidationCheck    InvalidationResult    `json:"invalidationCheck"`
+	Name                    string                `json:"name"`
+	Path                    string                `json:"path"`
+	GitRevision             string                `json:"gitRevision"`
+	IndexedFiles            int                   `json:"indexedFiles"`
+	IndexedNodes            int                   `json:"indexedNodes"`
+	IndexedEdges            int                   `json:"indexedEdges"`
+	TotalRepoSourceBytes    int64                 `json:"totalRepoSourceBytes"`
+	TotalRepoEstTokens      int64                 `json:"totalRepoEstTokens"`
+	IndexDurationMs         float64               `json:"indexDurationMs"`
+	Tasks                   []TaskBenchmarkResult `json:"tasks"`
+	AvgCompactionRatio      float64               `json:"avgCompactionRatio"`
+	PooledCompactionRatio   float64               `json:"pooledCompactionRatio"`
+	AvgTokenReductionPct    float64               `json:"avgTokenReductionPct"`
+	PooledTokenReductionPct float64               `json:"pooledTokenReductionPct"`
+	WarmCacheHitRate        float64               `json:"warmCacheHitRate"`
+	InvalidationCheck       InvalidationResult    `json:"invalidationCheck"`
 }
 
 // RetrievalMetrics records latency and size for one retrieval mode.
@@ -119,7 +121,10 @@ type SemanticCaseResult struct {
 	ExpectedDimensions   []string `json:"expectedDimensions"`
 	ActualCriticalBreaks int      `json:"actualCriticalBreaks"`
 	ActualAssumptions    int      `json:"actualAssumptions"`
+	ActualUncertain      int      `json:"actualUncertain,omitempty"`
 	ActualDimensions     []string `json:"actualDimensions"`
+	UnexpectedFindings   int      `json:"unexpectedFindings,omitempty"`
+	UnexpectedDetails    []string `json:"unexpectedDetails,omitempty"`
 	ProposedHasBreakDiff bool     `json:"proposedHasBreakDiff"`
 	ProposedDiffFindings int      `json:"proposedDiffFindings"`
 	Verdict              string   `json:"verdict"` // TP | TN | FP | FN
@@ -129,19 +134,21 @@ type SemanticCaseResult struct {
 
 // SemanticImpactReport aggregates precision/recall over the 9 classes + controls.
 type SemanticImpactReport struct {
-	CorpusDir       string               `json:"corpusDir"`
-	TotalCases      int                  `json:"totalCases"`
-	PositiveCases   int                  `json:"positiveCases"`
-	NegativeControl int                  `json:"negativeControls"`
-	TruePositives   int                  `json:"truePositives"`
-	TrueNegatives   int                  `json:"trueNegatives"`
-	FalsePositives  int                  `json:"falsePositives"`
-	FalseNegatives  int                  `json:"falseNegatives"`
-	Precision       float64              `json:"precision"`
-	Recall          float64              `json:"recall"`
-	F1              float64              `json:"f1"`
-	FalsePositiveRt float64              `json:"falsePositiveRate"`
-	Cases           []SemanticCaseResult `json:"cases"`
+	CorpusDir              string               `json:"corpusDir"`
+	TotalCases             int                  `json:"totalCases"`
+	PositiveCases          int                  `json:"positiveCases"`
+	PositiveCriticalBreaks int                  `json:"positiveCriticalBreaks"`
+	PositiveWarnings       int                  `json:"positiveWarnings"`
+	NegativeControl        int                  `json:"negativeControls"`
+	TruePositives          int                  `json:"truePositives"`
+	TrueNegatives          int                  `json:"trueNegatives"`
+	FalsePositives         int                  `json:"falsePositives"`
+	FalseNegatives         int                  `json:"falseNegatives"`
+	Precision              float64              `json:"precision"`
+	Recall                 float64              `json:"recall"`
+	F1                     float64              `json:"f1"`
+	FalsePositiveRt        float64              `json:"falsePositiveRate"`
+	Cases                  []SemanticCaseResult `json:"cases"`
 }
 
 // CodebaseTarget configures one real workspace codebase benchmark.
@@ -281,23 +288,31 @@ func RunSemanticBenchmark(corpusDir string) (*SemanticImpactReport, error) {
 		diff := openflange.CompareFlows(baseFlow, propFlow)
 
 		dimSet := map[string]struct{}{}
+		expectedDimSet := map[string]struct{}{}
+		for _, d := range exp.ExpectedDimensions {
+			expectedDimSet[d] = struct{}{}
+		}
 		var actualDims []string
-		hasExpectedSeverity := false
+		matchedExpected := map[string]bool{}
+		var unexpectedDetails []string
 		for _, f := range compat.Findings {
 			if _, ok := dimSet[f.Dimension]; !ok {
 				dimSet[f.Dimension] = struct{}{}
 				actualDims = append(actualDims, f.Dimension)
 			}
-			if string(f.Severity) == exp.ExpectedSeverity {
-				hasExpectedSeverity = true
+			_, isExpectedDim := expectedDimSet[f.Dimension]
+			if !exp.IsNegativeControl && isExpectedDim && string(f.Severity) == exp.ExpectedSeverity {
+				matchedExpected[f.Dimension] = true
+			} else if f.Severity != openflange.SeverityInfo {
+				unexpectedDetails = append(unexpectedDetails, fmt.Sprintf("%s:%s (%s)", f.Severity, f.Dimension, f.Message))
 			}
 		}
 		sort.Strings(actualDims)
 
-		allExpectedDimsFound := true
+		allExpectedMatched := len(exp.ExpectedDimensions) > 0
 		for _, d := range exp.ExpectedDimensions {
-			if _, ok := dimSet[d]; !ok {
-				allExpectedDimsFound = false
+			if !matchedExpected[d] {
+				allExpectedMatched = false
 				break
 			}
 		}
@@ -307,7 +322,7 @@ func RunSemanticBenchmark(corpusDir string) (*SemanticImpactReport, error) {
 		var passed bool
 		if exp.IsNegativeControl {
 			rep.NegativeControl++
-			if compat.CriticalBreaks == 0 && compat.UndeclaredAssumptions == 0 && !diff.HasBreakingDiff {
+			if compat.Status == openflange.StatusCompatible && compat.CriticalBreaks == 0 && compat.UndeclaredAssumptions == 0 && compat.UncertainFindings == 0 && !diff.HasBreakingDiff && len(unexpectedDetails) == 0 {
 				verdict = "TN"
 				passed = true
 				rep.TrueNegatives++
@@ -318,11 +333,21 @@ func RunSemanticBenchmark(corpusDir string) (*SemanticImpactReport, error) {
 			}
 		} else {
 			rep.PositiveCases++
+			switch exp.ExpectedOutcome {
+			case "break":
+				rep.PositiveCriticalBreaks++
+			case "warning":
+				rep.PositiveWarnings++
+			}
 			hasIssue := compat.CriticalBreaks > 0 || compat.UndeclaredAssumptions > 0
-			if hasIssue && hasExpectedSeverity && allExpectedDimsFound {
+			if hasIssue && allExpectedMatched && len(unexpectedDetails) == 0 {
 				verdict = "TP"
 				passed = true
 				rep.TruePositives++
+			} else if len(unexpectedDetails) > 0 && !hasIssue {
+				verdict = "FP"
+				passed = false
+				rep.FalsePositives++
 			} else {
 				verdict = "FN"
 				passed = false
@@ -340,7 +365,10 @@ func RunSemanticBenchmark(corpusDir string) (*SemanticImpactReport, error) {
 			ExpectedDimensions:   exp.ExpectedDimensions,
 			ActualCriticalBreaks: compat.CriticalBreaks,
 			ActualAssumptions:    compat.UndeclaredAssumptions,
+			ActualUncertain:      compat.UncertainFindings,
 			ActualDimensions:     actualDims,
+			UnexpectedFindings:   len(unexpectedDetails),
+			UnexpectedDetails:    unexpectedDetails,
 			ProposedHasBreakDiff: diff.HasBreakingDiff,
 			ProposedDiffFindings: len(diff.Findings),
 			Verdict:              verdict,
@@ -610,6 +638,18 @@ func RunCodebaseBenchmark(tgt CodebaseTarget) (*CodebaseBenchmark, error) {
 		redSum += redPct
 	}
 
+	var rawTotalBytes, intelTotalBytes int64
+	for _, tr := range taskResults {
+		rawTotalBytes += int64(tr.RawTraversal.Bytes)
+		intelTotalBytes += int64(tr.IntelCold.Bytes)
+	}
+	pooledRatio := 1.0
+	pooledRedPct := 0.0
+	if intelTotalBytes > 0 && rawTotalBytes > 0 {
+		pooledRatio = float64(rawTotalBytes) / float64(intelTotalBytes)
+		pooledRedPct = (1.0 - float64(intelTotalBytes)/float64(rawTotalBytes)) * 100.0
+	}
+
 	// Dependency-aware cache invalidation proof on real files in tmpDir.
 	invCheck, err := verifyRealInvalidation(tmpDir, stores, tgt.Symbol1, tgt.Symbol2)
 	if err != nil {
@@ -617,20 +657,22 @@ func RunCodebaseBenchmark(tgt CodebaseTarget) (*CodebaseBenchmark, error) {
 	}
 
 	return &CodebaseBenchmark{
-		Name:                 tgt.Name,
-		Path:                 filepath.ToSlash(tgt.Path),
-		GitRevision:          gitRev(tgt.Path),
-		IndexedFiles:         len(files),
-		IndexedNodes:         totalNodes,
-		IndexedEdges:         totalEdges,
-		TotalRepoSourceBytes: totalBytes,
-		TotalRepoEstTokens:   int64(estTokens(int(totalBytes))),
-		IndexDurationMs:      idxMs,
-		Tasks:                taskResults,
-		AvgCompactionRatio:   ratioSum / float64(len(taskResults)),
-		AvgTokenReductionPct: redSum / float64(len(taskResults)),
-		WarmCacheHitRate:     float64(warmHits) / float64(len(taskResults)),
-		InvalidationCheck:    invCheck,
+		Name:                    tgt.Name,
+		Path:                    filepath.ToSlash(tgt.Path),
+		GitRevision:             gitRev(tgt.Path),
+		IndexedFiles:            len(files),
+		IndexedNodes:            totalNodes,
+		IndexedEdges:            totalEdges,
+		TotalRepoSourceBytes:    totalBytes,
+		TotalRepoEstTokens:      int64(estTokens(int(totalBytes))),
+		IndexDurationMs:         idxMs,
+		Tasks:                   taskResults,
+		AvgCompactionRatio:      ratioSum / float64(len(taskResults)),
+		PooledCompactionRatio:   pooledRatio,
+		AvgTokenReductionPct:    redSum / float64(len(taskResults)),
+		PooledTokenReductionPct: pooledRedPct,
+		WarmCacheHitRate:        float64(warmHits) / float64(len(taskResults)),
+		InvalidationCheck:       invCheck,
 	}, nil
 }
 
@@ -779,17 +821,18 @@ func WriteArtifacts(outDir string, rep *Report) error {
 // RenderMarkdownReport produces a reproducible Markdown summary from real measured data.
 func RenderMarkdownReport(rep *Report) string {
 	var b strings.Builder
-	b.WriteString("# CodeGrapher Intelligence & OpenFlange PoC Benchmark Report\n\n")
+	b.WriteString("# CodeGrapher Intelligence & OpenFlange Deterministic Benchmark Report\n\n")
+	b.WriteString("> **Scope Notice:** Deterministic Context Compaction & Synthetic Static-Contract Regression Suite — **NOT** live LLM multi-turn agent trials.\n\n")
 	fmt.Fprintf(&b, "- **Generated (UTC):** `%s`\n", rep.GeneratedAtUTC)
 	fmt.Fprintf(&b, "- **Go Version:** `%s` (`%s/%s`, `%d` CPUs)\n", rep.GoVersion, rep.GOOS, rep.GOARCH, rep.NumCPU)
 	b.WriteString("- **Token Estimation Method:** `chars / 4` (`(bytes + 3) / 4`)\n\n")
 
-	b.WriteString("## 1. Context Compaction & Retrieval Benchmark (Real Workspace Codebases)\n\n")
+	b.WriteString("## 1. Deterministic Context Compaction & Retrieval Benchmark (Real Workspace Codebases)\n\n")
 	for _, cb := range rep.Codebases {
-		fmt.Fprintf(&b, "### Codebase: `%s` (`%s`)\n\n", cb.Name, cb.GitRevision)
+		fmt.Fprintf(&b, "### Codebase: `%s` (commit `%s`)\n\n", cb.Name, cb.GitRevision)
 		fmt.Fprintf(&b, "- **Indexed:** %d files, %d nodes, %d edges in %.1f ms\n", cb.IndexedFiles, cb.IndexedNodes, cb.IndexedEdges, cb.IndexDurationMs)
 		fmt.Fprintf(&b, "- **Total Repo Source:** %d bytes (~%d est. tokens)\n", cb.TotalRepoSourceBytes, cb.TotalRepoEstTokens)
-		fmt.Fprintf(&b, "- **Average Compaction vs Raw Traversal:** **%.2fx** (%.1f%% token reduction)\n", cb.AvgCompactionRatio, cb.AvgTokenReductionPct)
+		fmt.Fprintf(&b, "- **Pooled Compaction vs Raw Traversal:** **%.2fx** (%.1f%% pooled byte/token reduction) | **Mean Per-Task Ratio:** %.2fx (%.1f%%)\n", cb.PooledCompactionRatio, cb.PooledTokenReductionPct, cb.AvgCompactionRatio, cb.AvgTokenReductionPct)
 		fmt.Fprintf(&b, "- **Warm Cache Hit Rate:** %.0f%%\n", cb.WarmCacheHitRate*100)
 		inv := cb.InvalidationCheck
 		fmt.Fprintf(&b, "- **Dependency-Aware Invalidation:** target `%s` (`%s`) mutated upstream `%s` -> invalidated=%v, digestChanged=%v, unrelated `%s` remainedHit=%v (accuracy: **%.0f%%**)\n\n",
@@ -810,8 +853,8 @@ func RenderMarkdownReport(rep *Report) string {
 	}
 
 	sb := rep.SemanticBenchmark
-	b.WriteString("## 2. 9-Class Semantic Impact & False-Positive Benchmark (`openflange.AnalyzeFlowCompatibility`)\n\n")
-	fmt.Fprintf(&b, "- **Corpus Suites:** %d total (%d semantic-incompatibility classes + %d benign negative controls)\n", sb.TotalCases, sb.PositiveCases, sb.NegativeControl)
+	b.WriteString("## 2. Synthetic 9-Class Static-Contract Regression Suite (`openflange.AnalyzeFlowCompatibility`)\n\n")
+	fmt.Fprintf(&b, "- **Corpus Suites:** %d total (%d positive cases: %d critical semantic breaks + %d undeclared-assumption warning; %d benign negative controls)\n", sb.TotalCases, sb.PositiveCases, sb.PositiveCriticalBreaks, sb.PositiveWarnings, sb.NegativeControl)
 	fmt.Fprintf(&b, "- **Confusion Matrix:** TP=%d, TN=%d, FP=%d, FN=%d\n", sb.TruePositives, sb.TrueNegatives, sb.FalsePositives, sb.FalseNegatives)
 	fmt.Fprintf(&b, "- **Precision:** **%.2f%%** | **Recall:** **%.2f%%** | **F1:** **%.2f%%** | **False Positive Rate:** **%.2f%%**\n\n",
 		sb.Precision*100, sb.Recall*100, sb.F1*100, sb.FalsePositiveRt*100)

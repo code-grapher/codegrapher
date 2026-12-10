@@ -110,3 +110,85 @@ func findNamedNode(t *testing.T, s *store.Store, name string) model.Node {
 	}
 	return nodes[0]
 }
+
+func TestAmbiguousOpenFlangeReferenceLeftUnresolved(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Initialize(filepath.Join(dir, store.DatabaseFilename))
+	if err != nil {
+		t.Fatalf("store init: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	pipeA := `---
+spec: openflange.org/pipe/v0.1
+id: pipe-alpha
+version: 0.1.0
+outputs:
+  events:
+    kind: records
+implementation:
+  type: expression
+  language: starlark
+  expression: record
+---
+Implements [OpenFlange](https://openflange.org/).
+`
+	pipeB := `---
+spec: openflange.org/pipe/v0.1
+id: pipe-beta
+version: 0.1.0
+outputs:
+  events:
+    kind: records
+implementation:
+  type: expression
+  language: starlark
+  expression: record
+---
+Implements [OpenFlange](https://openflange.org/).
+`
+	goSrc := `package svc
+
+// openflange:produces events
+func AmbiguousProducer() {}
+
+// openflange:produces pipe-alpha.outputs.events
+func ExactProducer() {}
+`
+	for _, it := range []struct {
+		p, body string
+		lang    model.Language
+	}{
+		{"pipes/alpha/OPENFLANGE.md", pipeA, model.LangOpenFlange},
+		{"pipes/beta/OPENFLANGE.md", pipeB, model.LangOpenFlange},
+		{"svc/producers.go", goSrc, model.LangGo},
+	} {
+		res, err := extract.ExtractFile(it.p, []byte(it.body), it.lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertNodes(res.Nodes); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertEdges(res.Edges); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertUnresolvedRefs(res.UnresolvedReferences); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := resolve.Resolve(s, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	ambigNode := findNamedNode(t, s, "AmbiguousProducer")
+	exactNode := findNamedNode(t, s, "ExactProducer")
+	edgesAmbig, _ := s.GetOutgoingEdges(ambigNode.ID, []model.EdgeKind{model.EdgeProduces}, "")
+	if len(edgesAmbig) != 0 {
+		t.Fatalf("ambiguous bare ref should stay unresolved, got edges: %+v", edgesAmbig)
+	}
+	edgesExact, _ := s.GetOutgoingEdges(exactNode.ID, []model.EdgeKind{model.EdgeProduces}, "")
+	if len(edgesExact) != 1 {
+		t.Fatalf("qualified ref expected 1 produces edge, got %+v", edgesExact)
+	}
+}

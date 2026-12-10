@@ -152,3 +152,29 @@ type BillingPipe struct{}
 		t.Errorf("implements ref = %q, want billing-pipe", got[model.EdgeImplements])
 	}
 }
+
+func TestScanOpenFlangeDirectivesIgnoresStringLiterals(t *testing.T) {
+	goCode := []byte(`package billing
+
+func Example() string {
+	_ = "https://example.com // openflange:produces fake-pipe"
+	_ = ` + "`/* openflange:consumes fake-port */`" + `
+	_ = '//'
+	_ = "inline /* openflange:implements not-a-comment */"
+	return "ok" // openflange:produces real-pipe.outputs.events
+}
+`)
+	res, err := ExtractFile("billing/strings.go", goCode, model.LangGo)
+	if err != nil {
+		t.Fatalf("ExtractFile: %v", err)
+	}
+	var found []string
+	for _, r := range res.UnresolvedReferences {
+		if slices.Contains(r.Candidates, "openflange") {
+			found = append(found, r.ReferenceName)
+		}
+	}
+	if len(found) != 1 || found[0] != "real-pipe.outputs.events" {
+		t.Fatalf("expected only real comment directive real-pipe.outputs.events, got %v", found)
+	}
+}

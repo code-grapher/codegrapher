@@ -1,18 +1,27 @@
 spec: openflange.org/flow/v0.1
 id: window-attribution-timing
-provenance: proposed
-nodes:
+mode: proposed
+baseline: ./baseline.flow.yaml
+systems:
   click_stream:
+    kind: pipe
     pipe: ./pipes/click-stream
     outputs:
       clicks:
         kind: records
         guarantees:
-          timing: processing_time
+          freshness:
+            timeBasis: processing-time
   daily_rollup:
+    kind: pipe
     pipe: ./pipes/daily-rollup
     inputs:
       clicks:
-        from: click_stream.outputs.clicks
+        kind: records
         expectations:
-          timing: event_time
+          freshness:
+            timeBasis: event-time
+flows:
+  - id: clicks-to-rollup
+    from: click_stream.outputs.clicks
+    to: daily_rollup.inputs.clicks

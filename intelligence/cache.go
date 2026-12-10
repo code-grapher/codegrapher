@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -14,6 +16,7 @@ import (
 type CachedEntry struct {
 	Key              string            `json:"key"`
 	Operation        string            `json:"operation"`
+	SnapshotDigest   string            `json:"snapshotDigest,omitempty"`
 	FreshnessDigest  string            `json:"freshnessDigest"`
 	CompilerVersion  string            `json:"compilerVersion"`
 	DependencyHashes map[string]string `json:"dependencyHashes"`
@@ -156,24 +159,37 @@ func (m *MemoryCache) LoadFile(path string) error {
 	return nil
 }
 
-// FileCache stores each intelligence node as an individual JSON file in dir.
+const (
+	fileCacheSubdir = ".codegrapher-cache"
+	fileCachePrefix = "cg-intel-"
+	fileCacheSuffix = ".cgcache.json"
+)
+
+// FileCache stores each intelligence node as an individual JSON file in a
+// dedicated cache-owned subdirectory so Clear never touches user files.
 type FileCache struct {
-	mu    sync.RWMutex
-	dir   string
-	stats CacheStats
+	mu       sync.RWMutex
+	dir      string
+	cacheDir string
+	stats    CacheStats
 }
 
 // NewFileCache creates a JSON artifact cache rooted at dir.
 func NewFileCache(dir string) (*FileCache, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	cacheDir := filepath.Join(dir, fileCacheSubdir)
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		return nil, err
 	}
-	return &FileCache{dir: dir}, nil
+	return &FileCache{dir: dir, cacheDir: cacheDir}, nil
+}
+
+func isOwnedCacheFileName(name string) bool {
+	return strings.HasPrefix(name, fileCachePrefix) && strings.HasSuffix(name, fileCacheSuffix)
 }
 
 func (f *FileCache) entryPath(key string) string {
 	sum := sha256.Sum256([]byte(key))
-	return filepath.Join(f.dir, hex.EncodeToString(sum[:16])+".json")
+	return filepath.Join(f.cacheDir, fileCachePrefix+hex.EncodeToString(sum[:16])+fileCacheSuffix)
 }
 
 func (f *FileCache) Get(key string) (*CachedEntry, bool) {
@@ -193,6 +209,9 @@ func (f *FileCache) Get(key string) (*CachedEntry, bool) {
 func (f *FileCache) Put(key string, entry *CachedEntry) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := os.MkdirAll(f.cacheDir, 0o755); err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(entry, "", "  ")
 	if err != nil {
 		return err
@@ -232,11 +251,11 @@ func (f *FileCache) Stats() CacheStats {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	s := f.stats
-	entries, err := os.ReadDir(f.dir)
+	entries, err := os.ReadDir(f.cacheDir)
 	if err == nil {
 		count := 0
 		for _, e := range entries {
-			if !e.IsDir() && filepath.Ext(e.Name()) == ".json" {
+			if !e.IsDir() && isOwnedCacheFileName(e.Name()) {
 				count++
 			}
 		}
@@ -248,22 +267,33 @@ func (f *FileCache) Stats() CacheStats {
 func (f *FileCache) Clear() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	entries, err := os.ReadDir(f.dir)
+	entries, err := os.ReadDir(f.cacheDir)
 	if err != nil {
+		if os.IsNotExist(err) {
+			f.stats = CacheStats{}
+			return nil
+		}
 		return err
 	}
+	var errs []error
 	for _, e := range entries {
-		if !e.IsDir() && filepath.Ext(e.Name()) == ".json" {
-			_ = os.Remove(filepath.Join(f.dir, e.Name()))
+		if !e.IsDir() && isOwnedCacheFileName(e.Name()) {
+			if remErr := os.Remove(filepath.Join(f.cacheDir, e.Name())); remErr != nil && !os.IsNotExist(remErr) {
+				errs = append(errs, remErr)
+			}
 		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
 	}
 	f.stats = CacheStats{}
 	return nil
 }
 
 // computeFreshnessDigest hashes compiler version, operation identity, scope,
-// target identifier, and sorted dependency file hashes into one SHA-256 digest.
-func computeFreshnessDigest(operation, target string, scope SharingScope, depHashes map[string]string, depNodeIDs []string) string {
+// store/env snapshot digest, target identifier, and sorted dependency file hashes
+// into one SHA-256 digest.
+func computeFreshnessDigest(operation, target string, scope SharingScope, snapshotDigest string, depHashes map[string]string, depNodeIDs []string) string {
 	h := sha256.New()
 	h.Write([]byte(CompilerVersion))
 	h.Write([]byte{0})
@@ -272,6 +302,8 @@ func computeFreshnessDigest(operation, target string, scope SharingScope, depHas
 	h.Write([]byte(target))
 	h.Write([]byte{0})
 	h.Write([]byte(scope))
+	h.Write([]byte{0})
+	h.Write([]byte(snapshotDigest))
 	h.Write([]byte{0})
 
 	files := make([]string, 0, len(depHashes))

@@ -1,37 +1,60 @@
 spec: openflange.org/flow/v0.1
 id: neg-metadata-only
-provenance: proposed
-nodes:
+mode: proposed
+baseline: ./baseline.flow.yaml
+systems:
   producer:
+    kind: pipe
     pipe: ./pipes/producer-v2
-    description: Rewritten in Go for 2x throughput preserving every semantic contract
+    description: Rewritten in Go for higher throughput preserving every semantic contract
     outputs:
       events:
         kind: records
         guarantees:
-          cardinality: one-to-one
-          completeness: complete
-          zero_value_handling: preserve
-          ordering: asc
-          units: cents
-          rounding: half_up
-          timing: event_time
-          interpretation: net
-          defaults:
+          cardinality:
+            relation: one-to-one
+          completeness:
+            includeZeroValues: true
+            completeSnapshot: true
+          ordering:
+            ordered: true
+            orderBy: ["+seq"]
+          units:
+            fields:
+              amount: eur_cents
+          precision:
+            roundingMode: half-up
+          freshness:
+            timeBasis: event-time
+          x-interpretation: net
+          x-defaults:
             tax_rate: standard
   consumer:
+    kind: pipe
     pipe: ./pipes/consumer
     inputs:
       events:
-        from: producer.outputs.events
+        kind: records
         expectations:
-          cardinality: one-to-one
-          completeness: complete
-          zero_value_handling: preserve
-          ordering: asc
-          units: cents
-          rounding: half_up
-          timing: event_time
-          interpretation: net
-          defaults:
+          cardinality:
+            relation: one-to-one
+          completeness:
+            includeZeroValues: true
+            completeSnapshot: true
+          ordering:
+            ordered: true
+            orderBy: ["+seq"]
+          units:
+            fields:
+              amount: eur_cents
+          precision:
+            roundingMode: half-up
+          freshness:
+            timeBasis: event-time
+          x-interpretation: net
+          x-defaults:
             tax_rate: standard
+flows:
+  - id: producer-to-consumer
+    from: producer.outputs.events
+    to: consumer.inputs.events

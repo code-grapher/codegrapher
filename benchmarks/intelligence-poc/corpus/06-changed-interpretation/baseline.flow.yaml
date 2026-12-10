@@ -1,26 +1,36 @@
 spec: openflange.org/flow/v0.1
 id: revenue-interpretation
-provenance: declared
-nodes:
+mode: declared
+systems:
   sales_export:
+    kind: pipe
     pipe: ./pipes/sales-export
     outputs:
       revenue:
         kind: records
+        meanings:
+          - ref: meaning://github.com/acme/finance/net-revenue
+            field: total
         guarantees:
-          interpretation: net
-          fields:
-            total:
-              interpretation: net
-              units: cents
+          x-interpretation: net
+          units:
+            fields:
+              total: eur_cents
   royalty_splitter:
+    kind: pipe
     pipe: ./pipes/royalty-splitter
     inputs:
       revenue:
-        from: sales_export.outputs.revenue
+        kind: records
+        meanings:
+          - ref: meaning://github.com/acme/finance/net-revenue
+            field: total
         expectations:
-          interpretation: net
-          fields:
-            total:
-              interpretation: net
-              units: cents
+          x-interpretation: net
+          units:
+            fields:
+              total: eur_cents
+flows:
+  - id: revenue-to-royalty
+    from: sales_export.outputs.revenue
+    to: royalty_splitter.inputs.revenue

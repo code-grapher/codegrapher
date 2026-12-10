@@ -369,3 +369,131 @@ func EmitPayout() {}
 		t.Errorf("expected >= 2 level-3 contractual breaks (units + rounding), got %+v", imp.Levels.Contractual)
 	}
 }
+
+func TestWave3CacheIsolationSnapshotFreshnessAndHomonyms(t *testing.T) {
+	// 1. FileCache.Clear preserves unrelated JSON files in cache root dir.
+	dir, s := buildTestGraph(t)
+	cacheRoot := t.TempDir()
+	sentinelPath := filepath.Join(cacheRoot, "package.json")
+	if err := os.WriteFile(sentinelPath, []byte(`{"name":"preserve-me"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fc, err := NewFileCache(cacheRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewCompiler(s, WithProjectRoot(dir), WithCache(fc))
+	if _, err := c.GetSymbolBrief("ComputeTotal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := fc.Clear(); err != nil {
+		t.Fatalf("FileCache.Clear: %v", err)
+	}
+	if _, err := os.Stat(sentinelPath); err != nil {
+		t.Fatalf("FileCache.Clear deleted unrelated package.json: %v", err)
+	}
+
+	// 2. Build tag change invalidates cached brief over shared FileCache.
+	c1 := NewCompiler(s, WithProjectRoot(dir), WithCache(fc), WithBuildTags("prod"))
+	bProd, err := c1.GetSymbolBrief("ComputeTotal")
+	if err != nil || bProd.Node.CacheHit {
+		t.Fatalf("expected cold miss for prod tags, err=%v", err)
+	}
+	c2 := NewCompiler(s, WithProjectRoot(dir), WithCache(fc), WithBuildTags("debug"))
+	bDebug, err := c2.GetSymbolBrief("ComputeTotal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bDebug.Node.CacheHit || bDebug.Node.SnapshotDigest == bProd.Node.SnapshotDigest {
+		t.Fatalf("build tag change must invalidate cache and alter SnapshotDigest")
+	}
+
+	// 3. Adding a new caller in a newly indexed file invalidates SnapshotDigest.
+	newCaller := `package billing
+func NewCaller() int { return ComputeTotal(5) }
+`
+	newRel := "billing/new_caller.go"
+	if err := os.WriteFile(filepath.Join(dir, "billing", "new_caller.go"), []byte(newCaller), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := extract.ExtractFile(newRel, []byte(newCaller), model.LangGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.UpsertFile(model.FileRecord{Path: newRel, ContentHash: "h:new_caller", Language: model.LangGo, Size: int64(len(newCaller))})
+	_ = s.InsertNodes(res.Nodes)
+	_ = s.InsertEdges(res.Edges)
+	_ = s.InsertUnresolvedRefs(res.UnresolvedReferences)
+	_, _ = resolve.Resolve(s, dir)
+
+	bAfterCaller, err := c2.GetSymbolBrief("ComputeTotal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bAfterCaller.Node.CacheHit {
+		t.Fatal("adding indexed caller file MUST invalidate GetSymbolBrief cache")
+	}
+
+	// 4. Deleting dependency file on disk MUST invalidate cache (no fallback to stale store hash).
+	if err := os.Remove(filepath.Join(dir, "billing", "round.go")); err != nil {
+		t.Fatal(err)
+	}
+	bAfterDelete, err := c2.GetSymbolBrief("ComputeTotal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bAfterDelete.Node.CacheHit {
+		t.Fatal("deleting dependency file on disk MUST invalidate cache")
+	}
+
+	// 5. GetTaskContext resolves homonymous symbols by exact node ID (no collision).
+	dir2 := t.TempDir()
+	s2, err := store.Initialize(filepath.Join(dir2, store.DatabaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	for _, item := range []struct {
+		rel  string
+		body string
+	}{
+		{"alpha/work.go", "package alpha\n\nfunc SharedProcessTask() int { return 1 }\n"},
+		{"beta/work.go", "package beta\n\nfunc SharedProcessTask() int { return 2 }\n"},
+	} {
+		full := filepath.Join(dir2, filepath.FromSlash(item.rel))
+		_ = os.MkdirAll(filepath.Dir(full), 0o755)
+		_ = os.WriteFile(full, []byte(item.body), 0o644)
+		r, err := extract.ExtractFile(item.rel, []byte(item.body), model.LangGo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = s2.UpsertFile(model.FileRecord{Path: item.rel, ContentHash: "h:" + item.rel, Language: model.LangGo, Size: int64(len(item.body))})
+		_ = s2.InsertNodes(r.Nodes)
+		_ = s2.InsertEdges(r.Edges)
+	}
+	cHom := NewCompiler(s2, WithProjectRoot(dir2))
+	tc, err := cHom.GetTaskContext("SharedProcessTask", 8000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seenIDs := map[string]bool{}
+	for _, sb := range tc.SelectedSymbols {
+		seenIDs[sb.Symbol.ID] = true
+	}
+	if len(seenIDs) < 2 {
+		t.Fatalf("expected 2 distinct homonymous symbol briefs in GetTaskContext, got %d (%+v)", len(seenIDs), seenIDs)
+	}
+
+	// 6. GetChangeImpact surfaces broken OpenFlange YAML cleanly instead of ignoring errors.
+	brokenYAML := "spec: openflange.org/flow/v0.1\nbad: [unclosed\n"
+	if err := os.WriteFile(filepath.Join(dir, "flows", "billing.flow.yaml"), []byte(brokenYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	impBroken, err := c2.GetChangeImpact("ComputeTotal", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(impBroken.Levels.Contractual) == 0 || len(impBroken.Node.UncertaintyNotes) < 2 {
+		t.Fatalf("expected broken OpenFlange flow parse error to surface in Contractual/UncertaintyNotes, got %+v / %v", impBroken.Levels.Contractual, impBroken.Node.UncertaintyNotes)
+	}
+}
