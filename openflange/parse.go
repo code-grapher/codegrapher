@@ -344,10 +344,28 @@ type FlowEdge struct {
 	Meanings      SemanticRefList        `yaml:"meanings,omitempty" json:"-"`
 	SpecsCore     StringOrSlice          `yaml:"specscore,omitempty" json:"specscore,omitempty"`
 	SpecRef       string                 `yaml:"specRef,omitempty" json:"specRef,omitempty"`
+	UnknownKeys   []string               `yaml:"-" json:"unknownKeys,omitempty"`
 	Line          int                    `yaml:"-" json:"line,omitempty"`
 }
 
-// UnmarshalYAML normalizes scalar or object provenance on FlowEdge.
+func isKnownFlowEdgeKey(key string) bool {
+	if strings.HasPrefix(key, "x-") {
+		return true
+	}
+	switch key {
+	case "id", "title", "description", "from", "to",
+		"from_node", "from_port", "to_node", "to_port",
+		"mode", "channel", "mediaType",
+		"guarantees", "expectations", "assumptions",
+		"compatibility", "verification", "provenance",
+		"meaning", "meanings", "specscore", "specRef":
+		return true
+	default:
+		return false
+	}
+}
+
+// UnmarshalYAML normalizes scalar or object provenance on FlowEdge and captures unknown keys.
 func (e *FlowEdge) UnmarshalYAML(value *yaml.Node) error {
 	type rawFlowEdge FlowEdge
 	var tmp rawFlowEdge
@@ -355,6 +373,14 @@ func (e *FlowEdge) UnmarshalYAML(value *yaml.Node) error {
 		return err
 	}
 	*e = FlowEdge(tmp)
+	if value.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			key := strings.TrimSpace(value.Content[i].Value)
+			if key != "" && !isKnownFlowEdgeKey(key) {
+				e.UnknownKeys = appendUniqueRef(e.UnknownKeys, key)
+			}
+		}
+	}
 	e.Provenance = provenanceFromNode(e.Mode, &e.ProvenanceRaw)
 	e.Line = value.Line
 	return nil
@@ -1603,6 +1629,9 @@ func normalizeFlowDocument(flow *FlowDocument, path string, lines map[string]int
 			}
 			if existing.SpecRef == "" && e.SpecRef != "" {
 				existing.SpecRef = e.SpecRef
+			}
+			for _, uk := range e.UnknownKeys {
+				existing.UnknownKeys = appendUniqueRef(existing.UnknownKeys, uk)
 			}
 			resolved[idx] = existing
 			return

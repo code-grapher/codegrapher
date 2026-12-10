@@ -264,6 +264,23 @@ func AnalyzeFlowCompatibility(flow *FlowDocument) *CompatibilityReport {
 
 		edgeFindings = append(edgeFindings, compareContractPair(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, guarantees, expectations)...)
 		edgeFindings = append(edgeFindings, compareFieldMeanings(edgeLabel, edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort, prodProv, consProv, edgeProv, prodPort, consPort, guarantees, expectations, len(edgeFindings))...)
+		for i, uk := range edge.UnknownKeys {
+			edgeFindings = append(edgeFindings, CompatibilityFinding{
+				ID:                 fmt.Sprintf("%s:unknown_edge_key.%s#%d", edgeLabel, uk, len(edgeFindings)+i+1),
+				Severity:           SeverityUncertain,
+				Edge:               edgeLabel,
+				ProducerNode:       edge.FromNode,
+				ProducerPort:       edge.FromPort,
+				ConsumerNode:       edge.ToNode,
+				ConsumerPort:       edge.ToPort,
+				Dimension:          "unknown_edge_key",
+				ProducerValue:      uk,
+				Provenance:         edgeProv,
+				ProducerProvenance: prodProv,
+				ConsumerProvenance: consProv,
+				Message:            fmt.Sprintf("unrecognized flow edge key %q on %s cannot be verified statically", uk, edgeLabel),
+			})
+		}
 
 		if len(edgeFindings) == 0 {
 			report.CompatibleEdges++

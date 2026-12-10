@@ -950,3 +950,70 @@ flows:
 		t.Fatalf("expected edge_contract critical break when edge guarantee contradicts producer idempotencyKey, got %+v", idemGuarRep.Findings)
 	}
 }
+
+// N2 (intentional schema-negative fixtures): unknown keys on a flow edge (e.g. legacy contractTerms or typo expectation)
+// must produce StatusUncertain rather than silent compatible.
+func TestCompat_FlowEdgeUnknownKeysYieldUncertain(t *testing.T) {
+	legacyContractTermsYAML := `spec: openflange.org/flow/v0.1
+id: edge-legacy-contract-terms
+mode: declared
+systems:
+  producer:
+    kind: pipe
+    outputs:
+      events:
+        guarantees:
+          timing:
+            maxLatencyMs: 5000
+  consumer:
+    kind: pipe
+    inputs:
+      events: {}
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
+    contractTerms:
+      timing:
+        slaLatencyMs: 100
+`
+	ctFlow, err := ParseFlowFile("edge-unknown-ct.flow.yaml", []byte(legacyContractTermsYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctRep := AnalyzeFlowCompatibility(ctFlow)
+	if ctRep.Compatible || ctRep.Status != StatusUncertain || !hasFinding(ctRep, SeverityUncertain, "unknown_edge_key") {
+		t.Fatalf("expected StatusUncertain with unknown_edge_key finding for flows[].contractTerms, got status=%q compatible=%v findings=%+v",
+			ctRep.Status, ctRep.Compatible, ctRep.Findings)
+	}
+
+	typoExpectationYAML := `spec: openflange.org/flow/v0.1
+id: edge-typo-expectation
+mode: declared
+systems:
+  producer:
+    kind: pipe
+    outputs:
+      events: {}
+  consumer:
+    kind: pipe
+    inputs:
+      events: {}
+flows:
+  - id: p-to-c
+    from: producer.outputs.events
+    to: consumer.inputs.events
+    expectation:
+      completeness:
+        includeZeroValues: true
+`
+	typoFlow, err := ParseFlowFile("edge-unknown-typo.flow.yaml", []byte(typoExpectationYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	typoRep := AnalyzeFlowCompatibility(typoFlow)
+	if typoRep.Compatible || typoRep.Status != StatusUncertain || !hasFinding(typoRep, SeverityUncertain, "unknown_edge_key") {
+		t.Fatalf("expected StatusUncertain with unknown_edge_key finding for flows[].expectation typo, got status=%q compatible=%v findings=%+v",
+			typoRep.Status, typoRep.Compatible, typoRep.Findings)
+	}
+}
