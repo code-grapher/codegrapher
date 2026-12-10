@@ -1027,10 +1027,12 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 	}
 	finalizeNodeSize(node, impact)
 	entry := c.buildCachedEntry(cacheKey, "GetChangeImpact", node, impact)
-	if !indexStale && entry != nil {
+	cachedPut := false
+	if !indexStale && !hasUnverifiedPins(pinVerifications) && entry != nil {
 		_ = c.cache.Put(cacheKey, entry)
+		cachedPut = true
 	}
-	c.finishObservation(&obs, cacheKey, entry, true)
+	c.finishObservation(&obs, cacheKey, entry, cachedPut)
 	return impact, nil
 }
 

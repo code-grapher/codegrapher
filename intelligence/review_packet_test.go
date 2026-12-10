@@ -338,6 +338,11 @@ concepts:
 	if len(pkt.UnknownsAndGaps.RecommendedNextSteps) == 0 || !strings.Contains(pkt.UnknownsAndGaps.RecommendedNextSteps[0], "specscore rehearse run --compare") {
 		t.Errorf("expected specscore rehearse run --compare recommendation, got %v", pkt.UnknownsAndGaps.RecommendedNextSteps)
 	}
+	for _, step := range pkt.UnknownsAndGaps.RecommendedNextSteps {
+		if strings.Contains(step, "--affected ") && !strings.Contains(step, "--affected impact.json") {
+			t.Errorf("B2 contract violation: --affected must take JSON impact file, got step %q", step)
+		}
+	}
 	md := intelligence.FormatReviewPacketMarkdown(pkt)
 	for _, heading := range []string{"## 1.", "## 2.", "## 3.", "## 4."} {
 		if !strings.Contains(md, heading) {
@@ -345,13 +350,30 @@ concepts:
 		}
 	}
 
-	// Warm CCICache hit when nothing changed.
-	pktWarm, err := comp.GetReviewPacket(baseSHA, headSHA, intelligence.ReviewPacketOptions{})
+	// B4f: packet with pin_mismatch must NOT be cached across repeated calls.
+	pktMismatchRepeat, err := comp.GetReviewPacket(baseSHA, headSHA, intelligence.ReviewPacketOptions{})
+	if err != nil {
+		t.Fatalf("mismatch repeat GetReviewPacket: %v", err)
+	}
+	if pktMismatchRepeat.Node.CacheHit {
+		t.Errorf("expected B4f guard to skip caching when federation pins are unverified/mismatch")
+	}
+
+	// Unfederated local compiler (zero unverified pins) -> cold miss then warm CCICache hit.
+	compLocal := intelligence.NewMultiStoreCompiler(
+		idx.Stores(),
+		intelligence.WithProjectRoot(repoDir),
+		intelligence.WithCache(cciCache),
+	)
+	if _, err := compLocal.GetReviewPacket(baseSHA, headSHA, intelligence.ReviewPacketOptions{}); err != nil {
+		t.Fatalf("local cold GetReviewPacket: %v", err)
+	}
+	pktWarm, err := compLocal.GetReviewPacket(baseSHA, headSHA, intelligence.ReviewPacketOptions{})
 	if err != nil {
 		t.Fatalf("warm GetReviewPacket: %v", err)
 	}
 	if !pktWarm.Node.CacheHit {
-		t.Errorf("expected CCICache hit on repeated identical GetReviewPacket")
+		t.Errorf("expected CCICache hit on repeated identical GetReviewPacket without unverified pins")
 	}
 
 	// 2. Write stale latest.json (old SHA) -> invalidates cache and reports "stale".

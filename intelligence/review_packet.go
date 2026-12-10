@@ -772,7 +772,7 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 		coverageBoundaries = appendUniqueString(coverageBoundaries, "Disk content differs from CodeGraph index for one or more dependency files; run `codegrapher sync` before relying on static graph edges.")
 	}
 
-	nextSteps := buildRecommendedNextSteps(baseRef, headRef, indexStale, rehearseSummary, pinVerifications, unapprovedAI)
+	nextSteps := buildRecommendedNextSteps(baseRef, headRef, indexStale, impactTargets, rehearseSummary, pinVerifications, unapprovedAI)
 
 	snap := c.computeSnapshotDigest()
 	digest := computeFreshnessDigest("GetReviewPacket", cacheKey, snap, depHashes, depNodeIDs)
@@ -847,10 +847,12 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 
 	finalizeNodeSize(node, pkt)
 	entry := c.buildCachedEntry(cacheKey, "GetReviewPacket", node, pkt)
-	if !indexStale && entry != nil {
+	cachedPut := false
+	if !indexStale && !hasUnverifiedPins(pinVerifications) && entry != nil {
 		_ = c.cache.Put(cacheKey, entry)
+		cachedPut = true
 	}
-	c.finishObservation(&obs, cacheKey, entry, true)
+	c.finishObservation(&obs, cacheKey, entry, cachedPut)
 	return pkt, nil
 }
 
@@ -1492,6 +1494,15 @@ func evaluateRehearseStatus(
 	return summary, unapprovedAI
 }
 
+func hasUnverifiedPins(pins []federation.PinStatus) bool {
+	for _, p := range pins {
+		if p.Status != "" && p.Status != federation.StatusVerified {
+			return true
+		}
+	}
+	return false
+}
+
 func isUnapprovedEvidence(evidenceClass, evidenceAuthority string) bool {
 	if evidenceClass == "ai_inferred" {
 		return true
@@ -1502,6 +1513,7 @@ func isUnapprovedEvidence(evidenceClass, evidenceAuthority string) bool {
 func buildRecommendedNextSteps(
 	baseRef, headRef string,
 	indexStale bool,
+	impactTargets []string,
 	rehearse ReviewRehearseSummary,
 	pins []federation.PinStatus,
 	unapprovedAI []string,
@@ -1510,15 +1522,18 @@ func buildRecommendedNextSteps(
 	if indexStale {
 		steps = append(steps, "codegrapher sync")
 	}
+	targetHint := "<target>"
+	if len(impactTargets) > 0 && strings.TrimSpace(impactTargets[0]) != "" {
+		targetHint = strings.TrimSpace(impactTargets[0])
+	}
 	if len(rehearse.MatchedScenarios) > 0 {
 		var files []string
 		for _, ms := range rehearse.MatchedScenarios {
 			files = append(files, ms.File)
 		}
-		steps = append(steps, fmt.Sprintf("specscore rehearse run --compare %s..%s --affected %s", baseRef, headRef, strings.Join(files, " ")))
-	} else {
-		steps = append(steps, fmt.Sprintf("specscore rehearse run --compare %s..%s --affected", baseRef, headRef))
+		steps = append(steps, fmt.Sprintf("specscore rehearse run --compare %s..%s %s", baseRef, headRef, strings.Join(files, " ")))
 	}
+	steps = append(steps, fmt.Sprintf("codegrapher intel impact %s --format json > impact.json && specscore rehearse run --compare %s..%s --affected impact.json", targetHint, baseRef, headRef))
 	if len(rehearse.DiscoveredFiles) == 0 || len(rehearse.MatchedScenarios) == 0 {
 		steps = append(steps, "specscore rehearse new <feature-slug>#ac:<ac-slug>")
 	}
