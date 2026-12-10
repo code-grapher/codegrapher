@@ -39,6 +39,10 @@ Intelligence nodes MUST be compiled lazily on demand and keyed by a dependency-a
 
 The context compiler MUST provide deterministic progressive retrieval operations over a `store.Store` (and multi-scope stores): `GetSymbolBrief`, `GetComponentBrief`, `GetArchitectureBrief`, `GetChangeImpact`, `GetTaskContext`, and `ExpandContextNode`. Initial briefs MUST emit compact summaries and `ExpandableIDs` for progressive drill-down rather than dumping full file contents by default.
 
+These operations MUST also be exposed through:
+- **CLI (`codegrapher intel`, alias `intelligence`)**: `symbol`, `component`, `architecture`, `impact` (`--depth`), `task` (`--budget`), `expand`, and `cache stats` / `cache clear`, supporting `--path`, `--cache-dir` (or `CODEGRAPH_INTELLIGENCE_CACHE_DIR`, defaulting to `<project>/.codegraph/intelligence-cache`), `--no-cache`, `--scope`, and `--json`.
+- **MCP (`codegrapher serve --mcp`)**: `codegraph_symbol_brief`, `codegraph_component_brief`, `codegraph_architecture_brief`, `codegraph_change_impact`, `codegraph_task_context`, and `codegraph_expand_context`, honoring persistent `FileCache` via `--intelligence-cache-dir` / `CODEGRAPH_INTELLIGENCE_CACHE_DIR` while preserving existing tiny-repo (`<500` files) `tools/list` parity unless `--intelligence`, `CODEGRAPH_MCP_INTELLIGENCE=1`, or `CODEGRAPH_MCP_TOOLS` enables listing them (direct `tools/call` remains available regardless of repository size).
+
 ### Private-by-default reuse and sharing scopes
 
 #### REQ: bounded-sharing-scopes

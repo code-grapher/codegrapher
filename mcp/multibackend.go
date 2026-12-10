@@ -38,7 +38,10 @@ type MultiBackend struct {
 
 // NewMultiBackend wraps each store in a StoreBackend and fans out across them.
 // Compile-time check: MultiBackend must satisfy the same seam StoreBackend does.
-var _ GraphBackend = (*MultiBackend)(nil)
+var (
+	_ GraphBackend        = (*MultiBackend)(nil)
+	_ IntelligenceBackend = (*MultiBackend)(nil)
+)
 
 func NewMultiBackend(stores []*store.Store, projectRoot string) *MultiBackend {
 	backends := make([]*StoreBackend, len(stores))
@@ -49,6 +52,21 @@ func NewMultiBackend(stores []*store.Store, projectRoot string) *MultiBackend {
 }
 
 func (m *MultiBackend) GetProjectRoot() string { return m.projectRoot }
+
+// IntelligenceStores returns all underlying scope stores for multi-store
+// progressive intelligence compilation.
+func (m *MultiBackend) IntelligenceStores() []*store.Store {
+	if m == nil {
+		return nil
+	}
+	stores := make([]*store.Store, 0, len(m.backends))
+	for _, b := range m.backends {
+		if b != nil && b.st != nil {
+			stores = append(stores, b.st)
+		}
+	}
+	return stores
+}
 
 func (m *MultiBackend) GetStats() (GraphStats, error) {
 	var out GraphStats

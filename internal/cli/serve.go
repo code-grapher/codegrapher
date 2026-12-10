@@ -15,6 +15,7 @@ import (
 	"github.com/specscore/codegrapher/browserapi"
 	"github.com/specscore/codegrapher/freshness"
 	"github.com/specscore/codegrapher/indexer"
+	"github.com/specscore/codegrapher/intelligence"
 	"github.com/specscore/codegrapher/mcp"
 	"github.com/spf13/cobra"
 )
@@ -34,6 +35,8 @@ func newServeCmd() *cobra.Command {
 	var apiPublicAuthority string
 	var apiExternalTLS bool
 	var corsOrigins []string
+	var intelligenceFlag bool
+	var intelligenceCacheDir string
 
 	var refresh bool
 
@@ -116,7 +119,17 @@ and holds no lock while idle; --refresh then runs a sync once before serving.
 			}
 			if mcpEnabled {
 				backend := mcp.NewMultiBackend(idx.Stores(), projectPath)
-				server := mcp.NewServer(backend)
+				var serverOpts []mcp.ServerOption
+				if intelligenceFlag || envTruthy(os.Getenv("CODEGRAPH_MCP_INTELLIGENCE")) {
+					serverOpts = append(serverOpts, mcp.WithIntelligenceToolsVisible(true))
+				}
+				cacheDir := resolveIntelCacheDir(projectPath, intelligenceCacheDir)
+				if fc, err := intelligence.NewFileCache(cacheDir); err == nil {
+					serverOpts = append(serverOpts, mcp.WithIntelligenceCache(fc))
+				} else {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warn: failed to initialize intelligence cache at %s (%v); using in-memory cache\n", cacheDir, err)
+				}
+				server := mcp.NewServerWithOptions(backend, serverOpts...)
 				participants = append(participants, func(runCtx context.Context) error { return server.Serve(runCtx, os.Stdin, cmd.OutOrStdout()) })
 			}
 			if apiEnabled {
@@ -177,6 +190,8 @@ and holds no lock while idle; --refresh then runs a sync once before serving.
 	cmd.Flags().BoolVar(&noWatch, "no-watch", false, "Disable watching when using the default capability set")
 	_ = cmd.Flags().MarkDeprecated("no-watch", "use explicit capability flags to select only the services you need")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Show watcher events, operations, timings, and batch statistics")
+	cmd.Flags().BoolVar(&intelligenceFlag, "intelligence", false, "Expose intelligence tools in MCP tools/list regardless of repository size")
+	cmd.Flags().StringVar(&intelligenceCacheDir, "intelligence-cache-dir", "", "Directory for persistent MCP intelligence FileCache (default: "+intelCacheDirEnv+" or <project>/.codegraph/intelligence-cache)")
 	addRefreshFlag(cmd, &refresh)
 	return cmd
 }
