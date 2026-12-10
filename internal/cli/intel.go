@@ -53,7 +53,7 @@ with persistent local FileCache reuse across worktrees.`,
 	pf.StringVar(&opts.principal, "principal", "", "Acting principal ID for CCI ledger (default: WB_CCI_PRINCIPAL, CODEGRAPH_CCI_PRINCIPAL, or resolved identity)")
 	pf.BoolVar(&opts.noCCI, "no-cci", false, "Disable CCI store and BLK-06 ledger recording (use FileCache only)")
 	pf.StringVar(&opts.scope, "scope", string(intelligence.ScopeRepository), "Sharing scope (individual|workspace|repository|team|organization|shared_group|public_collective)")
-	pf.StringVar(&opts.format, "format", "text", "Output format (text, json)")
+	pf.StringVar(&opts.format, "format", "text", "Output format (text, json; markdown supported for review-packet)")
 	pf.BoolVarP(&opts.jsonOut, "json", "j", false, "Output as JSON (shortcut for --format=json)")
 	pf.BoolVar(&opts.refresh, "refresh", false, "Sync the index first (read-write; also upgrades an old index), then answer")
 	pf.StringSliceVar(&opts.repos, "repos", nil, "Explicit cross-repo federation checkout mappings org/repo=path,... (defaults to "+federation.EnvRepos+")")
@@ -65,6 +65,7 @@ with persistent local FileCache reuse across worktrees.`,
 		newIntelImpactCmd(opts),
 		newIntelTaskCmd(opts),
 		newIntelExpandCmd(opts),
+		newIntelReviewPacketCmd(opts),
 		newIntelCacheCmd(opts),
 	)
 	return cmd
@@ -158,6 +159,42 @@ func newIntelExpandCmd(opts *intelOptions) *cobra.Command {
 			}, printExpandedNodeText)
 		},
 	}
+}
+
+func newIntelReviewPacketCmd(opts *intelOptions) *cobra.Command {
+	var baseRef string
+	var headRef string
+	var target string
+	var depth int
+	cmd := &cobra.Command{
+		Use:   "review-packet [path]",
+		Short: "Build a DEC-08 4-part risky-change PR review packet across base..head",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pathArg := optionalPathArg(args, 0)
+			if err := validateReviewPacketFormat(opts.format); err != nil {
+				return err
+			}
+			printer := printReviewPacketText
+			effectiveOpts := *opts
+			switch strings.ToLower(strings.TrimSpace(opts.format)) {
+			case "markdown", "md":
+				printer = printReviewPacketMarkdown
+				effectiveOpts.format = "text"
+			}
+			return runIntelCompile(cmd, pathArg, &effectiveOpts, func(c *intelligence.Compiler) (*intelligence.ReviewPacket, error) {
+				return c.GetReviewPacket(baseRef, headRef, intelligence.ReviewPacketOptions{
+					Target: target,
+					Depth:  depth,
+				})
+			}, printer)
+		},
+	}
+	cmd.Flags().StringVar(&baseRef, "base", "HEAD~1", "Base git ref to compare from")
+	cmd.Flags().StringVar(&headRef, "head", "HEAD", "Head git ref to compare to")
+	cmd.Flags().StringVar(&target, "target", "", "Optional target symbol, file, or flow override")
+	cmd.Flags().IntVarP(&depth, "depth", "d", 2, "Traversal depth (1-6)")
+	return cmd
 }
 
 type intelCacheStatsResult struct {
@@ -265,6 +302,15 @@ func validateIntelOutputFormat(format string) error {
 		return nil
 	default:
 		return fmt.Errorf("invalid --format %q: must be text or json", format)
+	}
+}
+
+func validateReviewPacketFormat(format string) error {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "text", "json", "markdown", "md":
+		return nil
+	default:
+		return fmt.Errorf("invalid --format %q: must be text, markdown, or json", format)
 	}
 }
 
@@ -543,4 +589,38 @@ func printExpandedNodeText(w io.Writer, exp *intelligence.ExpandedNode) {
 	_, _ = fmt.Fprintf(w, "Target:           %s (%s) at %s:%d-%d\n", exp.Target.Name, exp.Target.Kind, exp.Target.FilePath, exp.Target.StartLine, exp.Target.EndLine)
 	_, _ = fmt.Fprintf(w, "Edges:            %d incoming, %d outgoing\n", len(exp.Incoming), len(exp.Outgoing))
 	printIntelNodeFooter(w, exp.Node)
+}
+
+func printReviewPacketMarkdown(w io.Writer, pkt *intelligence.ReviewPacket) {
+	if pkt == nil {
+		return
+	}
+	_, _ = io.WriteString(w, intelligence.FormatReviewPacketMarkdown(pkt))
+}
+
+func printReviewPacketText(w io.Writer, pkt *intelligence.ReviewPacket) {
+	if pkt == nil {
+		return
+	}
+	printIntelNodeHeader(w, pkt.Node)
+	_, _ = fmt.Fprintf(w, "Range:            %s (%s) .. %s (%s) dirty=%t\n",
+		pkt.BaseRef, pkt.BaseSHA, pkt.HeadRef, pkt.HeadSHA, pkt.GitDirty)
+	_, _ = fmt.Fprintf(w, "ChangedFiles:     %d\n", len(pkt.ChangedFiles))
+	_, _ = fmt.Fprintf(w, "Part1 Impact:     syntactic=%d structural=%d contractual=%d behavioral=%d meaning=%d boundaries=%d\n",
+		len(pkt.Impact.Levels.Syntactic), len(pkt.Impact.Levels.Structural),
+		len(pkt.Impact.Levels.Contractual), len(pkt.Impact.Levels.Behavioral),
+		len(pkt.Impact.Levels.Meaning), len(pkt.Impact.CoverageBoundaries))
+	_, _ = fmt.Fprintf(w, "Part2 Contracts:  flows=%d specs=%d meaning=%d crossRepo=%d pins=%d\n",
+		len(pkt.Contracts.FlowDiffs), len(pkt.Contracts.SpecDiffs),
+		len(pkt.Contracts.MeaningDiffs), len(pkt.Contracts.CrossRepoFlows),
+		len(pkt.Contracts.PinVerifications))
+	_, _ = fmt.Fprintf(w, "Part3 Rehearse:   status=%s discovered=%d matched=%d\n",
+		pkt.Rehearse.OverallStatus, len(pkt.Rehearse.DiscoveredFiles), len(pkt.Rehearse.MatchedScenarios))
+	_, _ = fmt.Fprintf(w, "Part4 Gaps:       unverifiedFiles=%d unverifiedSymbols=%d unapprovedAI=%d assumptions=%d\n",
+		len(pkt.UnknownsAndGaps.UnverifiedModifiedFiles), len(pkt.UnknownsAndGaps.UnverifiedSymbols),
+		len(pkt.UnknownsAndGaps.UnapprovedAIFindings), len(pkt.UnknownsAndGaps.ImplicitAssumptions))
+	for _, step := range pkt.UnknownsAndGaps.RecommendedNextSteps {
+		_, _ = fmt.Fprintf(w, "  Next: %s\n", step)
+	}
+	printIntelNodeFooter(w, pkt.Node)
 }

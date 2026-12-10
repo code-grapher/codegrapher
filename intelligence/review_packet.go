@@ -1,0 +1,1693 @@
+package intelligence
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	meaning "github.com/meaninggraph/cli/pkg/meaning"
+	modelspec "github.com/modelspec-org/cli/pkg/modelspec"
+	"github.com/specscore/codegrapher/federation"
+	"github.com/specscore/codegrapher/internal/extract"
+	"github.com/specscore/codegrapher/model"
+	"github.com/specscore/codegrapher/openflange"
+	"github.com/specscore/codegrapher/specdoc"
+)
+
+const defaultReviewPacketReportPath = ".specscore/rehearse/latest.json"
+
+// ReviewPacketOptions configures GetReviewPacket compilation.
+type ReviewPacketOptions struct {
+	Target   string `json:"target,omitempty"`
+	Depth    int    `json:"depth,omitempty"`
+	MaxFiles int    `json:"maxFiles,omitempty"`
+}
+
+// ChangedFileDiff describes one file changed between baseRef and headRef.
+type ChangedFileDiff struct {
+	Status         string         `json:"status"` // A, M, D, R, W (dirty working tree)
+	Path           string         `json:"path"`
+	OldPath        string         `json:"oldPath,omitempty"`
+	Language       model.Language `json:"language,omitempty"`
+	Indexed        bool           `json:"indexed"`
+	ChangedSymbols []NodeRef      `json:"changedSymbols,omitempty"`
+}
+
+// ReviewImpactSummary is Part 1 of the DEC-08 4-part review packet: five-level
+// semantic change impact plus explicit S2 static-analysis coverage boundaries.
+type ReviewImpactSummary struct {
+	Targets            []string             `json:"targets,omitempty"`
+	Depth              int                  `json:"depth"`
+	Levels             SemanticChangeLevels `json:"levels"`
+	AffectedFiles      []string             `json:"affectedFiles,omitempty"`
+	AffectedTests      []NodeRef            `json:"affectedTests,omitempty"`
+	CoverageBoundaries []string             `json:"coverageBoundaries"`
+}
+
+// FlowFileDiff captures an OpenFlange flow/pipe semantic diff between base and head.
+type FlowFileDiff struct {
+	Path       string                          `json:"path"`
+	Status     string                          `json:"status"`
+	FlowID     string                          `json:"flowId,omitempty"`
+	Provenance string                          `json:"provenance,omitempty"`
+	Diff       *openflange.FlowDiffReport      `json:"diff,omitempty"`
+	HeadCompat *openflange.CompatibilityReport `json:"headCompat,omitempty"`
+	ParseError string                          `json:"parseError,omitempty"`
+}
+
+// SpecFileDiff captures a SpecsCore artifact change between base and head.
+type SpecFileDiff struct {
+	Path         string   `json:"path"`
+	Status       string   `json:"status"`
+	Kind         string   `json:"kind,omitempty"`
+	Slug         string   `json:"slug,omitempty"`
+	Title        string   `json:"title,omitempty"`
+	BaseStatus   string   `json:"baseStatus,omitempty"`
+	HeadStatus   string   `json:"headStatus,omitempty"`
+	AddedItems   []string `json:"addedItems,omitempty"`
+	RemovedItems []string `json:"removedItems,omitempty"`
+	AddedRefs    []string `json:"addedRefs,omitempty"`
+	RemovedRefs  []string `json:"removedRefs,omitempty"`
+	ParseError   string   `json:"parseError,omitempty"`
+}
+
+// MeaningFileDiff captures a MeaningGraph or ModelSpec change between base and head.
+type MeaningFileDiff struct {
+	Path            string   `json:"path"`
+	Status          string   `json:"status"`
+	Kind            string   `json:"kind"` // "meaninggraph" | "modelspec"
+	Summary         string   `json:"summary"`
+	AddedConcepts   []string `json:"addedConcepts,omitempty"`
+	RemovedConcepts []string `json:"removedConcepts,omitempty"`
+	ChangedConcepts []string `json:"changedConcepts,omitempty"`
+	ParseError      string   `json:"parseError,omitempty"`
+}
+
+// ReviewContractSummary is Part 2 of the DEC-08 review packet: OpenFlange,
+// SpecsCore, MeaningGraph/ModelSpec diffs, and cross-repo federation pins.
+type ReviewContractSummary struct {
+	FlowDiffs        []FlowFileDiff         `json:"flowDiffs,omitempty"`
+	SpecDiffs        []SpecFileDiff         `json:"specDiffs,omitempty"`
+	MeaningDiffs     []MeaningFileDiff      `json:"meaningDiffs,omitempty"`
+	CrossRepoFlows   []CrossRepoFlowImpact  `json:"crossRepoFlows,omitempty"`
+	PinVerifications []federation.PinStatus `json:"pinVerifications,omitempty"`
+	Disclaimer       string                 `json:"disclaimer"`
+}
+
+// RehearseScenarioStatus reports discovery and provenance-verified execution status
+// for one Rehearsal markdown scenario.
+type RehearseScenarioStatus struct {
+	File              string   `json:"file"`
+	Verifies          []string `json:"verifies,omitempty"`
+	MatchedBy         []string `json:"matchedBy,omitempty"`
+	ReportedStatus    string   `json:"reportedStatus"`
+	EffectiveStatus   string   `json:"effectiveStatus"`
+	EvidenceClass     string   `json:"evidenceClass,omitempty"`
+	EvidenceAuthority string   `json:"evidenceAuthority,omitempty"`
+	Stale             bool     `json:"stale"`
+}
+
+// ReviewRehearseSummary is Part 3 of the DEC-08 review packet: Rehearse scenario
+// discovery and strict provenance-checked execution status.
+type ReviewRehearseSummary struct {
+	OverallStatus    string                   `json:"overallStatus"` // "fresh" | "stale" | "missing" | "inconclusive" | "failing"
+	ReportPath       string                   `json:"reportPath,omitempty"`
+	ReportGitSHA     string                   `json:"reportGitSha,omitempty"`
+	ReportGitDirty   bool                     `json:"reportGitDirty,omitempty"`
+	ReportStartedAt  string                   `json:"reportStartedAt,omitempty"`
+	StalenessReasons []string                 `json:"stalenessReasons,omitempty"`
+	DiscoveredFiles  []string                 `json:"discoveredFiles,omitempty"`
+	MatchedScenarios []RehearseScenarioStatus `json:"matchedScenarios,omitempty"`
+}
+
+// ReviewGapsSummary is Part 4 of the DEC-08 review packet: explicit unknowns,
+// unapproved AI findings, implicit assumptions, and verification gaps.
+type ReviewGapsSummary struct {
+	UnverifiedModifiedFiles  []string  `json:"unverifiedModifiedFiles,omitempty"`
+	UnverifiedSymbols        []NodeRef `json:"unverifiedSymbols,omitempty"`
+	UnapprovedAIFindings     []string  `json:"unapprovedAiFindings,omitempty"`
+	StaticAnalysisBoundaries []string  `json:"staticAnalysisBoundaries"`
+	ImplicitAssumptions      []string  `json:"implicitAssumptions,omitempty"`
+	RecommendedNextSteps     []string  `json:"recommendedNextSteps"`
+}
+
+// ReviewPacket is the DEC-08 4-part risky-change PR review packet.
+type ReviewPacket struct {
+	Node            *IntelligenceNode     `json:"node"`
+	BaseRef         string                `json:"baseRef"`
+	HeadRef         string                `json:"headRef"`
+	BaseSHA         string                `json:"baseSha"`
+	HeadSHA         string                `json:"headSha"`
+	GitDirty        bool                  `json:"gitDirty"`
+	ChangedFiles    []ChangedFileDiff     `json:"changedFiles"`
+	Impact          ReviewImpactSummary   `json:"impact"`
+	Contracts       ReviewContractSummary `json:"contracts"`
+	Rehearse        ReviewRehearseSummary `json:"rehearse"`
+	UnknownsAndGaps ReviewGapsSummary     `json:"unknownsAndGaps"`
+}
+
+type rehearseLatestReport struct {
+	GitSHA            string                   `json:"git_sha"`
+	GitDirty          bool                     `json:"git_dirty"`
+	EvidenceClass     string                   `json:"evidence_class,omitempty"`
+	EvidenceAuthority string                   `json:"evidence_authority,omitempty"`
+	StartedAt         string                   `json:"started_at"`
+	Scenarios         []rehearseScenarioReport `json:"scenarios"`
+}
+
+type rehearseScenarioReport struct {
+	File              string   `json:"file"`
+	Status            string   `json:"status"`
+	Verifies          []string `json:"verifies"`
+	EvidenceClass     string   `json:"evidence_class,omitempty"`
+	EvidenceAuthority string   `json:"evidence_authority,omitempty"`
+}
+
+type discoveredScenario struct {
+	File     string
+	Verifies []string
+	Body     string
+}
+
+var (
+	reVerifiesLine = regexp.MustCompile(`(?im)\*\*Verifies:\*\*\s*(.+)$`)
+	reBacktickRef  = regexp.MustCompile("`([^`]+)`")
+)
+
+// GetReviewPacket compiles the DEC-08 4-part risky-change PR review packet across
+// baseRef..headRef using git diffs, CodeGrapher multi-level intelligence,
+// OpenFlange/SpecsCore/MeaningGraph contract diffs, federation pin checks, and
+// provenance-verified Rehearsal status.
+func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOptions) (*ReviewPacket, error) {
+	if strings.TrimSpace(c.projectRoot) == "" {
+		return nil, fmt.Errorf("intelligence: projectRoot is required for GetReviewPacket")
+	}
+	if strings.TrimSpace(baseRef) == "" {
+		baseRef = "HEAD~1"
+	}
+	if strings.TrimSpace(headRef) == "" {
+		headRef = "HEAD"
+	}
+	if opts.Depth <= 0 {
+		opts.Depth = 2
+	}
+	if opts.Depth > 6 {
+		opts.Depth = 6
+	}
+	if opts.MaxFiles <= 0 {
+		opts.MaxFiles = 50
+	}
+
+	isRepo, isDirty := inspectGitCleanDirty(c.projectRoot)
+	if !isRepo {
+		return nil, fmt.Errorf("intelligence: %s is not a git repository", c.projectRoot)
+	}
+
+	baseSHA, err := resolveGitCommitRef(c.projectRoot, baseRef)
+	if err != nil {
+		return nil, fmt.Errorf("intelligence: resolve base ref %q: %w", baseRef, err)
+	}
+	headSHA, err := resolveGitCommitRef(c.projectRoot, headRef)
+	if err != nil {
+		return nil, fmt.Errorf("intelligence: resolve head ref %q: %w", headRef, err)
+	}
+	currentHEAD, _ := resolveGitCommitRef(c.projectRoot, "HEAD")
+
+	fedFP := ""
+	if c.federation != nil {
+		fedFP = c.federation.Fingerprint()
+	}
+	cacheKey := reviewPacketCacheKey(baseSHA, headSHA, isDirty, fedFP, opts.Depth, opts.Target)
+	obs := c.beginObservation(true)
+	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
+		var pkt ReviewPacket
+		if err := json.Unmarshal(cached.Payload, &pkt); err == nil {
+			pkt.Node = cached.Node
+			c.finishObservation(&obs, cacheKey, cached, true)
+			return &pkt, nil
+		}
+	}
+
+	rawDiffs, err := gitDiffNameStatus(c.projectRoot, baseSHA, headSHA)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, fmt.Errorf("intelligence: git diff %s..%s: %w", baseRef, headRef, err)
+	}
+	if isDirty && headSHA == currentHEAD {
+		rawDiffs = mergeWorkingTreeDiffs(c.projectRoot, rawDiffs)
+	}
+
+	nodes, edges, files := c.snapshotAll()
+	nodesByFile := make(map[string][]model.Node)
+	indexedFiles := make(map[string]bool, len(files))
+	for _, f := range files {
+		indexedFiles[filepath.ToSlash(f.Path)] = true
+	}
+	for _, n := range nodes {
+		fp := filepath.ToSlash(n.FilePath)
+		if fp == "" {
+			continue
+		}
+		if n.Kind != model.KindFile {
+			nodesByFile[fp] = append(nodesByFile[fp], n)
+		}
+	}
+	for fp := range nodesByFile {
+		sort.Slice(nodesByFile[fp], func(i, j int) bool {
+			if nodesByFile[fp][i].StartLine != nodesByFile[fp][j].StartLine {
+				return nodesByFile[fp][i].StartLine < nodesByFile[fp][j].StartLine
+			}
+			return nodesByFile[fp][i].ID < nodesByFile[fp][j].ID
+		})
+	}
+
+	changedFiles := make([]ChangedFileDiff, 0, len(rawDiffs))
+	depFiles := map[string]struct{}{}
+	var unindexedChanged []string
+	var unknownLangChanged []string
+
+	for i, d := range rawDiffs {
+		if i >= opts.MaxFiles {
+			break
+		}
+		normPath := filepath.ToSlash(d.Path)
+		lang := extract.DetectLanguage(normPath)
+		fileNodes := nodesByFile[normPath]
+		var symRefs []NodeRef
+		for _, n := range fileNodes {
+			symRefs = append(symRefs, toNodeRef(n))
+		}
+		isIndexed := indexedFiles[normPath] || len(fileNodes) > 0
+		if d.Status != "D" {
+			depFiles[normPath] = struct{}{}
+			if !isIndexed {
+				unindexedChanged = append(unindexedChanged, normPath)
+			} else if lang == model.LangUnknown && len(fileNodes) == 0 && !isSpecCandidatePath(normPath) && !isOpenFlangeReviewPath(normPath) {
+				unknownLangChanged = append(unknownLangChanged, normPath)
+			}
+		}
+		changedFiles = append(changedFiles, ChangedFileDiff{
+			Status:         d.Status,
+			Path:           normPath,
+			OldPath:        filepath.ToSlash(d.OldPath),
+			Language:       lang,
+			Indexed:        isIndexed,
+			ChangedSymbols: symRefs,
+		})
+	}
+
+	// Build adjacency for fast 5-level impact aggregation across all changed targets.
+	byID := make(map[string]model.Node, len(nodes))
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+	incoming := map[string][]model.Edge{}
+	outgoing := map[string][]model.Edge{}
+	for _, e := range edges {
+		if e.Kind == model.EdgeContains {
+			continue
+		}
+		incoming[e.Target] = append(incoming[e.Target], e)
+		outgoing[e.Source] = append(outgoing[e.Source], e)
+	}
+
+	var targetNodes []model.Node
+	var impactTargets []string
+	seenTargetID := map[string]bool{}
+	addTargetNode := func(n model.Node) {
+		if seenTargetID[n.ID] {
+			return
+		}
+		seenTargetID[n.ID] = true
+		targetNodes = append(targetNodes, n)
+		impactTargets = append(impactTargets, firstNonEmpty(n.QualifiedName, n.Name, n.ID))
+	}
+
+	if strings.TrimSpace(opts.Target) != "" {
+		if sym, serr := c.findBestSymbol(opts.Target); serr == nil && sym != nil {
+			addTargetNode(*sym)
+		} else {
+			impactTargets = append(impactTargets, opts.Target)
+		}
+	} else {
+		for _, cf := range changedFiles {
+			for _, n := range nodesByFile[cf.Path] {
+				if isTestSymbol(n) {
+					continue
+				}
+				addTargetNode(n)
+				if len(targetNodes) >= 25 {
+					break
+				}
+			}
+			if len(targetNodes) >= 25 {
+				break
+			}
+		}
+		// Fallback if only test files changed.
+		if len(targetNodes) == 0 {
+			for _, cf := range changedFiles {
+				for _, n := range nodesByFile[cf.Path] {
+					addTargetNode(n)
+					if len(targetNodes) >= 25 {
+						break
+					}
+				}
+				if len(targetNodes) >= 25 {
+					break
+				}
+			}
+		}
+	}
+
+	// Aggregate Part 1 (5-level impact) across targetNodes.
+	var levels SemanticChangeLevels
+	affectedFileSet := map[string]struct{}{}
+	var affectedTestRefs []NodeRef
+	var depNodeIDs []string
+	var expandIDs []string
+	var evidence []EvidenceRef
+	var crossRepoFlows []CrossRepoFlowImpact
+	var pinVerifications []federation.PinStatus
+	localTargetIDs := []string{}
+	flowFiles := map[string]struct{}{}
+	coverageBoundaries := []string{
+		"S2 static-analysis boundary: call/import graph cannot observe dynamic dispatch beyond heuristic interface edges, reflection, closures, or runtime-only consumers.",
+		"S2 static-analysis boundary: external runtime state (database contents, environment variables, feature flags, network payloads) is outside static AST scope.",
+	}
+	if len(rawDiffs) > opts.MaxFiles {
+		coverageBoundaries = append(coverageBoundaries, fmt.Sprintf("Diff truncated to %d of %d changed files (MaxFiles=%d); remaining files were not expanded.", opts.MaxFiles, len(rawDiffs), opts.MaxFiles))
+	}
+	if isDirty {
+		coverageBoundaries = append(coverageBoundaries, "Working tree has uncommitted changes; git diff reflects committed base..head plus dirty working-tree paths where applicable.")
+	}
+	if len(unindexedChanged) > 0 {
+		coverageBoundaries = append(coverageBoundaries, fmt.Sprintf("Unindexed modified files (%d) lack CodeGraph AST edges: %s (run `codegrapher sync`).", len(unindexedChanged), strings.Join(unindexedChanged, ", ")))
+	}
+	if len(unknownLangChanged) > 0 {
+		coverageBoundaries = append(coverageBoundaries, fmt.Sprintf("File-level-only files (%d) have no AST symbol extraction: %s.", len(unknownLangChanged), strings.Join(unknownLangChanged, ", ")))
+	}
+
+	addPinStatus := func(st federation.PinStatus) {
+		for _, existing := range pinVerifications {
+			if existing.Repo == st.Repo && existing.ExpectedPin == st.ExpectedPin && existing.Status == st.Status && existing.Reason == st.Reason {
+				return
+			}
+		}
+		pinVerifications = append(pinVerifications, st)
+	}
+	addCrossRepoFlow := func(cf CrossRepoFlowImpact) {
+		for _, existing := range crossRepoFlows {
+			if existing.Direction == cf.Direction && existing.Repo == cf.Repo && existing.FlowID == cf.FlowID && existing.FilePath == cf.FilePath && existing.PinStatus.Status == cf.PinStatus.Status {
+				return
+			}
+		}
+		crossRepoFlows = append(crossRepoFlows, cf)
+	}
+
+	var unverifiedSymbols []NodeRef
+	var unapprovedAI []string
+	var implicitAssumptions []string
+
+	for _, sym := range targetNodes {
+		levels.Syntactic = appendUniqueString(levels.Syntactic, fmt.Sprintf("%s %s (%s:%d-%d)", sym.Kind, sym.Name, sym.FilePath, sym.StartLine, sym.EndLine))
+		if sym.Signature != "" {
+			levels.Syntactic = appendUniqueString(levels.Syntactic, "signature: "+sym.Signature)
+		}
+		if sym.FilePath != "" {
+			affectedFileSet[sym.FilePath] = struct{}{}
+			depFiles[sym.FilePath] = struct{}{}
+		}
+		depNodeIDs = append(depNodeIDs, sym.ID)
+		evidence = append(evidence, c.evidenceForNode(sym))
+		localTargetIDs = append(localTargetIDs, sym.Name, sym.QualifiedName)
+
+		visited := map[string]bool{sym.ID: true}
+		frontier := []string{sym.ID}
+		symHasTest := isTestSymbol(sym)
+		symHasSpec := isSpecKind(sym.Kind)
+
+		for d := 0; d < opts.Depth && len(frontier) > 0; d++ {
+			var next []string
+			for _, curr := range frontier {
+				for _, e := range incoming[curr] {
+					if !visited[e.Source] {
+						visited[e.Source] = true
+						if n, ok := byID[e.Source]; ok {
+							ref := toNodeRef(n)
+							if n.FilePath != "" {
+								affectedFileSet[n.FilePath] = struct{}{}
+								depFiles[n.FilePath] = struct{}{}
+							}
+							depNodeIDs = append(depNodeIDs, n.ID)
+							expandIDs = append(expandIDs, n.ID)
+							if isTestSymbol(n) {
+								symHasTest = true
+								affectedTestRefs = appendUniqueRef(affectedTestRefs, ref)
+								levels.Behavioral = appendUniqueRef(levels.Behavioral, ref)
+							} else if isSpecKind(n.Kind) {
+								symHasSpec = true
+								levels.Behavioral = appendUniqueRef(levels.Behavioral, ref)
+							} else if isMeaningOrModelKind(n.Kind) {
+								levels.Meaning = appendUniqueRef(levels.Meaning, ref)
+							} else {
+								levels.Structural = appendUniqueRef(levels.Structural, ref)
+							}
+							next = append(next, n.ID)
+						}
+					}
+				}
+			}
+			frontier = next
+		}
+
+		for _, e := range outgoing[sym.ID] {
+			if n, ok := byID[e.Target]; ok {
+				isFed, _ := n.Metadata["federated"].(bool)
+				if pst, ok := pinStatusFromMetadata(n.Metadata["pinVerification"]); ok {
+					addPinStatus(pst)
+				}
+				if !isFed && n.FilePath != "" {
+					affectedFileSet[n.FilePath] = struct{}{}
+					depFiles[n.FilePath] = struct{}{}
+					depNodeIDs = append(depNodeIDs, n.ID)
+				}
+				if isSpecKind(n.Kind) {
+					symHasSpec = true
+					levels.Behavioral = appendUniqueRef(levels.Behavioral, toNodeRef(n))
+				} else if isMeaningOrModelKind(n.Kind) {
+					levels.Meaning = appendUniqueRef(levels.Meaning, toNodeRef(n))
+				} else if isOpenFlangeKind(n.Kind) {
+					if isFed {
+						addCrossRepoFlow(crossRepoFlowFromFederatedNode(n))
+					} else if n.FilePath != "" {
+						flowFiles[n.FilePath] = struct{}{}
+					}
+					localTargetIDs = appendOpenFlangeTargetIDs(localTargetIDs, n)
+				}
+			}
+		}
+
+		openFlangeLinks, fedLinks, pinDiags := c.crossStoreOpenFlangeLinksDetailed(sym)
+		for _, st := range pinDiags {
+			addPinStatus(st)
+		}
+		for _, fn := range openFlangeLinks {
+			if fn.FilePath != "" {
+				affectedFileSet[fn.FilePath] = struct{}{}
+				depFiles[fn.FilePath] = struct{}{}
+				flowFiles[fn.FilePath] = struct{}{}
+			}
+			depNodeIDs = append(depNodeIDs, fn.ID)
+			localTargetIDs = appendOpenFlangeTargetIDs(localTargetIDs, fn)
+		}
+		for _, fn := range fedLinks {
+			if pst, ok := pinStatusFromMetadata(fn.Metadata["pinVerification"]); ok {
+				addPinStatus(pst)
+			}
+			if isOpenFlangeKind(fn.Kind) {
+				addCrossRepoFlow(crossRepoFlowFromFederatedNode(fn))
+			} else if isSpecKind(fn.Kind) {
+				symHasSpec = true
+				levels.Behavioral = appendUniqueRef(levels.Behavioral, toNodeRef(fn))
+			} else if isMeaningOrModelKind(fn.Kind) {
+				levels.Meaning = appendUniqueRef(levels.Meaning, toNodeRef(fn))
+			}
+		}
+
+		if isOpenFlangeKind(sym.Kind) {
+			if sym.FilePath != "" {
+				flowFiles[sym.FilePath] = struct{}{}
+			}
+			localTargetIDs = appendOpenFlangeTargetIDs(localTargetIDs, sym)
+		}
+
+		if !symHasSpec && !symHasTest && !isTestSymbol(sym) && !isSpecKind(sym.Kind) {
+			unverifiedSymbols = appendUniqueRef(unverifiedSymbols, toNodeRef(sym))
+		}
+	}
+
+	// Part 2: OpenFlange, SpecsCore, MeaningGraph/ModelSpec diffs between baseSHA and headSHA.
+	var flowDiffs []FlowFileDiff
+	var specDiffs []SpecFileDiff
+	var meaningDiffs []MeaningFileDiff
+	var flowUncertainty []string
+	var impactedSlugs []string
+	var impactedACRefs []string
+	var impactedFlowIDs []string
+
+	for _, cf := range changedFiles {
+		var baseBytes, headBytes []byte
+		var hasBase, hasHead bool
+		if cf.Status != "A" && cf.Status != "W" {
+			oldP := cf.Path
+			if cf.OldPath != "" {
+				oldP = cf.OldPath
+			}
+			if b, ok := readGitBlob(c.projectRoot, baseSHA, oldP); ok {
+				baseBytes = b
+				hasBase = true
+			}
+		}
+		if cf.Status != "D" {
+			if cf.Status == "W" || (isDirty && headSHA == currentHEAD) {
+				if disk, ok := c.readRepoFile(cf.Path); ok {
+					headBytes = disk
+					hasHead = true
+				}
+			}
+			if !hasHead {
+				if b, ok := readGitBlob(c.projectRoot, headSHA, cf.Path); ok {
+					headBytes = b
+					hasHead = true
+				}
+			}
+		}
+
+		switch {
+		case isOpenFlangeReviewPath(cf.Path) && (looksLikeOpenFlange(baseBytes) || looksLikeOpenFlange(headBytes)):
+			fd := buildFlowFileDiff(cf.Path, cf.Status, baseBytes, hasBase, headBytes, hasHead)
+			if fd.FlowID != "" {
+				impactedFlowIDs = appendUniqueString(impactedFlowIDs, fd.FlowID)
+				localTargetIDs = append(localTargetIDs, fd.FlowID)
+			}
+			if fd.Provenance == openflange.ProvenanceDiscovered || fd.Provenance == openflange.ProvenanceProposed {
+				unapprovedAI = appendUniqueString(unapprovedAI, fmt.Sprintf("OpenFlange %s (%s) has unapproved provenance=%q", cf.Path, fd.FlowID, fd.Provenance))
+			}
+			if fd.HeadCompat != nil {
+				levels.Contractual = append(levels.Contractual, fd.HeadCompat.Findings...)
+			}
+			if hasHead {
+				if doc, derr := openflange.ParseFile(cf.Path, headBytes); derr == nil && doc != nil {
+					localTargetIDs = appendOpenFlangeDocTargetIDs(localTargetIDs, doc)
+					c.analyzeOpenFlangeDocFederation(doc, addPinStatus, &crossRepoFlows, &levels, &flowUncertainty)
+				}
+			}
+			flowDiffs = append(flowDiffs, fd)
+
+		case isSpecCandidatePath(cf.Path) && (hasBase || hasHead):
+			sd := buildSpecFileDiff(cf.Path, cf.Status, baseBytes, hasBase, headBytes, hasHead)
+			if sd.Slug != "" {
+				impactedSlugs = appendUniqueString(impactedSlugs, sd.Slug)
+			}
+			specDiffs = append(specDiffs, sd)
+
+		case isMeaningOrModelPath(cf.Path):
+			md := buildMeaningFileDiff(cf.Path, cf.Status, baseBytes, hasBase, headBytes, hasHead)
+			meaningDiffs = append(meaningDiffs, md)
+		}
+	}
+
+	// Analyze touched (unchanged) local OpenFlange flows referenced by changed symbols.
+	for _, fp := range sortedKeys(flowFiles) {
+		alreadyInDiff := false
+		for _, fd := range flowDiffs {
+			if fd.Path == fp {
+				alreadyInDiff = true
+				break
+			}
+		}
+		if alreadyInDiff {
+			continue
+		}
+		data, ok := c.readRepoFile(fp)
+		if !ok {
+			continue
+		}
+		doc, derr := openflange.ParseFile(fp, data)
+		if derr != nil || doc == nil {
+			continue
+		}
+		localTargetIDs = appendOpenFlangeDocTargetIDs(localTargetIDs, doc)
+		if doc.ID != "" {
+			impactedFlowIDs = appendUniqueString(impactedFlowIDs, doc.ID)
+		}
+		if doc.Flow != nil {
+			rep := openflange.AnalyzeFlowCompatibility(doc.Flow)
+			levels.Contractual = append(levels.Contractual, rep.Findings...)
+		}
+		c.analyzeOpenFlangeDocFederation(doc, addPinStatus, &crossRepoFlows, &levels, &flowUncertainty)
+	}
+
+	// Federated inbound cross-repo consumer flows.
+	if c.federation != nil && c.projectRoot != "" {
+		localRepoID, localHEAD := c.federation.RepoIdentityForDir(c.projectRoot)
+		if localRepoID != "" {
+			consumers := c.federation.FindConsumerFlows(localRepoID, localHEAD, dedupeStrings(localTargetIDs))
+			for _, m := range consumers {
+				addPinStatus(m.PinStatus)
+				cf := CrossRepoFlowImpact{
+					Direction:      "inbound_consumer",
+					Repo:           m.Repo,
+					FilePath:       m.FilePath,
+					FlowID:         m.FlowID,
+					MatchedTargets: m.MatchedTargets,
+					PinStatus:      m.PinStatus,
+				}
+				if m.PinStatus.Status == federation.StatusVerified && m.Compat != nil {
+					cf.EdgesAnalyzed = m.Compat.EdgesAnalyzed
+					cf.Compatible = m.Compat.Compatible
+					cf.CriticalBreaks = m.Compat.CriticalBreaks
+					cf.UndeclaredAssumptions = m.Compat.UndeclaredAssumptions
+					for _, f := range m.Compat.Findings {
+						prefixed := f
+						prefixed.ID = fmt.Sprintf("%s/%s:%s", m.Repo, m.FlowID, f.ID)
+						prefixed.Message = fmt.Sprintf("[%s flow %s] %s", m.Repo, m.FlowID, f.Message)
+						levels.Contractual = append(levels.Contractual, prefixed)
+					}
+				} else if m.PinStatus.Status != federation.StatusVerified {
+					cf.Diagnostic = m.PinStatus.Reason
+					if m.PinStatus.Reason != "" {
+						flowUncertainty = appendUniqueString(flowUncertainty, m.PinStatus.Reason)
+					}
+					levels.Contractual = append(levels.Contractual, openflange.CompatibilityFinding{
+						ID:        fmt.Sprintf("federation_pin:%s:%s", m.Repo, m.FlowID),
+						Severity:  openflange.SeverityUncertain,
+						Dimension: "federation_pin",
+						Message:   m.PinStatus.Reason,
+					})
+				}
+				addCrossRepoFlow(cf)
+			}
+		}
+	}
+
+	for _, f := range levels.Contractual {
+		if f.Severity == openflange.SeverityWarningAssumption {
+			implicitAssumptions = appendUniqueString(implicitAssumptions, f.Message)
+		}
+	}
+	for _, pst := range pinVerifications {
+		if pst.Status != federation.StatusVerified {
+			msg := fmt.Sprintf("Federation pin %s (%s): %s", pst.Repo, pst.Status, firstNonEmpty(pst.Reason, pst.ExpectedPin))
+			implicitAssumptions = appendUniqueString(implicitAssumptions, msg)
+			coverageBoundaries = appendUniqueString(coverageBoundaries, msg)
+		}
+	}
+	for _, msg := range flowUncertainty {
+		coverageBoundaries = appendUniqueString(coverageBoundaries, msg)
+	}
+
+	// Collect behavioral AC refs & feature slugs from impacted nodes.
+	for _, ref := range levels.Behavioral {
+		if ref.Layer == LayerAuthoritativeSpec {
+			if ref.Name != "" {
+				impactedACRefs = appendUniqueString(impactedACRefs, ref.Name)
+			}
+			if ref.QualifiedName != "" {
+				impactedACRefs = appendUniqueString(impactedACRefs, ref.QualifiedName)
+			}
+			if slug := featureSlugFromSpecPath(ref.FilePath); slug != "" {
+				impactedSlugs = appendUniqueString(impactedSlugs, slug)
+			}
+		}
+	}
+
+	// Part 3: Rehearse scenario discovery & verification status.
+	discovered := discoverRehearseScenarios(c.projectRoot)
+	for _, sc := range discovered {
+		depFiles[sc.File] = struct{}{}
+	}
+	depFiles[defaultReviewPacketReportPath] = struct{}{}
+
+	rehearseSummary, rehearseUnapproved := evaluateRehearseStatus(
+		c.projectRoot,
+		headSHA,
+		currentHEAD,
+		isDirty,
+		discovered,
+		changedFiles,
+		impactedSlugs,
+		impactedACRefs,
+		impactedFlowIDs,
+	)
+	for _, msg := range rehearseUnapproved {
+		unapprovedAI = appendUniqueString(unapprovedAI, msg)
+	}
+
+	// Part 4: Unverified modified files & recommended next steps.
+	verifiedFiles := map[string]bool{}
+	if rehearseSummary.OverallStatus == "fresh" {
+		for _, ms := range rehearseSummary.MatchedScenarios {
+			if ms.EffectiveStatus == "pass" {
+				for _, mb := range ms.MatchedBy {
+					if strings.HasPrefix(mb, "file:") {
+						verifiedFiles[strings.TrimPrefix(mb, "file:")] = true
+					}
+				}
+			}
+		}
+	}
+	var unverifiedFiles []string
+	for _, cf := range changedFiles {
+		if cf.Status == "D" || isTestFilePath(cf.Path) {
+			continue
+		}
+		if verifiedFiles[cf.Path] {
+			continue
+		}
+		unverifiedFiles = append(unverifiedFiles, cf.Path)
+	}
+
+	sortNodeRefs(affectedTestRefs)
+	sortNodeRefs(levels.Structural)
+	sortNodeRefs(levels.Behavioral)
+	sortNodeRefs(levels.Meaning)
+	sortNodeRefs(unverifiedSymbols)
+	affectedFiles := sortedKeys(affectedFileSet)
+
+	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
+	if indexStale {
+		coverageBoundaries = appendUniqueString(coverageBoundaries, "Disk content differs from CodeGraph index for one or more dependency files; run `codegrapher sync` before relying on static graph edges.")
+	}
+
+	nextSteps := buildRecommendedNextSteps(baseRef, headRef, indexStale, rehearseSummary, pinVerifications, unapprovedAI)
+
+	snap := c.computeSnapshotDigest()
+	digest := computeFreshnessDigest("GetReviewPacket", cacheKey, snap, depHashes, depNodeIDs)
+
+	var uncertaintyNotes []string
+	uncertaintyNotes = append(uncertaintyNotes, coverageBoundaries...)
+	for _, sr := range rehearseSummary.StalenessReasons {
+		uncertaintyNotes = appendUniqueString(uncertaintyNotes, "Rehearsal: "+sr)
+	}
+	uncertaintyNotes = dedupeStrings(uncertaintyNotes)
+
+	summary := fmt.Sprintf("review %s..%s (%d files changed): %d structural, %d contractual, %d behavioral, %d meaning; rehearse=%s (%d matched)",
+		shortSHA(baseSHA), shortSHA(headSHA), len(changedFiles),
+		len(levels.Structural), len(levels.Contractual), len(levels.Behavioral), len(levels.Meaning),
+		rehearseSummary.OverallStatus, len(rehearseSummary.MatchedScenarios))
+
+	node := &IntelligenceNode{
+		ID:               "intel:review-packet:" + shortHash(cacheKey),
+		Operation:        "GetReviewPacket",
+		Target:           fmt.Sprintf("%s..%s", baseRef, headRef),
+		Layer:            LayerDerivedIntelligence,
+		Authority:        AuthorityDerived,
+		Provenance:       "codegrapher_compiler",
+		SharingScope:     c.sharingScope,
+		SnapshotDigest:   snap,
+		FreshnessDigest:  digest,
+		DependencyFiles:  depList,
+		DependencyHashes: depHashes,
+		CompilerVersion:  CompilerVersion,
+		Summary:          summary,
+		EvidenceRefs:     dedupeEvidenceRefs(evidence),
+		UncertaintyNotes: uncertaintyNotes,
+		ExpandableIDs:    dedupeStrings(expandIDs),
+		IndexStale:       indexStale,
+		CompiledAtMs:     c.now(),
+	}
+
+	pkt := &ReviewPacket{
+		Node:         node,
+		BaseRef:      baseRef,
+		HeadRef:      headRef,
+		BaseSHA:      baseSHA,
+		HeadSHA:      headSHA,
+		GitDirty:     isDirty,
+		ChangedFiles: changedFiles,
+		Impact: ReviewImpactSummary{
+			Targets:            impactTargets,
+			Depth:              opts.Depth,
+			Levels:             levels,
+			AffectedFiles:      affectedFiles,
+			AffectedTests:      affectedTestRefs,
+			CoverageBoundaries: coverageBoundaries,
+		},
+		Contracts: ReviewContractSummary{
+			FlowDiffs:        flowDiffs,
+			SpecDiffs:        specDiffs,
+			MeaningDiffs:     meaningDiffs,
+			CrossRepoFlows:   crossRepoFlows,
+			PinVerifications: pinVerifications,
+			Disclaimer:       openflange.StaticAnalysisDisclaimer,
+		},
+		Rehearse: rehearseSummary,
+		UnknownsAndGaps: ReviewGapsSummary{
+			UnverifiedModifiedFiles:  unverifiedFiles,
+			UnverifiedSymbols:        unverifiedSymbols,
+			UnapprovedAIFindings:     unapprovedAI,
+			StaticAnalysisBoundaries: coverageBoundaries,
+			ImplicitAssumptions:      implicitAssumptions,
+			RecommendedNextSteps:     nextSteps,
+		},
+	}
+
+	finalizeNodeSize(node, pkt)
+	entry := c.buildCachedEntry(cacheKey, "GetReviewPacket", node, pkt)
+	if !indexStale && entry != nil {
+		_ = c.cache.Put(cacheKey, entry)
+	}
+	c.finishObservation(&obs, cacheKey, entry, true)
+	return pkt, nil
+}
+
+func reviewPacketCacheKey(baseSHA, headSHA string, dirty bool, fedFP string, depth int, target string) string {
+	dirtyTag := "clean"
+	if dirty {
+		dirtyTag = "dirty"
+	}
+	if fedFP == "" {
+		fedFP = "none"
+	}
+	return fmt.Sprintf("review-packet:%s:%s:%s:%s:%d:%s", baseSHA, headSHA, dirtyTag, fedFP, depth, strings.TrimSpace(target))
+}
+
+func (c *Compiler) reviewPacketNeighborhoodDigest(cacheKey string) string {
+	h := sha256.New()
+	h.Write([]byte(cacheKey))
+	h.Write([]byte{'\n'})
+	for _, sc := range discoverRehearseScenarios(c.projectRoot) {
+		h.Write([]byte("scenario:" + sc.File))
+		h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+type rawGitDiff struct {
+	Status  string
+	Path    string
+	OldPath string
+}
+
+func resolveGitCommitRef(projectRoot, ref string) (string, error) {
+	cmd := exec.Command("git", "-C", projectRoot, "rev-parse", "--verify", ref+"^{commit}")
+	out, err := cmd.Output()
+	if err != nil {
+		// Allow empty tree hash directly if passed.
+		cmd2 := exec.Command("git", "-C", projectRoot, "rev-parse", "--verify", ref)
+		out2, err2 := cmd2.Output()
+		if err2 != nil {
+			return "", fmt.Errorf("git rev-parse %s: %w", ref, err)
+		}
+		return strings.TrimSpace(string(out2)), nil
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func gitDiffNameStatus(projectRoot, baseSHA, headSHA string) ([]rawGitDiff, error) {
+	cmd := exec.Command("git", "-C", projectRoot, "diff", "--name-status", "-M", "-z", baseSHA, headSHA)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	return parseGitNameStatusZ(out), nil
+}
+
+func parseGitNameStatusZ(data []byte) []rawGitDiff {
+	if len(data) == 0 {
+		return nil
+	}
+	tokens := bytes.Split(data, []byte{0})
+	var diffs []rawGitDiff
+	for i := 0; i < len(tokens); {
+		status := string(tokens[i])
+		i++
+		if status == "" || i >= len(tokens) {
+			break
+		}
+		code := status[:1]
+		if (code == "R" || code == "C") && i+1 < len(tokens) {
+			oldP := string(tokens[i])
+			newP := string(tokens[i+1])
+			i += 2
+			diffs = append(diffs, rawGitDiff{Status: code, OldPath: oldP, Path: newP})
+		} else {
+			p := string(tokens[i])
+			i++
+			diffs = append(diffs, rawGitDiff{Status: code, Path: p})
+		}
+	}
+	return diffs
+}
+
+func mergeWorkingTreeDiffs(projectRoot string, committed []rawGitDiff) []rawGitDiff {
+	cmd := exec.Command("git", "-C", projectRoot, "status", "--porcelain", "-z")
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		return committed
+	}
+	seen := make(map[string]bool, len(committed))
+	for _, d := range committed {
+		seen[filepath.ToSlash(d.Path)] = true
+	}
+	merged := append([]rawGitDiff(nil), committed...)
+	entries := bytes.Split(out, []byte{0})
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
+		if len(entry) < 4 {
+			continue
+		}
+		code := string(entry[:2])
+		p := filepath.ToSlash(string(entry[3:]))
+		if strings.HasPrefix(code, "R") || strings.HasPrefix(code, "C") {
+			i++ // skip rename source entry
+		}
+		if p == "" || strings.HasPrefix(p, ".codegraph/") || strings.HasPrefix(p, ".specscore/rehearse/") {
+			continue
+		}
+		if !seen[p] {
+			seen[p] = true
+			merged = append(merged, rawGitDiff{Status: "W", Path: p})
+		}
+	}
+	return merged
+}
+
+func readGitBlob(projectRoot, sha, relPath string) ([]byte, bool) {
+	if projectRoot == "" || sha == "" || relPath == "" {
+		return nil, false
+	}
+	cmd := exec.Command("git", "-C", projectRoot, "show", sha+":"+filepath.ToSlash(relPath))
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func isOpenFlangeReviewPath(rel string) bool {
+	base := filepath.Base(filepath.FromSlash(rel))
+	if base == "OPENFLANGE.md" || strings.HasSuffix(base, ".openflange.md") || base == "pipeline.yaml" {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(base))
+	return ext == ".yaml" || ext == ".yml"
+}
+
+func looksLikeOpenFlange(data []byte) bool {
+	return bytes.Contains(data, []byte("openflange.org/"))
+}
+
+func isSpecCandidatePath(rel string) bool {
+	norm := filepath.ToSlash(rel)
+	return (strings.HasPrefix(norm, "spec/") || strings.Contains(norm, "/spec/")) && strings.HasSuffix(strings.ToLower(norm), ".md")
+}
+
+func isMeaningOrModelPath(rel string) bool {
+	base := filepath.Base(filepath.FromSlash(rel))
+	return strings.HasSuffix(base, meaning.FileSuffix) || modelspec.IsModelFile(base)
+}
+
+func buildFlowFileDiff(path, status string, baseBytes []byte, hasBase bool, headBytes []byte, hasHead bool) FlowFileDiff {
+	fd := FlowFileDiff{
+		Path:   path,
+		Status: status,
+	}
+	var baseDoc, headDoc *openflange.Document
+	var errs []string
+	if hasBase {
+		d, err := openflange.ParseFile(path, baseBytes)
+		if err != nil {
+			errs = append(errs, "base: "+err.Error())
+		} else {
+			baseDoc = d
+			fd.FlowID = firstNonEmpty(fd.FlowID, d.ID)
+		}
+	}
+	if hasHead {
+		d, err := openflange.ParseFile(path, headBytes)
+		if err != nil {
+			errs = append(errs, "head: "+err.Error())
+		} else {
+			headDoc = d
+			fd.FlowID = firstNonEmpty(d.ID, fd.FlowID)
+			fd.Provenance = d.Provenance
+		}
+	}
+	if len(errs) > 0 {
+		fd.ParseError = strings.Join(errs, "; ")
+	}
+	if headDoc != nil && headDoc.Flow != nil {
+		fd.HeadCompat = openflange.AnalyzeFlowCompatibility(headDoc.Flow)
+	}
+	var baseFlow, headFlow *openflange.FlowDocument
+	if baseDoc != nil {
+		baseFlow = baseDoc.Flow
+	}
+	if headDoc != nil {
+		headFlow = headDoc.Flow
+	}
+	if baseFlow != nil || headFlow != nil {
+		fd.Diff = openflange.CompareFlows(baseFlow, headFlow)
+	}
+	return fd
+}
+
+func buildSpecFileDiff(path, status string, baseBytes []byte, hasBase bool, headBytes []byte, hasHead bool) SpecFileDiff {
+	sd := SpecFileDiff{
+		Path:   path,
+		Status: status,
+	}
+	var baseDoc, headDoc *specdoc.Doc
+	var errs []string
+	if hasBase {
+		d, err := specdoc.ParseContent(path, baseBytes)
+		if err != nil {
+			errs = append(errs, "base: "+err.Error())
+		} else {
+			baseDoc = d
+			sd.Kind = string(d.Kind)
+			sd.Slug = d.Slug
+			sd.Title = d.Title
+			sd.BaseStatus = d.Status
+		}
+	}
+	if hasHead {
+		d, err := specdoc.ParseContent(path, headBytes)
+		if err != nil {
+			errs = append(errs, "head: "+err.Error())
+		} else {
+			headDoc = d
+			sd.Kind = string(d.Kind)
+			sd.Slug = firstNonEmpty(d.Slug, sd.Slug)
+			sd.Title = firstNonEmpty(d.Title, sd.Title)
+			sd.HeadStatus = d.Status
+		}
+	}
+	if len(errs) > 0 {
+		sd.ParseError = strings.Join(errs, "; ")
+	}
+	sd.AddedItems, sd.RemovedItems = diffStringSets(specItemLabels(baseDoc), specItemLabels(headDoc))
+	sd.AddedRefs, sd.RemovedRefs = diffStringSets(specRefLabels(baseDoc), specRefLabels(headDoc))
+	return sd
+}
+
+func specItemLabels(d *specdoc.Doc) []string {
+	if d == nil {
+		return nil
+	}
+	out := make([]string, 0, len(d.Items))
+	for _, it := range d.Items {
+		out = append(out, firstNonEmpty(it.ID, it.Title))
+	}
+	return out
+}
+
+func specRefLabels(d *specdoc.Doc) []string {
+	if d == nil {
+		return nil
+	}
+	out := make([]string, 0, len(d.Refs))
+	for _, r := range d.Refs {
+		out = append(out, r.Kind+":"+r.Target)
+	}
+	return out
+}
+
+func buildMeaningFileDiff(path, status string, baseBytes []byte, hasBase bool, headBytes []byte, hasHead bool) MeaningFileDiff {
+	base := filepath.Base(filepath.FromSlash(path))
+	kind := "meaninggraph"
+	if modelspec.IsModelFile(base) {
+		kind = "modelspec"
+	}
+	md := MeaningFileDiff{
+		Path:   path,
+		Status: status,
+		Kind:   kind,
+	}
+	if kind == "meaninggraph" {
+		baseConcepts := extractMeaningConceptDigests(baseBytes, hasBase)
+		headConcepts := extractMeaningConceptDigests(headBytes, hasHead)
+		for k, hv := range headConcepts {
+			if bv, ok := baseConcepts[k]; !ok {
+				md.AddedConcepts = append(md.AddedConcepts, k)
+			} else if bv != hv {
+				md.ChangedConcepts = append(md.ChangedConcepts, k)
+			}
+		}
+		for k := range baseConcepts {
+			if _, ok := headConcepts[k]; !ok {
+				md.RemovedConcepts = append(md.RemovedConcepts, k)
+			}
+		}
+		sort.Strings(md.AddedConcepts)
+		sort.Strings(md.RemovedConcepts)
+		sort.Strings(md.ChangedConcepts)
+		md.Summary = fmt.Sprintf("meaninggraph %s: +%d -%d ~%d concepts", path, len(md.AddedConcepts), len(md.RemovedConcepts), len(md.ChangedConcepts))
+		return md
+	}
+
+	baseEnts := extractModelSpecEntityDigests(baseBytes, hasBase)
+	headEnts := extractModelSpecEntityDigests(headBytes, hasHead)
+	for k, hv := range headEnts {
+		if bv, ok := baseEnts[k]; !ok {
+			md.AddedConcepts = append(md.AddedConcepts, k)
+		} else if bv != hv {
+			md.ChangedConcepts = append(md.ChangedConcepts, k)
+		}
+	}
+	for k := range baseEnts {
+		if _, ok := headEnts[k]; !ok {
+			md.RemovedConcepts = append(md.RemovedConcepts, k)
+		}
+	}
+	sort.Strings(md.AddedConcepts)
+	sort.Strings(md.RemovedConcepts)
+	sort.Strings(md.ChangedConcepts)
+	md.Summary = fmt.Sprintf("modelspec %s: +%d -%d ~%d entities", path, len(md.AddedConcepts), len(md.RemovedConcepts), len(md.ChangedConcepts))
+	return md
+}
+
+func extractMeaningConceptDigests(data []byte, ok bool) map[string]string {
+	out := map[string]string{}
+	if !ok || len(data) == 0 {
+		return out
+	}
+	tmpDir, err := os.MkdirTemp("", "cg-meaning-*")
+	if err != nil {
+		return out
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	tmpPath := filepath.Join(tmpDir, "doc.meaning.yaml")
+	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+		return out
+	}
+	g, err := meaning.LoadFiles(meaning.OSFS{}, []string{tmpPath})
+	if err != nil || g == nil {
+		return out
+	}
+	for id, entry := range g.Concepts {
+		raw, _ := json.Marshal(entry.Concept)
+		out[id] = sha256HexString(string(raw))
+	}
+	return out
+}
+
+func extractModelSpecEntityDigests(data []byte, ok bool) map[string]string {
+	out := map[string]string{}
+	if !ok || len(data) == 0 {
+		return out
+	}
+	tmpDir, err := os.MkdirTemp("", "cg-modelspec-*")
+	if err != nil {
+		return out
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	tmpPath := filepath.Join(tmpDir, "model.modelspec.hcl")
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+		tmpPath = filepath.Join(tmpDir, "model.modelspec.json")
+	}
+	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+		return out
+	}
+	mods, _, err := modelspec.Load(modelspec.OSFS{}, []modelspec.Source{{Path: tmpPath, Abs: tmpPath}}, nil)
+	if err != nil {
+		return out
+	}
+	for _, m := range mods {
+		if m == nil {
+			continue
+		}
+		for _, c := range m.Concepts {
+			if c == nil {
+				continue
+			}
+			raw, _ := json.Marshal(c)
+			out[string(c.Kind)+":"+c.Name] = sha256HexString(string(raw))
+		}
+	}
+	return out
+}
+
+func discoverRehearseScenarios(projectRoot string) []discoveredScenario {
+	if projectRoot == "" {
+		return nil
+	}
+	var out []discoveredScenario
+	seen := map[string]bool{}
+
+	scanTree := func(rootDir string, requireTestsParent bool) {
+		if _, err := os.Stat(rootDir); err != nil {
+			return
+		}
+		_ = filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				name := d.Name()
+				if name == ".git" || name == ".codegraph" || name == "node_modules" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			base := d.Name()
+			if !strings.HasSuffix(strings.ToLower(base), ".md") || strings.EqualFold(base, "README.md") {
+				return nil
+			}
+			rel, rerr := filepath.Rel(projectRoot, path)
+			if rerr != nil {
+				return nil
+			}
+			relSlash := filepath.ToSlash(rel)
+			if requireTestsParent && !strings.Contains(relSlash, "/_tests/") {
+				return nil
+			}
+			if seen[relSlash] {
+				return nil
+			}
+			seen[relSlash] = true
+			data, rerr := os.ReadFile(path)
+			if rerr != nil {
+				return nil
+			}
+			body := string(data)
+			out = append(out, discoveredScenario{
+				File:     relSlash,
+				Verifies: parseScenarioVerifies(body),
+				Body:     body,
+			})
+			return nil
+		})
+	}
+
+	scanTree(filepath.Join(projectRoot, "spec", "features"), true)
+	scanTree(filepath.Join(projectRoot, "rehearse"), false)
+
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].File < out[j].File
+	})
+	return out
+}
+
+func parseScenarioVerifies(body string) []string {
+	var refs []string
+	for _, m := range reVerifiesLine.FindAllStringSubmatch(body, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		line := strings.TrimSpace(m[1])
+		btMatches := reBacktickRef.FindAllStringSubmatch(line, -1)
+		if len(btMatches) > 0 {
+			for _, bm := range btMatches {
+				if len(bm) >= 2 && strings.TrimSpace(bm[1]) != "" {
+					refs = appendUniqueString(refs, strings.TrimSpace(bm[1]))
+				}
+			}
+			continue
+		}
+		for part := range strings.SplitSeq(line, ",") {
+			trimmed := strings.TrimSpace(strings.Trim(part, "`"))
+			if trimmed != "" {
+				refs = appendUniqueString(refs, trimmed)
+			}
+		}
+	}
+	return refs
+}
+
+func evaluateRehearseStatus(
+	projectRoot, headSHA, currentHEAD string,
+	worktreeDirty bool,
+	discovered []discoveredScenario,
+	changedFiles []ChangedFileDiff,
+	impactedSlugs, impactedACRefs, impactedFlowIDs []string,
+) (ReviewRehearseSummary, []string) {
+	discoveredPaths := make([]string, 0, len(discovered))
+	for _, sc := range discovered {
+		discoveredPaths = append(discoveredPaths, sc.File)
+	}
+
+	summary := ReviewRehearseSummary{
+		OverallStatus:   "missing",
+		DiscoveredFiles: discoveredPaths,
+	}
+
+	var matched []discoveredScenario
+	matchedByMap := map[string][]string{}
+	for _, sc := range discovered {
+		var reasons []string
+		for _, v := range sc.Verifies {
+			for _, slug := range impactedSlugs {
+				if strings.Contains(v, slug) {
+					reasons = appendUniqueString(reasons, "slug:"+slug)
+				}
+			}
+			for _, ac := range impactedACRefs {
+				if strings.Contains(v, ac) || strings.HasSuffix(v, "#"+ac) {
+					reasons = appendUniqueString(reasons, "ac:"+ac)
+				}
+			}
+		}
+		for _, slug := range impactedSlugs {
+			if strings.Contains(sc.File, "/"+slug+"/_tests/") {
+				reasons = appendUniqueString(reasons, "feature_dir:"+slug)
+			}
+		}
+		for _, fid := range impactedFlowIDs {
+			if fid != "" && strings.Contains(sc.Body, fid) {
+				reasons = appendUniqueString(reasons, "flow:"+fid)
+			}
+		}
+		for _, cf := range changedFiles {
+			if cf.Path != "" && (sc.File == cf.Path || strings.Contains(sc.Body, cf.Path)) {
+				reasons = appendUniqueString(reasons, "file:"+cf.Path)
+			}
+		}
+		if len(reasons) > 0 {
+			matched = append(matched, sc)
+			matchedByMap[sc.File] = reasons
+		}
+	}
+
+	reportAbs := filepath.Join(projectRoot, filepath.FromSlash(defaultReviewPacketReportPath))
+	data, err := os.ReadFile(reportAbs)
+	var report *rehearseLatestReport
+	var staleness []string
+	var unapprovedAI []string
+
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			staleness = append(staleness, "missing_report (.specscore/rehearse/latest.json not found)")
+		} else {
+			summary.OverallStatus = "inconclusive"
+			staleness = append(staleness, fmt.Sprintf("unreadable_report (%v)", err))
+		}
+	} else {
+		summary.ReportPath = defaultReviewPacketReportPath
+		var rep rehearseLatestReport
+		if uerr := json.Unmarshal(data, &rep); uerr != nil {
+			summary.OverallStatus = "inconclusive"
+			staleness = append(staleness, fmt.Sprintf("invalid_report_json (%v)", uerr))
+		} else {
+			report = &rep
+			summary.ReportGitSHA = rep.GitSHA
+			summary.ReportGitDirty = rep.GitDirty
+			summary.ReportStartedAt = rep.StartedAt
+
+			if rep.GitDirty {
+				staleness = append(staleness, "recorded_from_dirty_worktree (git_dirty=true)")
+			}
+			if worktreeDirty {
+				staleness = append(staleness, "worktree_dirty (current working tree has uncommitted edits)")
+			}
+			if rep.GitSHA == "" {
+				staleness = append(staleness, "missing_report_git_sha")
+			} else if currentHEAD == "" {
+				staleness = append(staleness, "unknown_current_head")
+			} else if rep.GitSHA != currentHEAD {
+				staleness = append(staleness, fmt.Sprintf("head_advanced (report=%s current=%s)", shortSHA(rep.GitSHA), shortSHA(currentHEAD)))
+			}
+			if headSHA != "" && currentHEAD != "" && headSHA != currentHEAD {
+				staleness = append(staleness, fmt.Sprintf("head_ref_not_current_head (target=%s current=%s)", shortSHA(headSHA), shortSHA(currentHEAD)))
+			}
+			if isUnapprovedEvidence(rep.EvidenceClass, rep.EvidenceAuthority) {
+				msg := fmt.Sprintf("Rehearsal report %s uses unapproved evidence (class=%q authority=%q)", defaultReviewPacketReportPath, rep.EvidenceClass, rep.EvidenceAuthority)
+				unapprovedAI = append(unapprovedAI, msg)
+				staleness = append(staleness, "unapproved_ai_inferred_evidence")
+			}
+		}
+	}
+
+	reportByFile := map[string]rehearseScenarioReport{}
+	if report != nil {
+		for _, sr := range report.Scenarios {
+			reportByFile[filepath.ToSlash(sr.File)] = sr
+		}
+	}
+
+	isReportStale := len(staleness) > 0
+	anyFail := false
+	anyMissingScenario := false
+	anyUnapprovedScenario := false
+
+	for _, sc := range matched {
+		item := RehearseScenarioStatus{
+			File:      sc.File,
+			Verifies:  sc.Verifies,
+			MatchedBy: matchedByMap[sc.File],
+		}
+		if sr, ok := reportByFile[sc.File]; ok {
+			item.ReportedStatus = sr.Status
+			item.EvidenceClass = sr.EvidenceClass
+			item.EvidenceAuthority = sr.EvidenceAuthority
+			if len(item.Verifies) == 0 && len(sr.Verifies) > 0 {
+				item.Verifies = sr.Verifies
+			}
+			if isUnapprovedEvidence(sr.EvidenceClass, sr.EvidenceAuthority) {
+				anyUnapprovedScenario = true
+				item.Stale = true
+				item.EffectiveStatus = "inconclusive (unapproved_ai_evidence)"
+				unapprovedAI = appendUniqueString(unapprovedAI, fmt.Sprintf("Rehearsal scenario %s uses unapproved evidence (class=%q authority=%q)", sc.File, sr.EvidenceClass, sr.EvidenceAuthority))
+			} else if isReportStale {
+				item.Stale = true
+				item.EffectiveStatus = sr.Status + " (stale)"
+			} else {
+				item.EffectiveStatus = sr.Status
+				if sr.Status == "fail" {
+					anyFail = true
+				} else if sr.Status != "pass" {
+					anyMissingScenario = true
+				}
+			}
+		} else {
+			anyMissingScenario = true
+			item.ReportedStatus = "missing"
+			item.EffectiveStatus = "unrun"
+			item.Stale = isReportStale
+		}
+		summary.MatchedScenarios = append(summary.MatchedScenarios, item)
+	}
+
+	switch {
+	case report == nil:
+		if summary.OverallStatus != "inconclusive" {
+			summary.OverallStatus = "missing"
+		}
+	case anyFail:
+		summary.OverallStatus = "failing"
+	case isReportStale:
+		// Distinguish dirty/advanced SHA staleness vs unapproved/missing SHA inconclusiveness.
+		if slices.Contains(staleness, "missing_report_git_sha") || slices.Contains(staleness, "unknown_current_head") || slices.Contains(staleness, "unapproved_ai_inferred_evidence") {
+			summary.OverallStatus = "inconclusive"
+		} else {
+			summary.OverallStatus = "stale"
+		}
+	case anyUnapprovedScenario:
+		summary.OverallStatus = "inconclusive"
+	case len(matched) == 0:
+		staleness = append(staleness, "no_matched_rehearse_scenarios")
+		summary.OverallStatus = "missing"
+	case anyMissingScenario:
+		staleness = append(staleness, "matched_scenario_not_verified_pass")
+		summary.OverallStatus = "inconclusive"
+	default:
+		summary.OverallStatus = "fresh"
+	}
+
+	summary.StalenessReasons = staleness
+	return summary, unapprovedAI
+}
+
+func isUnapprovedEvidence(evidenceClass, evidenceAuthority string) bool {
+	if evidenceClass == "ai_inferred" {
+		return true
+	}
+	return evidenceAuthority == "discovered_candidate" || evidenceAuthority == "proposed_unapproved"
+}
+
+func buildRecommendedNextSteps(
+	baseRef, headRef string,
+	indexStale bool,
+	rehearse ReviewRehearseSummary,
+	pins []federation.PinStatus,
+	unapprovedAI []string,
+) []string {
+	var steps []string
+	if indexStale {
+		steps = append(steps, "codegrapher sync")
+	}
+	if len(rehearse.MatchedScenarios) > 0 {
+		var files []string
+		for _, ms := range rehearse.MatchedScenarios {
+			files = append(files, ms.File)
+		}
+		steps = append(steps, fmt.Sprintf("specscore rehearse run --compare %s..%s --affected %s", baseRef, headRef, strings.Join(files, " ")))
+	} else {
+		steps = append(steps, fmt.Sprintf("specscore rehearse run --compare %s..%s --affected", baseRef, headRef))
+	}
+	if len(rehearse.DiscoveredFiles) == 0 || len(rehearse.MatchedScenarios) == 0 {
+		steps = append(steps, "specscore rehearse new <feature-slug>#ac:<ac-slug>")
+	}
+	for _, pst := range pins {
+		switch pst.Status {
+		case federation.StatusInconclusiveOffline:
+			steps = appendUniqueString(steps, fmt.Sprintf("Re-run with --repos %s=/path/to/checkout to verify cross-repo pin %s", pst.Repo, pst.ExpectedPin))
+		case federation.StatusPinMismatch:
+			steps = appendUniqueString(steps, fmt.Sprintf("Align %s checkout (HEAD=%s) or update pinned ?ref=%s", pst.Repo, shortSHA(pst.ActualHEAD), shortSHA(pst.ExpectedPin)))
+		}
+	}
+	if len(unapprovedAI) > 0 {
+		steps = append(steps, "Review and explicitly approve or reject unapproved AI-inferred/discovered findings before merging")
+	}
+	return steps
+}
+
+func diffStringSets(base, head []string) (added, removed []string) {
+	baseSet := make(map[string]bool, len(base))
+	headSet := make(map[string]bool, len(head))
+	for _, s := range base {
+		if s != "" {
+			baseSet[s] = true
+		}
+	}
+	for _, s := range head {
+		if s != "" {
+			headSet[s] = true
+		}
+	}
+	for s := range headSet {
+		if !baseSet[s] {
+			added = append(added, s)
+		}
+	}
+	for s := range baseSet {
+		if !headSet[s] {
+			removed = append(removed, s)
+		}
+	}
+	sort.Strings(added)
+	sort.Strings(removed)
+	return added, removed
+}
+
+func featureSlugFromSpecPath(relPath string) string {
+	norm := filepath.ToSlash(relPath)
+	const marker = "spec/features/"
+	idx := strings.Index(norm, marker)
+	if idx < 0 {
+		return ""
+	}
+	rest := norm[idx+len(marker):]
+	parts := strings.Split(rest, "/")
+	if len(parts) == 0 || parts[0] == "" {
+		return ""
+	}
+	return parts[0]
+}
+
+func isTestFilePath(relPath string) bool {
+	p := filepath.ToSlash(relPath)
+	return strings.HasSuffix(p, "_test.go") || strings.Contains(p, ".test.") || strings.HasSuffix(p, "_test.py") || strings.Contains(p, "/_tests/")
+}
+
+func shortSHA(sha string) string {
+	if len(sha) > 10 {
+		return sha[:10]
+	}
+	return sha
+}
+
+func dedupeEvidenceRefs(refs []EvidenceRef) []EvidenceRef {
+	seen := make(map[string]bool, len(refs))
+	var out []EvidenceRef
+	for _, r := range refs {
+		key := fmt.Sprintf("%s:%d:%d:%s", r.FilePath, r.StartLine, r.EndLine, r.NodeID)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// FormatReviewPacketMarkdown renders the 4-part DEC-08 review packet as human-readable Markdown.
+func FormatReviewPacketMarkdown(p *ReviewPacket) string {
+	if p == nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Risky-Change PR Review Packet (`%s`..`%s`)\n\n", p.BaseRef, p.HeadRef)
+	fmt.Fprintf(&b, "- **Commits:** `%s` .. `%s` (dirty=`%t`)\n", shortSHA(p.BaseSHA), shortSHA(p.HeadSHA), p.GitDirty)
+	if p.Node != nil {
+		fmt.Fprintf(&b, "- **Layer / Authority:** `%s` / `%s` | **CacheHit:** `%t` | **IndexStale:** `%t`\n", p.Node.Layer, p.Node.Authority, p.Node.CacheHit, p.Node.IndexStale)
+		fmt.Fprintf(&b, "- **FreshnessDigest:** `%s`\n", p.Node.FreshnessDigest)
+	}
+	fmt.Fprintf(&b, "- **Changed Files:** %d\n\n", len(p.ChangedFiles))
+
+	b.WriteString("## 1. Five-Level Change Impact & S2 Coverage Boundaries\n\n")
+	fmt.Fprintf(&b, "- **Syntactic:** %d\n", len(p.Impact.Levels.Syntactic))
+	fmt.Fprintf(&b, "- **Structural:** %d\n", len(p.Impact.Levels.Structural))
+	fmt.Fprintf(&b, "- **Contractual:** %d\n", len(p.Impact.Levels.Contractual))
+	fmt.Fprintf(&b, "- **Behavioral:** %d (tests=%d)\n", len(p.Impact.Levels.Behavioral), len(p.Impact.AffectedTests))
+	fmt.Fprintf(&b, "- **Meaning:** %d\n", len(p.Impact.Levels.Meaning))
+	fmt.Fprintf(&b, "- **Affected Files:** %d\n\n", len(p.Impact.AffectedFiles))
+	b.WriteString("### S2 Coverage & Static-Analysis Boundaries\n")
+	for _, cb := range p.Impact.CoverageBoundaries {
+		fmt.Fprintf(&b, "- %s\n", cb)
+	}
+	b.WriteString("\n")
+
+	b.WriteString("## 2. OpenFlange / SpecsCore / MeaningGraph Contract & Flow Diffs\n\n")
+	fmt.Fprintf(&b, "- **Flow Diffs:** %d | **Spec Diffs:** %d | **Meaning/Model Diffs:** %d\n", len(p.Contracts.FlowDiffs), len(p.Contracts.SpecDiffs), len(p.Contracts.MeaningDiffs))
+	fmt.Fprintf(&b, "- **Cross-Repo Flows:** %d | **Federation Pin Checks:** %d\n", len(p.Contracts.CrossRepoFlows), len(p.Contracts.PinVerifications))
+	for _, fd := range p.Contracts.FlowDiffs {
+		verdict := "parsed"
+		if fd.Diff != nil {
+			verdict = fd.Diff.Verdict
+		}
+		fmt.Fprintf(&b, "- Flow `%s` (%s): status=%s verdict=%s\n", fd.Path, fd.FlowID, fd.Status, verdict)
+	}
+	for _, sd := range p.Contracts.SpecDiffs {
+		fmt.Fprintf(&b, "- Spec `%s` (%s): %s -> %s (+%d/-%d items)\n", sd.Path, sd.Slug, sd.BaseStatus, sd.HeadStatus, len(sd.AddedItems), len(sd.RemovedItems))
+	}
+	for _, md := range p.Contracts.MeaningDiffs {
+		fmt.Fprintf(&b, "- %s\n", md.Summary)
+	}
+	for _, cf := range p.Contracts.CrossRepoFlows {
+		fmt.Fprintf(&b, "- Cross-repo [%s] `%s` flow=`%s` pin=`%s` compatible=`%t`\n", cf.Direction, cf.Repo, cf.FlowID, cf.PinStatus.Status, cf.Compatible)
+	}
+	if p.Contracts.Disclaimer != "" {
+		fmt.Fprintf(&b, "\n> %s\n", p.Contracts.Disclaimer)
+	}
+	b.WriteString("\n")
+
+	b.WriteString("## 3. Rehearse Scenario Discovery & Verification Status\n\n")
+	fmt.Fprintf(&b, "- **Overall Status:** `%s`\n", p.Rehearse.OverallStatus)
+	if p.Rehearse.ReportPath != "" {
+		fmt.Fprintf(&b, "- **Report:** `%s` (git_sha=`%s`, git_dirty=`%t`, started_at=`%s`)\n",
+			p.Rehearse.ReportPath, shortSHA(p.Rehearse.ReportGitSHA), p.Rehearse.ReportGitDirty, p.Rehearse.ReportStartedAt)
+	}
+	for _, sr := range p.Rehearse.StalenessReasons {
+		fmt.Fprintf(&b, "- **Staleness / Caveat:** %s\n", sr)
+	}
+	fmt.Fprintf(&b, "- **Discovered Scenarios:** %d | **Matched Scenarios:** %d\n", len(p.Rehearse.DiscoveredFiles), len(p.Rehearse.MatchedScenarios))
+	for _, ms := range p.Rehearse.MatchedScenarios {
+		fmt.Fprintf(&b, "  - `%s`: reported=`%s`, effective=`%s` (matchedBy=%s)\n",
+			ms.File, ms.ReportedStatus, ms.EffectiveStatus, strings.Join(ms.MatchedBy, ","))
+	}
+	b.WriteString("\n")
+
+	b.WriteString("## 4. Unknowns, Implicit Assumptions & Verification Gaps\n\n")
+	fmt.Fprintf(&b, "- **Unverified Modified Files:** %d\n", len(p.UnknownsAndGaps.UnverifiedModifiedFiles))
+	for _, f := range p.UnknownsAndGaps.UnverifiedModifiedFiles {
+		fmt.Fprintf(&b, "  - `%s`\n", f)
+	}
+	fmt.Fprintf(&b, "- **Unverified Symbols:** %d\n", len(p.UnknownsAndGaps.UnverifiedSymbols))
+	fmt.Fprintf(&b, "- **Unapproved AI-Inferred Findings:** %d\n", len(p.UnknownsAndGaps.UnapprovedAIFindings))
+	for _, a := range p.UnknownsAndGaps.UnapprovedAIFindings {
+		fmt.Fprintf(&b, "  - %s\n", a)
+	}
+	fmt.Fprintf(&b, "- **Implicit Assumptions:** %d\n", len(p.UnknownsAndGaps.ImplicitAssumptions))
+	for _, a := range p.UnknownsAndGaps.ImplicitAssumptions {
+		fmt.Fprintf(&b, "  - %s\n", a)
+	}
+	b.WriteString("### Recommended Next Verification Steps\n")
+	for _, step := range p.UnknownsAndGaps.RecommendedNextSteps {
+		fmt.Fprintf(&b, "- `%s`\n", step)
+	}
+	return b.String()
+}

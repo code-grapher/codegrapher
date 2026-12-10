@@ -477,3 +477,62 @@ func HandleOrders() {
 		t.Fatalf("expected 1 verified CrossRepoFlow via CODEGRAPH_REPOS, got %+v", impEnv.CrossRepoFlows)
 	}
 }
+
+func TestIntelReviewPacketCLI(t *testing.T) {
+	t.Setenv("WB_CCI_DIR", t.TempDir())
+	projDir := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", projDir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-q")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(projDir, "go.mod"), []byte("module example.com/rp\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "calc.go"), []byte("package rp\nfunc Add(a, b int) int { return a + b }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "base")
+	baseSHA := runGit("rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(projDir, "calc.go"), []byte("package rp\nfunc Add(a, b, c int) int { return a + b + c }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "head")
+	headSHA := runGit("rev-parse", "HEAD")
+
+	idx, _, err := indexer.Init(projDir, indexer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = idx.Close()
+
+	jsonOut, err := runIntelCLI(t, "review-packet", "--base", baseSHA, "--head", headSHA, "--path", projDir, "--json")
+	if err != nil {
+		t.Fatalf("review-packet --json: %v", err)
+	}
+	var pkt intelligence.ReviewPacket
+	if err := json.Unmarshal([]byte(jsonOut), &pkt); err != nil {
+		t.Fatalf("unmarshal review packet: %v\n%s", err, jsonOut)
+	}
+	if pkt.BaseSHA != baseSHA || pkt.HeadSHA != headSHA || len(pkt.ChangedFiles) != 1 {
+		t.Fatalf("unexpected packet metadata: %+v", pkt)
+	}
+
+	mdOut, err := runIntelCLI(t, "review-packet", "--base", baseSHA, "--head", headSHA, "--path", projDir, "--format=markdown")
+	if err != nil {
+		t.Fatalf("review-packet --format=markdown: %v", err)
+	}
+	if !strings.Contains(mdOut, "## 1. Five-Level Change Impact") || !strings.Contains(mdOut, "## 4. Unknowns") {
+		t.Fatalf("unexpected markdown output:\n%s", mdOut)
+	}
+}
