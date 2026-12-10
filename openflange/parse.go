@@ -364,6 +364,7 @@ func (e *FlowEdge) UnmarshalYAML(value *yaml.Node) error {
 // SemanticContract captures producer guarantees or consumer expectations on a
 // pipe, port, or field. Supports both legacy scalar values and canonical RFC 0005 contract objects.
 type SemanticContract struct {
+	ID                        string                   `yaml:"id,omitempty" json:"id,omitempty"`
 	Cardinality               string                   `yaml:"cardinality,omitempty" json:"cardinality,omitempty"`
 	Completeness              string                   `yaml:"completeness,omitempty" json:"completeness,omitempty"`
 	ZeroValueHandling         string                   `yaml:"zero_value_handling,omitempty" json:"zeroValueHandling,omitempty"`
@@ -382,6 +383,8 @@ type SemanticContract struct {
 	Provenance                string                   `yaml:"provenance,omitempty" json:"provenance,omitempty"`
 	OrderingOrdered           *bool                    `yaml:"-" json:"orderingOrdered,omitempty"`
 	OrderingScope             string                   `yaml:"-" json:"orderingScope,omitempty"`
+	OrderingPartitionKey      []string                 `yaml:"-" json:"orderingPartitionKey,omitempty"`
+	OrderingMonotonic         *bool                    `yaml:"-" json:"orderingMonotonic,omitempty"`
 	UniquenessScope           string                   `yaml:"-" json:"uniquenessScope,omitempty"`
 	IdempotencyKey            string                   `yaml:"-" json:"idempotencyKey,omitempty"`
 	UnitsScaleFactor          *float64                 `yaml:"-" json:"unitsScaleFactor,omitempty"`
@@ -398,8 +401,10 @@ type SemanticContract struct {
 	FreshnessWatermarkMs      *int64                   `yaml:"-" json:"freshnessWatermarkMs,omitempty"`
 	ErrorPort                 string                   `yaml:"-" json:"errorPort,omitempty"`
 	ErrorRetryable            *bool                    `yaml:"-" json:"errorRetryable,omitempty"`
+	ErrorIdempotent           *bool                    `yaml:"-" json:"errorIdempotent,omitempty"`
 	ErrorMaxRetries           *int                     `yaml:"-" json:"errorMaxRetries,omitempty"`
 	OperationalClassification string                   `yaml:"-" json:"operationalClassification,omitempty"`
+	RateLimit                 string                   `yaml:"-" json:"rateLimit,omitempty"`
 	MaxThroughputRps          *float64                 `yaml:"-" json:"maxThroughputRps,omitempty"`
 	MaxPayloadBytes           *int64                   `yaml:"-" json:"maxPayloadBytes,omitempty"`
 	AvailabilitySlo           string                   `yaml:"-" json:"availabilitySlo,omitempty"`
@@ -418,6 +423,10 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 		key := strings.TrimSpace(value.Content[i].Value)
 		val := value.Content[i+1]
 		switch key {
+		case "id":
+			if val.Kind == yaml.ScalarNode {
+				out.ID = strings.TrimSpace(val.Value)
+			}
 		case "cardinality":
 			switch val.Kind {
 			case yaml.ScalarNode:
@@ -499,10 +508,12 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				out.Ordering = strings.TrimSpace(val.Value)
 			case yaml.MappingNode:
 				var obj struct {
-					Ordered *bool    `yaml:"ordered"`
-					Scope   string   `yaml:"scope"`
-					OrderBy []string `yaml:"orderBy"`
-					XOrder  string   `yaml:"x-ordering"`
+					Ordered      *bool    `yaml:"ordered"`
+					Scope        string   `yaml:"scope"`
+					OrderBy      []string `yaml:"orderBy"`
+					PartitionKey []string `yaml:"partitionKey"`
+					Monotonic    *bool    `yaml:"monotonic"`
+					XOrder       string   `yaml:"x-ordering"`
 				}
 				if err := val.Decode(&obj); err != nil {
 					return err
@@ -513,6 +524,13 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				}
 				if strings.TrimSpace(obj.Scope) != "" {
 					out.OrderingScope = strings.TrimSpace(obj.Scope)
+				}
+				if len(obj.PartitionKey) > 0 {
+					out.OrderingPartitionKey = append([]string(nil), obj.PartitionKey...)
+				}
+				if obj.Monotonic != nil {
+					v := *obj.Monotonic
+					out.OrderingMonotonic = &v
 				}
 				switch {
 				case obj.XOrder != "":
@@ -705,10 +723,11 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				out.Freshness = strings.TrimSpace(val.Value)
 			case yaml.MappingNode:
 				var obj struct {
-					MaxAgeMs    *int64 `yaml:"maxAgeMs"`
-					MaxAge      string `yaml:"maxAge"`
-					TimeBasis   string `yaml:"timeBasis"`
-					WatermarkMs *int64 `yaml:"watermarkMs"`
+					MaxAgeMs       *int64 `yaml:"maxAgeMs"`
+					MaxAge         string `yaml:"maxAge"`
+					TimeBasis      string `yaml:"timeBasis"`
+					WatermarkLagMs *int64 `yaml:"watermarkLagMs"`
+					WatermarkMs    *int64 `yaml:"watermarkMs"`
 				}
 				if err := val.Decode(&obj); err != nil {
 					return err
@@ -730,7 +749,10 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 						out.Timing = obj.TimeBasis
 					}
 				}
-				if obj.WatermarkMs != nil {
+				if obj.WatermarkLagMs != nil {
+					v := *obj.WatermarkLagMs
+					out.FreshnessWatermarkMs = &v
+				} else if obj.WatermarkMs != nil {
 					v := *obj.WatermarkMs
 					out.FreshnessWatermarkMs = &v
 				}
@@ -778,6 +800,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 					Mode       string `yaml:"mode"`
 					ErrorPort  string `yaml:"errorPort"`
 					Retryable  *bool  `yaml:"retryable"`
+					Idempotent *bool  `yaml:"idempotent"`
 					MaxRetries *int   `yaml:"maxRetries"`
 				}
 				if err := val.Decode(&obj); err != nil {
@@ -792,6 +815,10 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if obj.Retryable != nil {
 					v := *obj.Retryable
 					out.ErrorRetryable = &v
+				}
+				if obj.Idempotent != nil {
+					v := *obj.Idempotent
+					out.ErrorIdempotent = &v
 				}
 				if obj.MaxRetries != nil {
 					v := *obj.MaxRetries
@@ -847,6 +874,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 			if val.Kind == yaml.MappingNode {
 				var obj struct {
 					Classification   string   `yaml:"classification"`
+					RateLimit        string   `yaml:"rateLimit"`
 					MaxThroughputRps *float64 `yaml:"maxThroughputRps"`
 					MaxPayloadBytes  *int64   `yaml:"maxPayloadBytes"`
 					AvailabilitySlo  string   `yaml:"availabilitySlo"`
@@ -857,6 +885,9 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				}
 				if obj.Classification != "" {
 					out.OperationalClassification = obj.Classification
+				}
+				if obj.RateLimit != "" {
+					out.RateLimit = strings.TrimSpace(obj.RateLimit)
 				}
 				if obj.MaxThroughputRps != nil {
 					v := *obj.MaxThroughputRps
@@ -1746,6 +1777,9 @@ func mergeContracts(base, overlay SemanticContract) SemanticContract {
 		out.Extra = make(map[string]string, len(overlay.Extra))
 	}
 
+	if overlay.ID != "" {
+		out.ID = overlay.ID
+	}
 	if overlay.Cardinality != "" {
 		out.Cardinality = overlay.Cardinality
 	}
@@ -1813,6 +1847,16 @@ func mergeContracts(base, overlay SemanticContract) SemanticContract {
 	if overlay.OrderingScope != "" {
 		out.OrderingScope = overlay.OrderingScope
 	}
+	if base.OrderingPartitionKey != nil {
+		out.OrderingPartitionKey = append([]string(nil), base.OrderingPartitionKey...)
+	}
+	if len(overlay.OrderingPartitionKey) > 0 {
+		out.OrderingPartitionKey = append([]string(nil), overlay.OrderingPartitionKey...)
+	}
+	if overlay.OrderingMonotonic != nil {
+		v := *overlay.OrderingMonotonic
+		out.OrderingMonotonic = &v
+	}
 	if overlay.UniquenessScope != "" {
 		out.UniquenessScope = overlay.UniquenessScope
 	}
@@ -1869,12 +1913,19 @@ func mergeContracts(base, overlay SemanticContract) SemanticContract {
 		v := *overlay.ErrorRetryable
 		out.ErrorRetryable = &v
 	}
+	if overlay.ErrorIdempotent != nil {
+		v := *overlay.ErrorIdempotent
+		out.ErrorIdempotent = &v
+	}
 	if overlay.ErrorMaxRetries != nil {
 		v := *overlay.ErrorMaxRetries
 		out.ErrorMaxRetries = &v
 	}
 	if overlay.OperationalClassification != "" {
 		out.OperationalClassification = overlay.OperationalClassification
+	}
+	if overlay.RateLimit != "" {
+		out.RateLimit = overlay.RateLimit
 	}
 	if overlay.MaxThroughputRps != nil {
 		v := *overlay.MaxThroughputRps
@@ -1983,10 +2034,13 @@ func mergeFieldContract(base, overlay FieldContract) FieldContract {
 
 // HasData returns true if any semantic contract field is populated.
 func (c SemanticContract) HasData() bool {
-	return c.Cardinality != "" || c.Completeness != "" || c.ZeroValueHandling != "" ||
-		c.Ordering != "" || c.OrderingScope != "" || c.Units != "" || c.Rounding != "" ||
-		c.Timing != "" || c.Freshness != "" || c.Uniqueness != "" || c.UniquenessScope != "" ||
-		c.ErrorSemantics != "" || c.Interpretation != "" || c.OperationalClassification != "" ||
+	return c.ID != "" || c.Cardinality != "" || c.Completeness != "" || c.ZeroValueHandling != "" ||
+		c.Ordering != "" || c.OrderingScope != "" || len(c.OrderingPartitionKey) > 0 || c.OrderingMonotonic != nil ||
+		c.Units != "" || c.Rounding != "" ||
+		c.Timing != "" || c.Freshness != "" || c.FreshnessWatermarkMs != nil ||
+		c.Uniqueness != "" || c.UniquenessScope != "" ||
+		c.ErrorSemantics != "" || c.ErrorIdempotent != nil || c.Interpretation != "" ||
+		c.OperationalClassification != "" || c.RateLimit != "" ||
 		c.UnitsScaleFactor != nil || c.PrecisionDecimalPlaces != nil ||
 		len(c.Defaults) > 0 || len(c.Fields) > 0 || len(c.Assumptions) > 0 ||
 		len(c.Extra) > 0 || len(c.BusinessInvariants) > 0 || len(c.UnknownKeys) > 0

@@ -452,6 +452,7 @@ func CompareFlows(baseline, proposed *FlowDocument) *FlowDiffReport {
 			bg := mergeContracts(bn.Guarantees, bp.Guarantees)
 			pg := mergeContracts(pn.Guarantees, pp.Guarantees)
 			compareProducerGuaranteeDiffs(nodeID, portName, bg, pg, proposed, diff)
+			compareDroppedPortMeanings(nodeID, portName, "outputs", bp, pp, bg, pg, SeverityWarningAssumption, false, diff)
 		}
 
 		inPorts := unionSortedKeys(bn.Inputs, pn.Inputs)
@@ -460,7 +461,7 @@ func CompareFlows(baseline, proposed *FlowDocument) *FlowDiffReport {
 			pp := pn.Inputs[portName]
 			be := mergeContracts(bn.Expectations, bp.Expectations)
 			pe := mergeContracts(pn.Expectations, pp.Expectations)
-			compareConsumerExpectationDiffs(nodeID, portName, be, pe, diff)
+			compareConsumerExpectationDiffs(nodeID, portName, bp, pp, be, pe, diff)
 		}
 
 		// Check MeaningGraph and SpecsCore reference drift on nodes (dropped refs require human approval).
@@ -966,20 +967,75 @@ func compareContractPair(
 		}
 	}
 
-	// 6. Structured RFC 0005 sub-field checks (ordering.scope, units.scaleFactor/currencyField,
-	// precision.decimalPlaces, operationalConstraints.classification, timing SLA/timeout, uniqueness scope/key).
+	// 6. Structured RFC 0005 sub-field checks (ordering.scope/partitionKey/monotonic,
+	// units.scaleFactor/currencyField, precision.decimalPlaces, freshness.watermarkLagMs,
+	// errorSemantics.idempotent, operationalConstraints.classification/rateLimit,
+	// timing SLA/timeout, uniqueness scope/key).
 	if expectations.OrderingScope != "" && !strings.EqualFold(expectations.OrderingScope, "unordered") {
 		if guarantees.OrderingScope == "" {
 			if f := checkDimension(nextID("ordering_scope", ""), edgeLabel, prodNode, prodPort, consNode, consPort, prodProv, consProv, edgeProv, "ordering_scope", "", "", expectations.OrderingScope, false); f != nil {
 				findings = append(findings, *f)
 			}
-		} else if orderingScopeRank(guarantees.OrderingScope) < orderingScopeRank(expectations.OrderingScope) {
+		} else {
+			pRank := orderingScopeRank(guarantees.OrderingScope)
+			cRank := orderingScopeRank(expectations.OrderingScope)
+			switch {
+			case pRank < 0 || cRank < 0:
+				findings = append(findings, CompatibilityFinding{
+					ID: nextID("ordering_scope", ""), Severity: SeverityUncertain, Edge: edgeLabel,
+					ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+					Dimension: "ordering", ProducerValue: guarantees.OrderingScope, ConsumerExpected: expectations.OrderingScope,
+					Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+					Message: fmt.Sprintf("unrecognized ordering scope on %s: producer %q vs consumer %q", edgeLabel, guarantees.OrderingScope, expectations.OrderingScope),
+				})
+			case pRank < cRank:
+				findings = append(findings, CompatibilityFinding{
+					ID: nextID("ordering_scope", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+					ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+					Dimension: "ordering", ProducerValue: guarantees.OrderingScope, ConsumerExpected: expectations.OrderingScope,
+					Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+					Message: fmt.Sprintf("ordering scope mismatch on %s: producer %q is weaker than consumer expected %q", edgeLabel, guarantees.OrderingScope, expectations.OrderingScope),
+				})
+			}
+		}
+	}
+	if len(expectations.OrderingPartitionKey) > 0 {
+		switch {
+		case len(guarantees.OrderingPartitionKey) == 0:
 			findings = append(findings, CompatibilityFinding{
-				ID: nextID("ordering_scope", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ID: nextID("ordering_partition_key", ""), Severity: SeverityWarningAssumption, Edge: edgeLabel,
 				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
-				Dimension: "ordering", ProducerValue: guarantees.OrderingScope, ConsumerExpected: expectations.OrderingScope,
+				Dimension: "ordering", ConsumerExpected: strings.Join(expectations.OrderingPartitionKey, ","),
 				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
-				Message: fmt.Sprintf("ordering scope mismatch on %s: producer %q is weaker than consumer expected %q", edgeLabel, guarantees.OrderingScope, expectations.OrderingScope),
+				Message: fmt.Sprintf("undeclared ordering partitionKey on %s: consumer expects %v, producer made no guarantee", edgeLabel, expectations.OrderingPartitionKey),
+			})
+		case !slices.Equal(guarantees.OrderingPartitionKey, expectations.OrderingPartitionKey):
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("ordering_partition_key", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "ordering", ProducerValue: strings.Join(guarantees.OrderingPartitionKey, ","), ConsumerExpected: strings.Join(expectations.OrderingPartitionKey, ","),
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("ordering partitionKey mismatch on %s: producer %v vs consumer %v", edgeLabel, guarantees.OrderingPartitionKey, expectations.OrderingPartitionKey),
+			})
+		}
+	}
+	if expectations.OrderingMonotonic != nil && *expectations.OrderingMonotonic {
+		switch {
+		case guarantees.OrderingMonotonic == nil:
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("ordering_monotonic", ""), Severity: SeverityWarningAssumption, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "ordering", ConsumerExpected: "monotonic=true",
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("undeclared ordering.monotonic guarantee on %s: consumer expects monotonic=true", edgeLabel),
+			})
+		case !*guarantees.OrderingMonotonic:
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("ordering_monotonic", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "ordering", ProducerValue: "monotonic=false", ConsumerExpected: "monotonic=true",
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("ordering monotonicity mismatch on %s: producer guarantees monotonic=false, consumer expects monotonic=true", edgeLabel),
 			})
 		}
 	}
@@ -1044,14 +1100,83 @@ func compareContractPair(
 		})
 	}
 
-	if expectations.OperationalClassification != "" && guarantees.OperationalClassification != "" {
-		if classificationRank(guarantees.OperationalClassification) > classificationRank(expectations.OperationalClassification) {
+	if expectations.OperationalClassification != "" {
+		switch {
+		case guarantees.OperationalClassification == "":
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("operational_classification", ""), Severity: SeverityWarningAssumption, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "operational_constraints", ConsumerExpected: expectations.OperationalClassification,
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("undeclared operational classification on %s: consumer expects <= %q, producer made no declaration", edgeLabel, expectations.OperationalClassification),
+			})
+		case classificationRank(guarantees.OperationalClassification) > classificationRank(expectations.OperationalClassification):
 			findings = append(findings, CompatibilityFinding{
 				ID: nextID("operational_classification", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
 				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
 				Dimension: "operational_constraints", ProducerValue: guarantees.OperationalClassification, ConsumerExpected: expectations.OperationalClassification,
 				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
 				Message: fmt.Sprintf("operational classification mismatch on %s: producer emits %q exceeding consumer limit %q", edgeLabel, guarantees.OperationalClassification, expectations.OperationalClassification),
+			})
+		}
+	}
+	if expectations.RateLimit != "" {
+		switch {
+		case guarantees.RateLimit == "":
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("rate_limit", ""), Severity: SeverityWarningAssumption, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "operational_constraints", ConsumerExpected: expectations.RateLimit,
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("undeclared rateLimit on %s: consumer expects %q", edgeLabel, expectations.RateLimit),
+			})
+		case !strings.EqualFold(strings.TrimSpace(guarantees.RateLimit), strings.TrimSpace(expectations.RateLimit)):
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("rate_limit", ""), Severity: SeverityUncertain, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "operational_constraints", ProducerValue: guarantees.RateLimit, ConsumerExpected: expectations.RateLimit,
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("rateLimit expressions differ on %s (%q vs %q); cannot verify rate equivalence statically", edgeLabel, guarantees.RateLimit, expectations.RateLimit),
+			})
+		}
+	}
+	if expectations.FreshnessWatermarkMs != nil {
+		switch {
+		case guarantees.FreshnessWatermarkMs == nil:
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("freshness_watermark", ""), Severity: SeverityWarningAssumption, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "freshness", ConsumerExpected: fmt.Sprintf("watermarkLagMs=%d", *expectations.FreshnessWatermarkMs),
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("undeclared freshness watermarkLagMs on %s: consumer expects <= %dms", edgeLabel, *expectations.FreshnessWatermarkMs),
+			})
+		case *guarantees.FreshnessWatermarkMs > *expectations.FreshnessWatermarkMs:
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("freshness_watermark", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "freshness", ProducerValue: fmt.Sprintf("watermarkLagMs=%d", *guarantees.FreshnessWatermarkMs), ConsumerExpected: fmt.Sprintf("watermarkLagMs=%d", *expectations.FreshnessWatermarkMs),
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("freshness watermarkLagMs %dms exceeds consumer maximum %dms on %s", *guarantees.FreshnessWatermarkMs, *expectations.FreshnessWatermarkMs, edgeLabel),
+			})
+		}
+	}
+	if expectations.ErrorIdempotent != nil && *expectations.ErrorIdempotent {
+		switch {
+		case guarantees.ErrorIdempotent == nil:
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("error_idempotent", ""), Severity: SeverityWarningAssumption, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "error_semantics", ConsumerExpected: "idempotent=true",
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("undeclared errorSemantics.idempotent on %s: consumer expects idempotent=true", edgeLabel),
+			})
+		case !*guarantees.ErrorIdempotent:
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("error_idempotent", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "error_semantics", ProducerValue: "idempotent=false", ConsumerExpected: "idempotent=true",
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("errorSemantics idempotent mismatch on %s: producer guarantees false, consumer expects true", edgeLabel),
 			})
 		}
 	}
@@ -1077,14 +1202,33 @@ func compareContractPair(
 		}
 	}
 
-	if expectations.UniquenessScope != "" && guarantees.UniquenessScope != "" && orderingScopeRank(guarantees.UniquenessScope) < orderingScopeRank(expectations.UniquenessScope) {
-		findings = append(findings, CompatibilityFinding{
-			ID: nextID("uniqueness_scope", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
-			ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
-			Dimension: "uniqueness", ProducerValue: guarantees.UniquenessScope, ConsumerExpected: expectations.UniquenessScope,
-			Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
-			Message: fmt.Sprintf("uniqueness scope mismatch on %s: producer %q weaker than consumer %q", edgeLabel, guarantees.UniquenessScope, expectations.UniquenessScope),
-		})
+	if expectations.UniquenessScope != "" {
+		switch {
+		case guarantees.UniquenessScope == "":
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("uniqueness_scope", ""), Severity: SeverityWarningAssumption, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "uniqueness", ConsumerExpected: expectations.UniquenessScope,
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("undeclared uniqueness scope on %s: consumer expects %q, producer made no declaration", edgeLabel, expectations.UniquenessScope),
+			})
+		case uniquenessScopeRank(guarantees.UniquenessScope) < 0 || uniquenessScopeRank(expectations.UniquenessScope) < 0:
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("uniqueness_scope", ""), Severity: SeverityUncertain, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "uniqueness", ProducerValue: guarantees.UniquenessScope, ConsumerExpected: expectations.UniquenessScope,
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("unrecognized uniqueness scope on %s: producer %q vs consumer %q", edgeLabel, guarantees.UniquenessScope, expectations.UniquenessScope),
+			})
+		case uniquenessScopeRank(guarantees.UniquenessScope) < uniquenessScopeRank(expectations.UniquenessScope):
+			findings = append(findings, CompatibilityFinding{
+				ID: nextID("uniqueness_scope", ""), Severity: SeverityCriticalBreak, Edge: edgeLabel,
+				ProducerNode: prodNode, ProducerPort: prodPort, ConsumerNode: consNode, ConsumerPort: consPort,
+				Dimension: "uniqueness", ProducerValue: guarantees.UniquenessScope, ConsumerExpected: expectations.UniquenessScope,
+				Provenance: edgeProv, ProducerProvenance: prodProv, ConsumerProvenance: consProv,
+				Message: fmt.Sprintf("uniqueness scope mismatch on %s: producer %q weaker than consumer %q", edgeLabel, guarantees.UniquenessScope, expectations.UniquenessScope),
+			})
+		}
 	}
 	if expectations.IdempotencyKey != "" && guarantees.IdempotencyKey != "" && expectations.IdempotencyKey != guarantees.IdempotencyKey {
 		findings = append(findings, CompatibilityFinding{
@@ -1655,6 +1799,25 @@ func composeTransformEffects(
 	return effective, findings
 }
 
+func edgeScalarStrongerOrEqual(dim, edgeVal, portVal string) bool {
+	switch dim {
+	case "ordering_scope":
+		er := orderingScopeRank(edgeVal)
+		pr := orderingScopeRank(portVal)
+		return er >= 0 && pr >= 0 && er >= pr
+	case "uniqueness_scope":
+		er := uniquenessScopeRank(edgeVal)
+		pr := uniquenessScopeRank(portVal)
+		return er >= 0 && pr >= 0 && er >= pr
+	case "operational_constraints":
+		return classificationRank(edgeVal) <= classificationRank(portVal)
+	case "units_currency_field", "rate_limit":
+		return strings.EqualFold(strings.TrimSpace(edgeVal), strings.TrimSpace(portVal))
+	default:
+		return isStrongerOrEqual(dim, edgeVal, portVal)
+	}
+}
+
 func mergeAdditiveEdgeContract(
 	edgeLabel, prodNode, prodPort, consNode, consPort string,
 	prodProv, consProv, edgeProv, role string,
@@ -1664,8 +1827,42 @@ func mergeAdditiveEdgeContract(
 	out := mergeContracts(SemanticContract{}, portContract)
 	var findings []CompatibilityFinding
 	seq := seqOffset
+	isProducerGuarantee := role == "guarantees"
+
+	emit := func(sev Severity, suffix, prodVal, expVal, msg string) {
+		seq++
+		findings = append(findings, CompatibilityFinding{
+			ID:                 fmt.Sprintf("%s:edge_contract.%s#%d", edgeLabel, suffix, seq),
+			Severity:           sev,
+			Edge:               edgeLabel,
+			ProducerNode:       prodNode,
+			ProducerPort:       prodPort,
+			ConsumerNode:       consNode,
+			ConsumerPort:       consPort,
+			Dimension:          "edge_contract",
+			ProducerValue:      prodVal,
+			ConsumerExpected:   expVal,
+			Provenance:         edgeProv,
+			ProducerProvenance: prodProv,
+			ConsumerProvenance: consProv,
+			Message:            msg,
+		})
+	}
+
 	checkScalar := func(dim, portVal, edgeVal string, assign func(string)) {
 		if edgeVal == "" {
+			return
+		}
+		if isProducerGuarantee {
+			if portVal == "" {
+				emit(SeverityWarningAssumption, dim, "", edgeVal,
+					fmt.Sprintf("edge guarantees.%s=%q declared for undeclared producer guarantee on %s; producer guarantee remains undeclared and needs review", dim, edgeVal, edgeLabel))
+				return
+			}
+			if canonicalValue(dim, portVal) != canonicalValue(dim, edgeVal) {
+				emit(SeverityCriticalBreak, dim, portVal, edgeVal,
+					fmt.Sprintf("edge guarantees.%s=%q contradicts producer port guarantee %q (incompatible per RFC 0005 additive-only rule)", dim, edgeVal, portVal))
+			}
 			return
 		}
 		if portVal == "" {
@@ -1673,25 +1870,15 @@ func mergeAdditiveEdgeContract(
 			return
 		}
 		if canonicalValue(dim, portVal) != canonicalValue(dim, edgeVal) {
-			seq++
-			findings = append(findings, CompatibilityFinding{
-				ID:                 fmt.Sprintf("%s:edge_contract.%s#%d", edgeLabel, dim, seq),
-				Severity:           SeverityUncertain,
-				Edge:               edgeLabel,
-				ProducerNode:       prodNode,
-				ProducerPort:       prodPort,
-				ConsumerNode:       consNode,
-				ConsumerPort:       consPort,
-				Dimension:          "edge_contract",
-				ProducerValue:      portVal,
-				ConsumerExpected:   edgeVal,
-				Provenance:         edgeProv,
-				ProducerProvenance: prodProv,
-				ConsumerProvenance: consProv,
-				Message:            fmt.Sprintf("edge %s.%s attempted to override port %s=%q with %q; port contract preserved (additive-only rule)", role, dim, dim, portVal, edgeVal),
-			})
+			if edgeScalarStrongerOrEqual(dim, edgeVal, portVal) {
+				assign(edgeVal)
+				return
+			}
+			emit(SeverityCriticalBreak, dim, portVal, edgeVal,
+				fmt.Sprintf("edge %s.%s=%q contradicts or weakens consumer port expectation %q (incompatible per RFC 0005 additive-only rule)", role, dim, edgeVal, portVal))
 		}
 	}
+
 	checkScalar("cardinality", out.Cardinality, edgeContract.Cardinality, func(v string) { out.Cardinality = v })
 	checkScalar("completeness", out.Completeness, edgeContract.Completeness, func(v string) { out.Completeness = v })
 	checkScalar("zero_value_handling", out.ZeroValueHandling, edgeContract.ZeroValueHandling, func(v string) { out.ZeroValueHandling = v })
@@ -1704,25 +1891,148 @@ func mergeAdditiveEdgeContract(
 	checkScalar("error_semantics", out.ErrorSemantics, edgeContract.ErrorSemantics, func(v string) { out.ErrorSemantics = v })
 	checkScalar("interpretation", out.Interpretation, edgeContract.Interpretation, func(v string) { out.Interpretation = v })
 	checkScalar("ordering_scope", out.OrderingScope, edgeContract.OrderingScope, func(v string) { out.OrderingScope = v })
+	checkScalar("uniqueness_scope", out.UniquenessScope, edgeContract.UniquenessScope, func(v string) { out.UniquenessScope = v })
 	checkScalar("operational_constraints", out.OperationalClassification, edgeContract.OperationalClassification, func(v string) { out.OperationalClassification = v })
+	checkScalar("units_currency_field", out.UnitsCurrencyField, edgeContract.UnitsCurrencyField, func(v string) { out.UnitsCurrencyField = v })
+	checkScalar("rate_limit", out.RateLimit, edgeContract.RateLimit, func(v string) { out.RateLimit = v })
 
-	if edgeContract.UnitsScaleFactor != nil && out.UnitsScaleFactor == nil {
-		v := *edgeContract.UnitsScaleFactor
-		out.UnitsScaleFactor = &v
+	if edgeContract.UnitsScaleFactor != nil {
+		ev := *edgeContract.UnitsScaleFactor
+		switch {
+		case isProducerGuarantee && out.UnitsScaleFactor == nil:
+			emit(SeverityWarningAssumption, "units_scaleFactor", "", fmt.Sprintf("%g", ev),
+				fmt.Sprintf("edge guarantees.units.scaleFactor=%g declared for undeclared producer guarantee", ev))
+		case out.UnitsScaleFactor == nil:
+			out.UnitsScaleFactor = &ev
+		case *out.UnitsScaleFactor != ev:
+			emit(SeverityCriticalBreak, "units_scaleFactor", fmt.Sprintf("%g", *out.UnitsScaleFactor), fmt.Sprintf("%g", ev),
+				fmt.Sprintf("edge %s.units.scaleFactor=%g conflicts with port %g (incompatible)", role, ev, *out.UnitsScaleFactor))
+		}
 	}
-	if edgeContract.PrecisionDecimalPlaces != nil && out.PrecisionDecimalPlaces == nil {
-		v := *edgeContract.PrecisionDecimalPlaces
-		out.PrecisionDecimalPlaces = &v
+	if edgeContract.PrecisionDecimalPlaces != nil {
+		ev := *edgeContract.PrecisionDecimalPlaces
+		switch {
+		case isProducerGuarantee && out.PrecisionDecimalPlaces == nil:
+			emit(SeverityWarningAssumption, "precision_decimalPlaces", "", fmt.Sprintf("%d", ev),
+				fmt.Sprintf("edge guarantees.precision.decimalPlaces=%d declared for undeclared producer guarantee", ev))
+		case out.PrecisionDecimalPlaces == nil:
+			out.PrecisionDecimalPlaces = &ev
+		case isProducerGuarantee && *out.PrecisionDecimalPlaces != ev:
+			emit(SeverityCriticalBreak, "precision_decimalPlaces", fmt.Sprintf("%d", *out.PrecisionDecimalPlaces), fmt.Sprintf("%d", ev),
+				fmt.Sprintf("edge guarantees.precision.decimalPlaces=%d contradicts producer %d (incompatible)", ev, *out.PrecisionDecimalPlaces))
+		case !isProducerGuarantee && ev < *out.PrecisionDecimalPlaces:
+			emit(SeverityCriticalBreak, "precision_decimalPlaces", fmt.Sprintf("%d", *out.PrecisionDecimalPlaces), fmt.Sprintf("%d", ev),
+				fmt.Sprintf("edge %s.precision.decimalPlaces=%d weakens consumer expectation %d (incompatible)", role, ev, *out.PrecisionDecimalPlaces))
+		case !isProducerGuarantee && ev > *out.PrecisionDecimalPlaces:
+			out.PrecisionDecimalPlaces = &ev
+		}
+	}
+	if edgeContract.FreshnessWatermarkMs != nil {
+		ev := *edgeContract.FreshnessWatermarkMs
+		switch {
+		case isProducerGuarantee && out.FreshnessWatermarkMs == nil:
+			emit(SeverityWarningAssumption, "freshness_watermarkLagMs", "", fmt.Sprintf("%d", ev),
+				fmt.Sprintf("edge guarantees.freshness.watermarkLagMs=%d declared for undeclared producer guarantee", ev))
+		case out.FreshnessWatermarkMs == nil:
+			out.FreshnessWatermarkMs = &ev
+		case isProducerGuarantee && *out.FreshnessWatermarkMs != ev:
+			emit(SeverityCriticalBreak, "freshness_watermarkLagMs", fmt.Sprintf("%d", *out.FreshnessWatermarkMs), fmt.Sprintf("%d", ev),
+				fmt.Sprintf("edge guarantees.freshness.watermarkLagMs=%d contradicts producer %d (incompatible)", ev, *out.FreshnessWatermarkMs))
+		case !isProducerGuarantee && ev > *out.FreshnessWatermarkMs:
+			emit(SeverityCriticalBreak, "freshness_watermarkLagMs", fmt.Sprintf("%d", *out.FreshnessWatermarkMs), fmt.Sprintf("%d", ev),
+				fmt.Sprintf("edge %s.freshness.watermarkLagMs=%d relaxes consumer expectation %d (incompatible)", role, ev, *out.FreshnessWatermarkMs))
+		case !isProducerGuarantee && ev < *out.FreshnessWatermarkMs:
+			out.FreshnessWatermarkMs = &ev
+		}
+	}
+	if edgeContract.OrderingMonotonic != nil {
+		ev := *edgeContract.OrderingMonotonic
+		switch {
+		case isProducerGuarantee && out.OrderingMonotonic == nil:
+			emit(SeverityWarningAssumption, "ordering_monotonic", "", fmt.Sprintf("%v", ev),
+				fmt.Sprintf("edge guarantees.ordering.monotonic=%v declared for undeclared producer guarantee", ev))
+		case out.OrderingMonotonic == nil:
+			out.OrderingMonotonic = &ev
+		case *out.OrderingMonotonic != ev && (isProducerGuarantee || (*out.OrderingMonotonic && !ev)):
+			emit(SeverityCriticalBreak, "ordering_monotonic", fmt.Sprintf("%v", *out.OrderingMonotonic), fmt.Sprintf("%v", ev),
+				fmt.Sprintf("edge %s.ordering.monotonic=%v conflicts with port %v (incompatible)", role, ev, *out.OrderingMonotonic))
+		case !isProducerGuarantee && !*out.OrderingMonotonic && ev:
+			out.OrderingMonotonic = &ev
+		}
+	}
+	if edgeContract.ErrorIdempotent != nil {
+		ev := *edgeContract.ErrorIdempotent
+		switch {
+		case isProducerGuarantee && out.ErrorIdempotent == nil:
+			emit(SeverityWarningAssumption, "errorSemantics_idempotent", "", fmt.Sprintf("%v", ev),
+				fmt.Sprintf("edge guarantees.errorSemantics.idempotent=%v declared for undeclared producer guarantee", ev))
+		case out.ErrorIdempotent == nil:
+			out.ErrorIdempotent = &ev
+		case *out.ErrorIdempotent != ev && (isProducerGuarantee || (*out.ErrorIdempotent && !ev)):
+			emit(SeverityCriticalBreak, "errorSemantics_idempotent", fmt.Sprintf("%v", *out.ErrorIdempotent), fmt.Sprintf("%v", ev),
+				fmt.Sprintf("edge %s.errorSemantics.idempotent=%v conflicts with port %v (incompatible)", role, ev, *out.ErrorIdempotent))
+		case !isProducerGuarantee && !*out.ErrorIdempotent && ev:
+			out.ErrorIdempotent = &ev
+		}
+	}
+	if len(edgeContract.OrderingPartitionKey) > 0 {
+		switch {
+		case isProducerGuarantee && len(out.OrderingPartitionKey) == 0:
+			emit(SeverityWarningAssumption, "ordering_partitionKey", "", strings.Join(edgeContract.OrderingPartitionKey, ","),
+				fmt.Sprintf("edge guarantees.ordering.partitionKey=%v declared for undeclared producer guarantee", edgeContract.OrderingPartitionKey))
+		case len(out.OrderingPartitionKey) == 0:
+			out.OrderingPartitionKey = append([]string(nil), edgeContract.OrderingPartitionKey...)
+		case !slices.Equal(out.OrderingPartitionKey, edgeContract.OrderingPartitionKey):
+			emit(SeverityCriticalBreak, "ordering_partitionKey", strings.Join(out.OrderingPartitionKey, ","), strings.Join(edgeContract.OrderingPartitionKey, ","),
+				fmt.Sprintf("edge %s.ordering.partitionKey=%v conflicts with port %v (incompatible)", role, edgeContract.OrderingPartitionKey, out.OrderingPartitionKey))
+		}
 	}
 	for k, v := range edgeContract.Defaults {
+		if isProducerGuarantee {
+			if existing, exists := out.Defaults[k]; !exists {
+				emit(SeverityWarningAssumption, "defaults."+k, "", v,
+					fmt.Sprintf("edge guarantees.defaults.%s=%q declared for undeclared producer default", k, v))
+			} else if existing != v {
+				emit(SeverityCriticalBreak, "defaults."+k, existing, v,
+					fmt.Sprintf("edge guarantees.defaults.%s=%q contradicts producer %q (incompatible)", k, v, existing))
+			}
+			continue
+		}
 		if out.Defaults == nil {
 			out.Defaults = map[string]string{}
 		}
-		if _, exists := out.Defaults[k]; !exists {
+		if existing, exists := out.Defaults[k]; !exists {
 			out.Defaults[k] = v
+		} else if existing != v {
+			emit(SeverityCriticalBreak, "defaults."+k, existing, v,
+				fmt.Sprintf("edge %s.defaults.%s=%q contradicts consumer expectation %q (incompatible)", role, k, v, existing))
 		}
 	}
 	for fn, fc := range edgeContract.Fields {
+		if isProducerGuarantee {
+			existing, exists := out.Fields[fn]
+			if !exists {
+				emit(SeverityWarningAssumption, "fields."+fn, "", fn,
+					fmt.Sprintf("edge guarantees.fields.%s declared for undeclared producer field contract", fn))
+				continue
+			}
+			checkFieldEdgeDiff := func(sub, pval, eval string) {
+				if eval == "" {
+					return
+				}
+				if pval == "" {
+					emit(SeverityWarningAssumption, "fields."+fn+"."+sub, "", eval,
+						fmt.Sprintf("edge guarantees.fields.%s.%s=%q declared for undeclared producer field contract", fn, sub, eval))
+				} else if canonicalValue(sub, pval) != canonicalValue(sub, eval) {
+					emit(SeverityCriticalBreak, "fields."+fn+"."+sub, pval, eval,
+						fmt.Sprintf("edge guarantees.fields.%s.%s=%q contradicts producer %q (incompatible)", fn, sub, eval, pval))
+				}
+			}
+			checkFieldEdgeDiff("units", existing.Units, fc.Units)
+			checkFieldEdgeDiff("rounding", existing.Rounding, fc.Rounding)
+			checkFieldEdgeDiff("zero_value_handling", existing.ZeroValueHandling, fc.ZeroValueHandling)
+			continue
+		}
 		if out.Fields == nil {
 			out.Fields = map[string]FieldContract{}
 		}
@@ -1731,30 +2041,122 @@ func mergeAdditiveEdgeContract(
 		} else {
 			if existing.Units == "" {
 				existing.Units = fc.Units
+			} else if fc.Units != "" && canonicalValue("units", existing.Units) != canonicalValue("units", fc.Units) {
+				emit(SeverityCriticalBreak, "fields."+fn+".units", existing.Units, fc.Units,
+					fmt.Sprintf("edge %s.fields.%s.units=%q conflicts with port %q (incompatible)", role, fn, fc.Units, existing.Units))
 			}
 			if existing.Rounding == "" {
 				existing.Rounding = fc.Rounding
+			} else if fc.Rounding != "" && canonicalValue("rounding", existing.Rounding) != canonicalValue("rounding", fc.Rounding) && !isStrongerOrEqual("rounding", fc.Rounding, existing.Rounding) {
+				emit(SeverityCriticalBreak, "fields."+fn+".rounding", existing.Rounding, fc.Rounding,
+					fmt.Sprintf("edge %s.fields.%s.rounding=%q weakens port %q (incompatible)", role, fn, fc.Rounding, existing.Rounding))
 			}
 			if existing.ZeroValueHandling == "" {
 				existing.ZeroValueHandling = fc.ZeroValueHandling
+			} else if fc.ZeroValueHandling != "" && canonicalValue("zero_value_handling", existing.ZeroValueHandling) != canonicalValue("zero_value_handling", fc.ZeroValueHandling) {
+				emit(SeverityCriticalBreak, "fields."+fn+".zero_value_handling", existing.ZeroValueHandling, fc.ZeroValueHandling,
+					fmt.Sprintf("edge %s.fields.%s zero_value_handling=%q conflicts with port %q (incompatible)", role, fn, fc.ZeroValueHandling, existing.ZeroValueHandling))
 			}
 			out.Fields[fn] = existing
 		}
 	}
 	for _, inv := range edgeContract.BusinessInvariants {
 		key := invariantKey(inv)
-		if key != "" && !hasBusinessInvariant(out.BusinessInvariants, key) {
+		if key == "" {
+			continue
+		}
+		if isProducerGuarantee {
+			if !hasBusinessInvariant(out.BusinessInvariants, key) {
+				emit(SeverityWarningAssumption, "businessInvariants", "", key,
+					fmt.Sprintf("edge guarantees.businessInvariants %q declared for undeclared producer invariant", key))
+			}
+			continue
+		}
+		if !hasBusinessInvariant(out.BusinessInvariants, key) {
 			out.BusinessInvariants = append(out.BusinessInvariants, inv)
 		}
 	}
-	out.Assumptions = append(out.Assumptions, edgeContract.Assumptions...)
+	if !isProducerGuarantee {
+		out.Assumptions = append(out.Assumptions, edgeContract.Assumptions...)
+	}
 	for _, uk := range edgeContract.UnknownKeys {
 		out.UnknownKeys = appendUniqueRef(out.UnknownKeys, uk)
 	}
 	return out, findings
 }
 
-func compareConsumerExpectationDiffs(nodeID, portName string, be, pe SemanticContract, diff *FlowDiffReport) {
+func compareDroppedPortMeanings(nodeID, portName, dir string, bp, pp FlowPort, bc, pc SemanticContract, sev Severity, breaking bool, diff *FlowDiffReport) {
+	basePort := append([]string(nil), bp.PortMeanings...)
+	propPort := append([]string(nil), pp.PortMeanings...)
+	if dropped := missingRefs(basePort, propPort); len(dropped) > 0 {
+		if breaking {
+			diff.HasBreakingDiff = true
+		}
+		diff.RequiresHumanApproval = true
+		diff.Findings = append(diff.Findings, ProposedChangeFinding{
+			Kind: ChangeMeaningDrift, Severity: sev, Node: nodeID, Port: portName,
+			Dimension: "semantic", BaselineValue: strings.Join(basePort, ","), ProposedValue: strings.Join(propPort, ","),
+			Provenance: ProvenanceProposed,
+			Message:    fmt.Sprintf("%s.%s.%s dropped port semantic meanings %v (requires human approval)", nodeID, dir, portName, dropped),
+		})
+	}
+	baseFields := map[string][]string{}
+	for fn, refs := range bp.FieldMeanings {
+		baseFields[fn] = append(baseFields[fn], refs...)
+	}
+	for fn, fc := range bc.Fields {
+		if len(fc.Meaning) > 0 {
+			baseFields[fn] = append(baseFields[fn], fc.Meaning...)
+		}
+	}
+	propFields := map[string][]string{}
+	for fn, refs := range pp.FieldMeanings {
+		propFields[fn] = append(propFields[fn], refs...)
+	}
+	for fn, fc := range pc.Fields {
+		if len(fc.Meaning) > 0 {
+			propFields[fn] = append(propFields[fn], fc.Meaning...)
+		}
+	}
+	fieldNames := make([]string, 0, len(baseFields))
+	for fn := range baseFields {
+		fieldNames = append(fieldNames, fn)
+	}
+	sort.Strings(fieldNames)
+	for _, fn := range fieldNames {
+		if dropped := missingRefs(baseFields[fn], propFields[fn]); len(dropped) > 0 {
+			if breaking {
+				diff.HasBreakingDiff = true
+			}
+			diff.RequiresHumanApproval = true
+			diff.Findings = append(diff.Findings, ProposedChangeFinding{
+				Kind: ChangeMeaningDrift, Severity: sev, Node: nodeID, Port: portName,
+				Dimension: "semantic", Field: fn, BaselineValue: strings.Join(baseFields[fn], ","), ProposedValue: strings.Join(propFields[fn], ","),
+				Provenance: ProvenanceProposed,
+				Message:    fmt.Sprintf("%s.%s.%s field %q dropped semantic meanings %v (requires human approval)", nodeID, dir, portName, fn, dropped),
+			})
+		}
+	}
+}
+
+func addWeakenedExpectationFinding(nodeID, portName, dim, field, bval, pval string, diff *FlowDiffReport) {
+	diff.HasBreakingDiff = true
+	diff.RequiresHumanApproval = true
+	diff.Findings = append(diff.Findings, ProposedChangeFinding{
+		Kind:          ChangeExpectationWeakened,
+		Severity:      SeverityCriticalBreak,
+		Node:          nodeID,
+		Port:          portName,
+		Dimension:     dim,
+		Field:         field,
+		BaselineValue: bval,
+		ProposedValue: pval,
+		Provenance:    ProvenanceProposed,
+		Message:       fmt.Sprintf("%s.inputs.%s weakened or removed expectation %s (%q -> %q; requires human approval)", nodeID, portName, dim, bval, pval),
+	})
+}
+
+func compareConsumerExpectationDiffs(nodeID, portName string, bp, pp FlowPort, be, pe SemanticContract, diff *FlowDiffReport) {
 	dims := []string{
 		"cardinality", "completeness", "zero_value_handling", "ordering",
 		"units", "rounding", "timing", "freshness", "uniqueness", "error_semantics", "interpretation",
@@ -1766,21 +2168,129 @@ func compareConsumerExpectationDiffs(nodeID, portName string, be, pe SemanticCon
 			continue
 		}
 		if pval == "" || !isStrongerOrEqual(dim, pval, bval) {
-			diff.HasBreakingDiff = true
-			diff.RequiresHumanApproval = true
-			diff.Findings = append(diff.Findings, ProposedChangeFinding{
-				Kind:          ChangeExpectationWeakened,
-				Severity:      SeverityCriticalBreak,
-				Node:          nodeID,
-				Port:          portName,
-				Dimension:     dim,
-				BaselineValue: bval,
-				ProposedValue: pval,
-				Provenance:    ProvenanceProposed,
-				Message:       fmt.Sprintf("%s.inputs.%s weakened or removed expectation %s (%q -> %q; requires human approval)", nodeID, portName, dim, bval, pval),
-			})
+			addWeakenedExpectationFinding(nodeID, portName, dim, "", bval, pval, diff)
 		}
 	}
+
+	if be.OrderingScope != "" && !strings.EqualFold(be.OrderingScope, "unordered") {
+		if pe.OrderingScope == "" || orderingScopeRank(pe.OrderingScope) < orderingScopeRank(be.OrderingScope) {
+			addWeakenedExpectationFinding(nodeID, portName, "ordering_scope", "", be.OrderingScope, pe.OrderingScope, diff)
+		}
+	}
+	if be.UniquenessScope != "" {
+		if pe.UniquenessScope == "" || uniquenessScopeRank(pe.UniquenessScope) < uniquenessScopeRank(be.UniquenessScope) {
+			addWeakenedExpectationFinding(nodeID, portName, "uniqueness_scope", "", be.UniquenessScope, pe.UniquenessScope, diff)
+		}
+	}
+	if be.UnitsScaleFactor != nil {
+		bval := fmt.Sprintf("scaleFactor=%g", *be.UnitsScaleFactor)
+		if pe.UnitsScaleFactor == nil {
+			addWeakenedExpectationFinding(nodeID, portName, "units", "", bval, "", diff)
+		} else if *pe.UnitsScaleFactor != *be.UnitsScaleFactor {
+			addWeakenedExpectationFinding(nodeID, portName, "units", "", bval, fmt.Sprintf("scaleFactor=%g", *pe.UnitsScaleFactor), diff)
+		}
+	}
+	if be.UnitsCurrencyField != "" && !strings.EqualFold(be.UnitsCurrencyField, pe.UnitsCurrencyField) {
+		addWeakenedExpectationFinding(nodeID, portName, "units", "", be.UnitsCurrencyField, pe.UnitsCurrencyField, diff)
+	}
+	if be.PrecisionDecimalPlaces != nil {
+		bval := fmt.Sprintf("decimalPlaces=%d", *be.PrecisionDecimalPlaces)
+		if pe.PrecisionDecimalPlaces == nil {
+			addWeakenedExpectationFinding(nodeID, portName, "precision", "", bval, "", diff)
+		} else if *pe.PrecisionDecimalPlaces < *be.PrecisionDecimalPlaces {
+			addWeakenedExpectationFinding(nodeID, portName, "precision", "", bval, fmt.Sprintf("decimalPlaces=%d", *pe.PrecisionDecimalPlaces), diff)
+		}
+	}
+	if be.OperationalClassification != "" {
+		if pe.OperationalClassification == "" || classificationRank(pe.OperationalClassification) > classificationRank(be.OperationalClassification) {
+			addWeakenedExpectationFinding(nodeID, portName, "operational_constraints", "", be.OperationalClassification, pe.OperationalClassification, diff)
+		}
+	}
+	if be.FreshnessWatermarkMs != nil {
+		bval := fmt.Sprintf("watermarkLagMs=%d", *be.FreshnessWatermarkMs)
+		if pe.FreshnessWatermarkMs == nil {
+			addWeakenedExpectationFinding(nodeID, portName, "freshness", "", bval, "", diff)
+		} else if *pe.FreshnessWatermarkMs > *be.FreshnessWatermarkMs {
+			addWeakenedExpectationFinding(nodeID, portName, "freshness", "", bval, fmt.Sprintf("watermarkLagMs=%d", *pe.FreshnessWatermarkMs), diff)
+		}
+	}
+	if len(be.OrderingPartitionKey) > 0 && !slices.Equal(be.OrderingPartitionKey, pe.OrderingPartitionKey) {
+		addWeakenedExpectationFinding(nodeID, portName, "ordering", "", strings.Join(be.OrderingPartitionKey, ","), strings.Join(pe.OrderingPartitionKey, ","), diff)
+	}
+	if be.OrderingMonotonic != nil && *be.OrderingMonotonic && (pe.OrderingMonotonic == nil || !*pe.OrderingMonotonic) {
+		pval := ""
+		if pe.OrderingMonotonic != nil {
+			pval = fmt.Sprintf("%v", *pe.OrderingMonotonic)
+		}
+		addWeakenedExpectationFinding(nodeID, portName, "ordering", "", "monotonic=true", pval, diff)
+	}
+	if be.ErrorIdempotent != nil && *be.ErrorIdempotent && (pe.ErrorIdempotent == nil || !*pe.ErrorIdempotent) {
+		pval := ""
+		if pe.ErrorIdempotent != nil {
+			pval = fmt.Sprintf("%v", *pe.ErrorIdempotent)
+		}
+		addWeakenedExpectationFinding(nodeID, portName, "error_semantics", "", "idempotent=true", pval, diff)
+	}
+
+	fieldNames := make([]string, 0, len(be.Fields))
+	for fn := range be.Fields {
+		fieldNames = append(fieldNames, fn)
+	}
+	sort.Strings(fieldNames)
+	for _, fn := range fieldNames {
+		bf := be.Fields[fn]
+		pf := pe.Fields[fn]
+		fdims := []struct{ dim, bv, pv string }{
+			{"units", bf.Units, pf.Units},
+			{"rounding", bf.Rounding, pf.Rounding},
+			{"zero_value_handling", bf.ZeroValueHandling, pf.ZeroValueHandling},
+			{"ordering", bf.Ordering, pf.Ordering},
+			{"completeness", bf.Completeness, pf.Completeness},
+			{"timing", bf.Timing, pf.Timing},
+			{"defaults", bf.Default, pf.Default},
+		}
+		for _, fd := range fdims {
+			if fd.bv == "" {
+				continue
+			}
+			if fd.pv == "" || !isStrongerOrEqual(fd.dim, fd.pv, fd.bv) {
+				addWeakenedExpectationFinding(nodeID, portName, fd.dim, fn, fd.bv, fd.pv, diff)
+			}
+		}
+		if bf.ScaleFactor != nil {
+			bv := fmt.Sprintf("scaleFactor=%g", *bf.ScaleFactor)
+			if pf.ScaleFactor == nil || *pf.ScaleFactor != *bf.ScaleFactor {
+				pv := ""
+				if pf.ScaleFactor != nil {
+					pv = fmt.Sprintf("scaleFactor=%g", *pf.ScaleFactor)
+				}
+				addWeakenedExpectationFinding(nodeID, portName, "units", fn, bv, pv, diff)
+			}
+		}
+		if bf.CurrencyField != "" && !strings.EqualFold(bf.CurrencyField, pf.CurrencyField) {
+			addWeakenedExpectationFinding(nodeID, portName, "units", fn, bf.CurrencyField, pf.CurrencyField, diff)
+		}
+		if bf.DecimalPlaces != nil {
+			bv := fmt.Sprintf("decimalPlaces=%d", *bf.DecimalPlaces)
+			if pf.DecimalPlaces == nil || *pf.DecimalPlaces < *bf.DecimalPlaces {
+				pv := ""
+				if pf.DecimalPlaces != nil {
+					pv = fmt.Sprintf("decimalPlaces=%d", *pf.DecimalPlaces)
+				}
+				addWeakenedExpectationFinding(nodeID, portName, "precision", fn, bv, pv, diff)
+			}
+		}
+		if bf.Nullable != nil && !*bf.Nullable && (pf.Nullable == nil || *pf.Nullable) {
+			pv := ""
+			if pf.Nullable != nil {
+				pv = fmt.Sprintf("nullable=%v", *pf.Nullable)
+			}
+			addWeakenedExpectationFinding(nodeID, portName, "nullable", fn, "nullable=false", pv, diff)
+		}
+	}
+
+	compareDroppedPortMeanings(nodeID, portName, "inputs", bp, pp, be, pe, SeverityCriticalBreak, true, diff)
+
 	for _, bi := range be.BusinessInvariants {
 		key := invariantKey(bi)
 		if key == "" {
@@ -1849,18 +2359,39 @@ func hasMissingString(expected, provided []string) bool {
 func orderingScopeRank(scope string) int {
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "global":
+		return 4
+	case "partition", "per_partition", "per-partition", "per_key", "per-key":
 		return 3
-	case "per_partition", "per_key", "per_window":
+	case "per-producer", "per_producer":
 		return 2
-	case "unordered":
+	case "window", "per_window", "per-window":
+		return 1
+	case "unordered", "none":
 		return 0
 	default:
+		return -1
+	}
+}
+
+func uniquenessScopeRank(scope string) int {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "global":
+		return 4
+	case "stream":
+		return 3
+	case "partition", "per_partition", "per-partition":
+		return 2
+	case "window", "per_window", "per-window", "batch":
 		return 1
+	default:
+		return -1
 	}
 }
 
 func classificationRank(cls string) int {
 	switch strings.ToLower(strings.TrimSpace(cls)) {
+	case "regulated":
+		return 4
 	case "pii", "restricted":
 		return 3
 	case "confidential":

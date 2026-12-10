@@ -28,6 +28,9 @@ import (
 // Report is the full machine-readable output written to report.json.
 type Report struct {
 	GeneratedAtUTC    string                 `json:"generatedAtUtc"`
+	ToolCommit        string                 `json:"toolCommit"`
+	ToolDirty         bool                   `json:"toolDirty"`
+	Command           string                 `json:"command"`
 	GoVersion         string                 `json:"goVersion"`
 	GOOS              string                 `json:"goos"`
 	GOARCH            string                 `json:"goarch"`
@@ -49,6 +52,7 @@ type CodebaseBenchmark struct {
 	Name                    string                `json:"name"`
 	Path                    string                `json:"path"`
 	GitRevision             string                `json:"gitRevision"`
+	GitDirty                bool                  `json:"gitDirty"`
 	IndexedFiles            int                   `json:"indexedFiles"`
 	IndexedNodes            int                   `json:"indexedNodes"`
 	IndexedEdges            int                   `json:"indexedEdges"`
@@ -100,6 +104,8 @@ type InvalidationResult struct {
 	NewCallerInvalidated  bool    `json:"newCallerInvalidated"`
 	NewCallerUnrelatedHit bool    `json:"newCallerUnrelatedHit"`
 	CrossWorktreeHit      bool    `json:"crossWorktreeHit"`
+	ChecksPassed          int     `json:"checksPassed"`
+	ChecksTotal           int     `json:"checksTotal"`
 	InvalidationAccuracy  float64 `json:"invalidationAccuracy"`
 }
 
@@ -221,6 +227,9 @@ func RunAll(repoRoot string, targets []CodebaseTarget) (*Report, error) {
 
 	return &Report{
 		GeneratedAtUTC:    time.Now().UTC().Format(time.RFC3339),
+		ToolCommit:        gitRev(repoRoot),
+		ToolDirty:         gitDirty(repoRoot),
+		Command:           "go run ./benchmarks/intelligence-poc/cmd/runbench",
 		GoVersion:         runtime.Version(),
 		GOOS:              runtime.GOOS,
 		GOARCH:            runtime.GOARCH,
@@ -665,6 +674,7 @@ func RunCodebaseBenchmark(tgt CodebaseTarget) (*CodebaseBenchmark, error) {
 		Name:                    tgt.Name,
 		Path:                    filepath.ToSlash(tgt.Path),
 		GitRevision:             gitRev(tgt.Path),
+		GitDirty:                gitDirty(tgt.Path),
 		IndexedFiles:            len(files),
 		IndexedNodes:            totalNodes,
 		IndexedEdges:            totalEdges,
@@ -766,7 +776,7 @@ func verifyRealInvalidation(tmpDir string, stores []*store.Store, primarySym, fa
 	depInvalidated := !bAfter.Node.CacheHit
 	digestChanged := bAfter.Node.FreshnessDigest != b1.Node.FreshnessDigest
 
-	unrelatedHit := true
+	unrelatedHit := false
 	if unrelatedSym != "" {
 		uAfter, err := c.GetSymbolBrief(unrelatedSym)
 		if err != nil {
@@ -786,7 +796,7 @@ func verifyRealInvalidation(tmpDir string, stores []*store.Store, primarySym, fa
 	// Cross-worktree shared FileCache check + re-indexed new-caller invalidation check.
 	crossWorktreeHit := false
 	newCallerInvalidated := false
-	newCallerUnrelatedHit := true
+	newCallerUnrelatedHit := false
 	if sharedDir, err := os.MkdirTemp("", "poc-shared-cache-*"); err == nil {
 		defer func() { _ = os.RemoveAll(sharedDir) }()
 		if wt2Dir, err := os.MkdirTemp("", "poc-worktree2-*"); err == nil {
@@ -864,22 +874,22 @@ func verifyRealInvalidation(tmpDir string, stores []*store.Store, primarySym, fa
 		}
 	}
 	if unrelatedSym != "" {
-		checks++
+		checks += 2
 		if unrelatedHit {
 			score++
 		}
+		if newCallerUnrelatedHit {
+			score++
+		}
 	}
-	checks += 3
+	checks += 2
 	if newCallerInvalidated {
-		score++
-	}
-	if newCallerUnrelatedHit {
 		score++
 	}
 	if crossWorktreeHit {
 		score++
 	}
-	acc := 1.0
+	acc := 0.0
 	if checks > 0 {
 		acc = score / checks
 	}
@@ -895,6 +905,8 @@ func verifyRealInvalidation(tmpDir string, stores []*store.Store, primarySym, fa
 		NewCallerInvalidated:  newCallerInvalidated,
 		NewCallerUnrelatedHit: newCallerUnrelatedHit,
 		CrossWorktreeHit:      crossWorktreeHit,
+		ChecksPassed:          int(score),
+		ChecksTotal:           int(checks),
 		InvalidationAccuracy:  acc,
 	}, nil
 }
@@ -921,20 +933,22 @@ func RenderMarkdownReport(rep *Report) string {
 	b.WriteString("# CodeGrapher Intelligence & OpenFlange Deterministic Benchmark Report\n\n")
 	b.WriteString("> **Scope Notice:** Deterministic Context Compaction & Synthetic Static-Contract Regression Suite — **NOT** live LLM multi-turn agent trials.\n\n")
 	fmt.Fprintf(&b, "- **Generated (UTC):** `%s`\n", rep.GeneratedAtUTC)
+	fmt.Fprintf(&b, "- **Tool Commit:** `%s` (dirty=`%v`)\n", rep.ToolCommit, rep.ToolDirty)
+	fmt.Fprintf(&b, "- **Command:** `%s`\n", rep.Command)
 	fmt.Fprintf(&b, "- **Go Version:** `%s` (`%s/%s`, `%d` CPUs)\n", rep.GoVersion, rep.GOOS, rep.GOARCH, rep.NumCPU)
 	b.WriteString("- **Token Estimation Method:** `chars / 4` (`(bytes + 3) / 4`)\n\n")
 
 	b.WriteString("## 1. Deterministic Context Compaction & Retrieval Benchmark (Real Workspace Codebases)\n\n")
 	for _, cb := range rep.Codebases {
-		fmt.Fprintf(&b, "### Codebase: `%s` (commit `%s`)\n\n", cb.Name, cb.GitRevision)
+		fmt.Fprintf(&b, "### Codebase: `%s` (commit `%s`, dirty=`%v`)\n\n", cb.Name, cb.GitRevision, cb.GitDirty)
 		fmt.Fprintf(&b, "- **Task Sample Size (`n`):** %d deterministic tasks (`n = %d` cold + `n = %d` warm lookups)\n", len(cb.Tasks), len(cb.Tasks), len(cb.Tasks))
 		fmt.Fprintf(&b, "- **Indexed:** %d files, %d nodes, %d edges in %.1f ms\n", cb.IndexedFiles, cb.IndexedNodes, cb.IndexedEdges, cb.IndexDurationMs)
 		fmt.Fprintf(&b, "- **Total Repo Source:** %d bytes (~%d est. tokens)\n", cb.TotalRepoSourceBytes, cb.TotalRepoEstTokens)
 		fmt.Fprintf(&b, "- **Pooled Compaction vs Raw Traversal (`n = %d`):** **%.2fx** (%.1f%% pooled byte/token reduction) | **Mean Per-Task Ratio:** %.2fx (%.1f%%)\n", len(cb.Tasks), cb.PooledCompactionRatio, cb.PooledTokenReductionPct, cb.AvgCompactionRatio, cb.AvgTokenReductionPct)
 		fmt.Fprintf(&b, "- **Warm Cache Hit Rate (`n = %d`):** %.0f%%\n", len(cb.Tasks), cb.WarmCacheHitRate*100)
 		inv := cb.InvalidationCheck
-		fmt.Fprintf(&b, "- **Dependency-Aware Invalidation (`n = 6` checks):** target `%s` (`%s`) mutated upstream `%s` -> invalidated=%v, digestChanged=%v, unrelated `%s` remainedHit=%v; re-indexed new caller -> invalidated=%v, unrelatedHit=%v; cross-worktree shared `FileCache` reuse -> cacheHit=%v (**%.0f%%** accuracy)\n\n",
-			inv.TargetSymbol, inv.TargetFile, inv.UpstreamDepFile, inv.DependentInvalidated, inv.DigestChanged, inv.UnrelatedSymbol, inv.UnrelatedRemainedHit, inv.NewCallerInvalidated, inv.NewCallerUnrelatedHit, inv.CrossWorktreeHit, inv.InvalidationAccuracy*100)
+		fmt.Fprintf(&b, "- **Dependency-Aware Invalidation (`n = %d` checks, 1 edit scenario per repo):** target `%s` (`%s`) mutated upstream `%s` -> invalidated=%v, digestChanged=%v, unrelated `%s` remainedHit=%v; re-indexed new caller -> invalidated=%v, unrelatedHit=%v; cross-worktree shared `FileCache` reuse -> cacheHit=%v (**%.0f%%** accuracy, %d/%d checks — 1 edit scenario per repo)\n\n",
+			inv.ChecksTotal, inv.TargetSymbol, inv.TargetFile, inv.UpstreamDepFile, inv.DependentInvalidated, inv.DigestChanged, inv.UnrelatedSymbol, inv.UnrelatedRemainedHit, inv.NewCallerInvalidated, inv.NewCallerUnrelatedHit, inv.CrossWorktreeHit, inv.InvalidationAccuracy*100, inv.ChecksPassed, inv.ChecksTotal)
 
 		b.WriteString("| Task | Operation | Target | Raw Bytes (Tokens) | Graph Query Bytes (ms) | Cold Intel Bytes (ms) | Warm Intel Bytes (ms) | Compaction vs Raw | Reduction |\n")
 		b.WriteString("|---|---|---|---|---|---|---|---|---|\n")
@@ -1148,6 +1162,15 @@ func gitRev(dir string) string {
 		return "unknown"
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func gitDirty(dir string) bool {
+	cmd := exec.Command("git", "-C", dir, "status", "--porcelain")
+	out, err := cmd.Output()
+	if err != nil {
+		return true
+	}
+	return strings.TrimSpace(string(out)) != ""
 }
 
 func envOrDefault(key, def string) string {

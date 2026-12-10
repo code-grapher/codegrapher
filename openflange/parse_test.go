@@ -28,7 +28,8 @@ outputs:
     guarantees:
       units: cents
       rounding: half_up
-      zero_value_handling: preserve
+      completeness:
+        includeZeroValues: true
     specscore: spec/features/billing#req:normalize
 implementation:
   type: expression
@@ -121,16 +122,28 @@ nodes:
     outputs:
       events:
         guarantees:
-          cardinality: one-to-one
-          completeness: complete
-          zero_value_handling: preserve
-          ordering: asc
-          units: cents
-          rounding: half_up
-          timing: event_time
-          freshness: max_lag:1m
-          uniqueness: unique
-          error_semantics: dead_letter
+          cardinality:
+            relation: one-to-one
+          completeness:
+            completeSnapshot: true
+            includeZeroValues: true
+          ordering:
+            ordered: true
+            orderBy: ["eventTime asc"]
+          units:
+            fields:
+              amount: cents
+          precision:
+            roundingMode: half-up
+          timing:
+            deliveryModel: streaming
+          freshness:
+            timeBasis: event-time
+            maxAgeMs: 60000
+          uniqueness:
+            unique: true
+          errorSemantics:
+            mode: dead-letter-port
           interpretation: net
           defaults:
             tax_rate: standard
@@ -140,16 +153,28 @@ nodes:
       events:
         from: ingestor.outputs.events
         expectations:
-          cardinality: one-to-one
-          completeness: complete
-          zero_value_handling: preserve
-          ordering: asc
-          units: cents
-          rounding: half_up
-          timing: event_time
-          freshness: max_lag:5m
-          uniqueness: unique
-          error_semantics: dead_letter
+          cardinality:
+            relation: one-to-one
+          completeness:
+            completeSnapshot: true
+            includeZeroValues: true
+          ordering:
+            ordered: true
+            orderBy: ["eventTime asc"]
+          units:
+            fields:
+              amount: cents
+          precision:
+            roundingMode: half-up
+          timing:
+            deliveryModel: streaming
+          freshness:
+            timeBasis: event-time
+            maxAgeMs: 300000
+          uniqueness:
+            unique: true
+          errorSemantics:
+            mode: dead-letter-port
           interpretation: net
           defaults:
             tax_rate: standard
@@ -170,16 +195,28 @@ nodes:
     outputs:
       events:
         guarantees:
-          cardinality: one-to-one
-          completeness: partial_window
-          zero_value_handling: drop_zero
-          ordering: desc
-          units: eur
-          rounding: bankers
-          timing: processing_time
-          freshness: max_lag:10m
-          uniqueness: duplicates_possible
-          error_semantics: drop_invalid
+          cardinality:
+            relation: one-to-one
+          completeness:
+            completeSnapshot: false
+            includeZeroValues: false
+          ordering:
+            ordered: true
+            orderBy: ["eventTime desc"]
+          units:
+            fields:
+              amount: eur
+          precision:
+            roundingMode: half-even
+          timing:
+            deliveryModel: batch
+          freshness:
+            timeBasis: processing-time
+            maxAgeMs: 600000
+          uniqueness:
+            unique: false
+          errorSemantics:
+            mode: skip-and-log
           interpretation: gross
           defaults:
             tax_rate: 0%
@@ -189,16 +226,28 @@ nodes:
       events:
         from: ingestor.outputs.events
         expectations:
-          cardinality: one-to-one
-          completeness: complete
-          zero_value_handling: preserve
-          ordering: asc
-          units: cents
-          rounding: half_up
-          timing: event_time
-          freshness: max_lag:5m
-          uniqueness: unique
-          error_semantics: dead_letter
+          cardinality:
+            relation: one-to-one
+          completeness:
+            completeSnapshot: true
+            includeZeroValues: true
+          ordering:
+            ordered: true
+            orderBy: ["eventTime asc"]
+          units:
+            fields:
+              amount: cents
+          precision:
+            roundingMode: half-up
+          timing:
+            deliveryModel: streaming
+          freshness:
+            timeBasis: event-time
+            maxAgeMs: 300000
+          uniqueness:
+            unique: true
+          errorSemantics:
+            mode: dead-letter-port
           interpretation: net
           defaults:
             tax_rate: standard
