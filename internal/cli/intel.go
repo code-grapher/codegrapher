@@ -17,13 +17,17 @@ import (
 const intelCacheDirEnv = "CODEGRAPH_INTELLIGENCE_CACHE_DIR"
 
 type intelOptions struct {
-	pathFlag string
-	cacheDir string
-	noCache  bool
-	scope    string
-	format   string
-	jsonOut  bool
-	refresh  bool
+	pathFlag  string
+	cacheDir  string
+	noCache   bool
+	cciDir    string
+	cciLedger string
+	principal string
+	noCCI     bool
+	scope     string
+	format    string
+	jsonOut   bool
+	refresh   bool
 }
 
 func newIntelCmd() *cobra.Command {
@@ -42,6 +46,10 @@ with persistent local FileCache reuse across worktrees.`,
 	pf.StringVarP(&opts.pathFlag, "path", "p", "", "Project path")
 	pf.StringVar(&opts.cacheDir, "cache-dir", "", "Directory for persistent intelligence FileCache (default: <project>/.codegraph/intelligence-cache or "+intelCacheDirEnv+")")
 	pf.BoolVar(&opts.noCache, "no-cache", false, "Disable persistent FileCache and use ephemeral in-memory cache")
+	pf.StringVar(&opts.cciDir, "cci-dir", "", "Directory for content-addressed CCI store (default: WB_CCI_DIR, CODEGRAPH_CCI_DIR, or ~/.cache/specscore/cci)")
+	pf.StringVar(&opts.cciLedger, "cci-ledger", "", "Path to CCI BLK-06 JSONL ledger (default: WB_CCI_LEDGER or <cci-dir>/ledger.jsonl)")
+	pf.StringVar(&opts.principal, "principal", "", "Acting principal ID for CCI ledger (default: WB_CCI_PRINCIPAL, CODEGRAPH_CCI_PRINCIPAL, or resolved identity)")
+	pf.BoolVar(&opts.noCCI, "no-cci", false, "Disable CCI store and BLK-06 ledger recording (use FileCache only)")
 	pf.StringVar(&opts.scope, "scope", string(intelligence.ScopeRepository), "Sharing scope (individual|workspace|repository|team|organization|shared_group|public_collective)")
 	pf.StringVar(&opts.format, "format", "text", "Output format (text, json)")
 	pf.BoolVarP(&opts.jsonOut, "json", "j", false, "Output as JSON (shortcut for --format=json)")
@@ -346,7 +354,21 @@ func runIntelCompile[T any](
 		if ferr != nil {
 			return fmt.Errorf("open intelligence cache %s: %w", cacheDir, ferr)
 		}
-		cache = fc
+		if opts.noCCI {
+			cache = fc
+		} else {
+			cciCache, cerr := intelligence.NewCCICache(intelligence.CCICacheConfig{
+				StoreDir:      opts.cciDir,
+				LedgerPath:    opts.cciLedger,
+				PrincipalID:   opts.principal,
+				ProjectRoot:   projectPath,
+				LocalFallback: fc,
+			})
+			if cerr != nil {
+				return fmt.Errorf("open CCI cache: %w", cerr)
+			}
+			cache = cciCache
+		}
 	}
 
 	comp := intelligence.NewMultiStoreCompiler(

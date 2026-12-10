@@ -72,6 +72,26 @@ func TestCodebaseContextCompactionAndInvalidation(t *testing.T) {
 	}
 }
 
+func TestS1RealEditInvalidationStress_Fast(t *testing.T) {
+	root := repoRoot(t)
+	res, err := RunS1InvalidationBenchmark(root, DefaultS1Seed, 5)
+	if err != nil {
+		t.Fatalf("RunS1InvalidationBenchmark(N=5): %v", err)
+	}
+	if res.EditsExecuted != 5 || res.SyncCalls != 5 {
+		t.Fatalf("unexpected edits/syncs: %+v", res)
+	}
+	if res.StaleHits != 0 {
+		t.Fatalf("expected 0 stale hits, got %d: %v", res.StaleHits, res.StaleHitDetails)
+	}
+	if res.FreshVerifyChecks == 0 || res.UnrelatedBriefRetentionRate <= 0 {
+		t.Fatalf("expected positive fresh verify checks and retention rate, got %+v", res)
+	}
+	if !res.CCIStoreVerified || res.CCILedgerEntries == 0 {
+		t.Fatalf("expected CCI store and ledger verification, got %+v", res)
+	}
+}
+
 func BenchmarkColdVsWarmSymbolBrief(b *testing.B) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {

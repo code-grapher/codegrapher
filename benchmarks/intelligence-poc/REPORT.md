@@ -2,49 +2,40 @@
 
 > **Scope Notice:** Deterministic Context Compaction & Synthetic Static-Contract Regression Suite — **NOT** live LLM multi-turn agent trials.
 
-- **Generated (UTC):** `2026-12-10T16:23:09Z`
-- **Tool Commit:** `eddde35` (dirty=`false`)
-- **Command:** `go run ./benchmarks/intelligence-poc/cmd/runbench`
+- **Generated (UTC):** `2026-12-10T21:02:59Z`
+- **Tool Commit:** `42da442` (dirty=`true`)
+- **Command:** `go run ./benchmarks/intelligence-poc/cmd/runbench --seed 20261210 --s1-edits 100`
 - **Go Version:** `go1.27.3` (`darwin/arm64`, `18` CPUs)
 - **Token Estimation Method:** `chars / 4` (`(bytes + 3) / 4`)
 
 ## 1. Deterministic Context Compaction & Retrieval Benchmark (Real Workspace Codebases)
 
-### Codebase: `codegrapher` (commit `eddde35`, dirty=`false`)
+### Codebase: `codegrapher` (commit `42da442`, dirty=`true`)
 
 - **Task Sample Size (`n`):** 6 deterministic tasks (`n = 6` cold + `n = 6` warm lookups)
-- **Indexed:** 1531 files, 8911 nodes, 28182 edges in 8022.6 ms
-- **Total Repo Source:** 7090059 bytes (~1772515 est. tokens)
-- **Pooled Compaction vs Raw Traversal (`n = 6`):** **45.27x** (97.8% pooled byte/token reduction) | **Mean Per-Task Ratio:** 66.33x (97.0%)
+- **Indexed:** 1538 files, 9150 nodes, 29090 edges in 8550.7 ms
+- **Total Repo Source:** 7207443 bytes (~1801861 est. tokens)
+- **Pooled Compaction vs Raw Traversal (`n = 6`):** **45.85x** (97.8% pooled byte/token reduction) | **Mean Per-Task Ratio:** 67.88x (97.0%)
 - **Warm Cache Hit Rate (`n = 6`):** 100%
 - **Dependency-Aware Invalidation (`n = 6` checks, 1 edit scenario per repo):** target `Resolve` (`resolve/resolve.go`) mutated upstream `indexer/init.go` -> invalidated=true, digestChanged=true, unrelated `capture` remainedHit=true; re-indexed new caller -> invalidated=true, unrelatedHit=true; cross-worktree shared `FileCache` reuse -> cacheHit=true (**100%** accuracy, 6/6 checks — 1 edit scenario per repo)
 
 | Task | Operation | Target | Raw Bytes (Tokens) | Graph Query Bytes (ms) | Cold Intel Bytes (ms) | Warm Intel Bytes (ms) | Compaction vs Raw | Reduction |
 |---|---|---|---|---|---|---|---|---|
-| `symbol_brief_1` | `GetSymbolBrief` | `Resolve` | 1112863 (278216) | 17255 (28.29 ms) | 26023 (11.53 ms) | 26022 (6.81 ms) | 42.76x | 97.7% |
-| `symbol_brief_2` | `GetSymbolBrief` | `IndexAll` | 822884 (205721) | 3512 (21.85 ms) | 7294 (7.86 ms) | 7293 (5.27 ms) | 112.82x | 99.1% |
-| `component_brief` | `GetComponentBrief` | `internal/extract` | 757926 (189482) | 14056 (4.90 ms) | 16298 (84.20 ms) | 16297 (41.94 ms) | 46.50x | 97.8% |
-| `architecture_brief` | `GetArchitectureBrief` | `root` | 7090059 (1772515) | 150700 (2.08 ms) | 43676 (110.84 ms) | 43675 (62.70 ms) | 162.33x | 99.4% |
-| `change_impact` | `GetChangeImpact` | `ExtractFile` | 2300158 (575040) | 27290 (11.70 ms) | 166050 (86.00 ms) | 166049 (39.19 ms) | 13.85x | 92.8% |
-| `task_context` | `GetTaskContext` | `openflange contract compatibility` | 265708 (66427) | 35473 (11.84 ms) | 13481 (124.31 ms) | 13480 (2.31 ms) | 19.71x | 94.9% |
+| `symbol_brief_1` | `GetSymbolBrief` | `Resolve` | 1177564 (294391) | 17155 (31.39 ms) | 26402 (12.44 ms) | 26401 (6.69 ms) | 44.60x | 97.8% |
+| `symbol_brief_2` | `GetSymbolBrief` | `IndexAll` | 855795 (213949) | 3511 (23.57 ms) | 7294 (9.01 ms) | 7293 (5.29 ms) | 117.33x | 99.1% |
+| `component_brief` | `GetComponentBrief` | `internal/extract` | 757926 (189482) | 14056 (5.62 ms) | 16331 (89.51 ms) | 16330 (45.40 ms) | 46.41x | 97.8% |
+| `architecture_brief` | `GetArchitectureBrief` | `root` | 7207443 (1801861) | 151270 (2.60 ms) | 43676 (125.34 ms) | 43675 (85.88 ms) | 165.02x | 99.4% |
+| `change_impact` | `GetChangeImpact` | `ExtractFile` | 2397770 (599443) | 27800 (12.66 ms) | 168957 (98.26 ms) | 168956 (46.12 ms) | 14.19x | 93.0% |
+| `task_context` | `GetTaskContext` | `openflange contract compatibility` | 265708 (66427) | 35470 (13.09 ms) | 13481 (142.21 ms) | 13480 (2.79 ms) | 19.71x | 94.9% |
 
-### Codebase: `specscore-cli` (commit `dfade8a`, dirty=`false`)
+## 1b. S1 Fixed-Seed Real-Edit + `indexer.Sync` Invalidation Stress Benchmark
 
-- **Task Sample Size (`n`):** 6 deterministic tasks (`n = 6` cold + `n = 6` warm lookups)
-- **Indexed:** 1470 files, 20023 nodes, 62395 edges in 8333.8 ms
-- **Total Repo Source:** 25739412 bytes (~6434853 est. tokens)
-- **Pooled Compaction vs Raw Traversal (`n = 6`):** **252.10x** (99.6% pooled byte/token reduction) | **Mean Per-Task Ratio:** 220.71x (88.3%)
-- **Warm Cache Hit Rate (`n = 6`):** 100%
-- **Dependency-Aware Invalidation (`n = 6` checks, 1 edit scenario per repo):** target `ParseReference` (`pkg/sourceref/sourceref.go`) mutated upstream `pkg/lint/implements_reference.go` -> invalidated=true, digestChanged=true, unrelated `ScanDirective` remainedHit=true; re-indexed new caller -> invalidated=true, unrelatedHit=true; cross-worktree shared `FileCache` reuse -> cacheHit=true (**100%** accuracy, 6/6 checks — 1 edit scenario per repo)
-
-| Task | Operation | Target | Raw Bytes (Tokens) | Graph Query Bytes (ms) | Cold Intel Bytes (ms) | Warm Intel Bytes (ms) | Compaction vs Raw | Reduction |
-|---|---|---|---|---|---|---|---|---|
-| `symbol_brief_1` | `GetSymbolBrief` | `ParseReference` | 2116229 (529058) | 5300 (11.67 ms) | 11788 (4.87 ms) | 11787 (3.02 ms) | 179.52x | 99.4% |
-| `symbol_brief_2` | `GetSymbolBrief` | `ScanDirective` | 2116229 (529058) | 2630 (12.45 ms) | 4487 (3.51 ms) | 4486 (2.57 ms) | 471.64x | 99.8% |
-| `component_brief` | `GetComponentBrief` | `pkg/sourceref` | 131995 (32999) | 15676 (7.03 ms) | 14139 (145.39 ms) | 14138 (70.46 ms) | 9.34x | 89.3% |
-| `architecture_brief` | `GetArchitectureBrief` | `root` | 25739412 (6434853) | 144183 (1.49 ms) | 42118 (179.34 ms) | 42117 (94.77 ms) | 611.13x | 99.8% |
-| `change_impact` | `GetChangeImpact` | `ParseReference` | 2116229 (529058) | 5217 (6.03 ms) | 41588 (150.75 ms) | 41587 (71.11 ms) | 50.89x | 98.0% |
-| `task_context` | `GetTaskContext` | `trace discover feature` | 24263 (6066) | 40160 (12.09 ms) | 13783 (67.25 ms) | 13782 (1.85 ms) | 1.76x | 43.2% |
+- **Seed:** `20261210` | **Edits Executed:** `100` | **Sync Calls:** `100` | **Duration:** `34399.6 ms`
+- **Target Slice:** `model, openflange, query, resolve, store` (`50` Go files, `17` tracked briefs)
+- **Total Queries:** `1700` | **Cache Hits Verified vs Fresh Compile:** `1321` | **Stale Hits:** **`0`**
+- **Affected Brief Invalidation:** `379/379` (100.00%)
+- **Unrelated-Brief Cache Retention Rate:** `1321/1321` (**100.00%**)
+- **CCI Store & BLK-06 Ledger:** verified=`true` (`1717` ledger entries)
 
 ## 2. Synthetic 9-Class Static-Contract Regression Suite (`openflange.AnalyzeFlowCompatibility`)
 
@@ -76,6 +67,7 @@
 - Deterministic CodeGrapher SQLite graph query JSON payload bytes and query latency (ms)
 - Cold vs warm progressive intelligence brief compilation latency (ms), JSON bytes, chars/4 estimated tokens, compaction ratio, and cache hit rate
 - Dependency-aware cache invalidation accuracy when an upstream dependency file changes while target file stays untouched
+- Fixed-seed S1 100-edit real Go AST mutation + indexer.Sync invalidation stress with per-hit fresh-compile verification (0 stale hits) and unrelated-brief cache retention rate
 - Static OpenFlange contract compatibility detection (True Positives, False Positives, False Negatives, Precision, Recall) over 9 semantic-incompatibility classes and 4 negative controls
 
 ### What REMAINS Unmeasured

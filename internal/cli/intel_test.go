@@ -11,6 +11,7 @@ import (
 
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/intelligence"
+	"github.com/specscore/specscore-cli/pkg/cci"
 )
 
 func runIntelCLI(t *testing.T, args ...string) (string, error) {
@@ -25,6 +26,7 @@ func runIntelCLI(t *testing.T, args ...string) (string, error) {
 }
 
 func TestIntelAllSubcommandsAndCacheLifecycle(t *testing.T) {
+	t.Setenv("WB_CCI_DIR", t.TempDir())
 	projDir, idx := initFixture(t)
 	_ = idx.Close()
 
@@ -184,6 +186,7 @@ func TestIntelAllSubcommandsAndCacheLifecycle(t *testing.T) {
 }
 
 func TestIntelCrossDirectoryCacheReuseAndUpstreamInvalidation(t *testing.T) {
+	t.Setenv("WB_CCI_DIR", t.TempDir())
 	dirA, idxA := initFixture(t)
 	_ = idxA.Close()
 	dirB, idxB := initFixture(t)
@@ -251,6 +254,7 @@ func TestIntelCrossDirectoryCacheReuseAndUpstreamInvalidation(t *testing.T) {
 }
 
 func TestIntelScopeValidationAndNoCache(t *testing.T) {
+	t.Setenv("WB_CCI_DIR", t.TempDir())
 	projDir, idx := initFixture(t)
 	_ = idx.Close()
 
@@ -310,5 +314,80 @@ func TestServeIntelligenceFlagsRegistered(t *testing.T) {
 	// Ensure indexer import stays exercised.
 	if indexer.IsInitialized(proj) {
 		t.Fatalf("temp dir should not be initialized")
+	}
+}
+
+func TestIntelCCIFlagsAndLedgerRecording(t *testing.T) {
+	cmd := newIntelCmd()
+	for _, name := range []string{"cci-dir", "cci-ledger", "principal", "no-cci"} {
+		if cmd.PersistentFlags().Lookup(name) == nil {
+			t.Fatalf("intel persistent flag --%s is missing", name)
+		}
+	}
+
+	dirA, idxA := initFixture(t)
+	_ = idxA.Close()
+	dirB, idxB := initFixture(t)
+	_ = idxB.Close()
+
+	cciDir := filepath.Join(t.TempDir(), "cci-store")
+	ledgerPath := filepath.Join(t.TempDir(), "custom-ledger.jsonl")
+
+	// 1. --no-cci writes FileCache but does NOT write to CCI ledger.
+	noCCIOut, err := runIntelCLI(t, "symbol", "Lookup", "--path", dirA, "--cci-dir", cciDir, "--cci-ledger", ledgerPath, "--no-cci", "--json")
+	if err != nil {
+		t.Fatalf("intel --no-cci: %v", err)
+	}
+	var noCCISym intelligence.SymbolBrief
+	if err := json.Unmarshal([]byte(noCCIOut), &noCCISym); err != nil {
+		t.Fatalf("unmarshal noCCIOut: %v", err)
+	}
+	if _, err := os.Stat(ledgerPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no ledger created with --no-cci, stat err=%v", err)
+	}
+
+	// 2. With CCI enabled (different --cache-dir per directory), dirA populates CCI store and ledger,
+	//    and dirB hits cross-worktree via shared --cci-dir!
+	cacheA := filepath.Join(t.TempDir(), "fc-a")
+	cacheB := filepath.Join(t.TempDir(), "fc-b")
+	outA, err := runIntelCLI(t, "symbol", "Lookup", "--path", dirA, "--cache-dir", cacheA, "--cci-dir", cciDir, "--cci-ledger", ledgerPath, "--principal", "agent:test-cli", "--json")
+	if err != nil {
+		t.Fatalf("dirA intel with CCI: %v", err)
+	}
+	var symA intelligence.SymbolBrief
+	if err := json.Unmarshal([]byte(outA), &symA); err != nil {
+		t.Fatalf("unmarshal symA: %v", err)
+	}
+	if symA.Node.CacheHit {
+		t.Fatalf("expected cold miss in dirA with fresh cacheA and fresh cciDir")
+	}
+
+	outB, err := runIntelCLI(t, "symbol", "Lookup", "--path", dirB, "--cache-dir", cacheB, "--cci-dir", cciDir, "--cci-ledger", ledgerPath, "--principal", "agent:test-cli", "--json")
+	if err != nil {
+		t.Fatalf("dirB intel with CCI: %v", err)
+	}
+	var symB intelligence.SymbolBrief
+	if err := json.Unmarshal([]byte(outB), &symB); err != nil {
+		t.Fatalf("unmarshal symB: %v", err)
+	}
+	if !symB.Node.CacheHit {
+		t.Fatalf("expected cross-directory CCI cache hit in dirB")
+	}
+
+	entries, err := cci.ReadLedger(ledgerPath)
+	if err != nil {
+		t.Fatalf("ReadLedger(%s): %v", ledgerPath, err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 ledger entries, got %d: %+v", len(entries), entries)
+	}
+	if entries[0].Outcome != "miss" || entries[1].Outcome != "hit" {
+		t.Fatalf("unexpected ledger outcomes: %+v", entries)
+	}
+	if entries[0].PrincipalID != "agent:test-cli" || entries[1].PrincipalID != "agent:test-cli" {
+		t.Fatalf("unexpected principals: %+v", entries)
+	}
+	if entries[1].SavedCostMicros <= 0 {
+		t.Fatalf("expected positive SavedCostMicros on hit, got %d", entries[1].SavedCostMicros)
 	}
 }

@@ -124,11 +124,24 @@ and holds no lock while idle; --refresh then runs a sync once before serving.
 					serverOpts = append(serverOpts, mcp.WithIntelligenceToolsVisible(true))
 				}
 				cacheDir := resolveIntelCacheDir(projectPath, intelligenceCacheDir)
+				var baseCache intelligence.Cache
 				if fc, err := intelligence.NewFileCache(cacheDir); err == nil {
-					serverOpts = append(serverOpts, mcp.WithIntelligenceCache(fc))
+					baseCache = fc
 				} else {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warn: failed to initialize intelligence cache at %s (%v); using in-memory cache\n", cacheDir, err)
+					baseCache = intelligence.NewMemoryCache()
 				}
+				if !envTruthy(os.Getenv("CODEGRAPH_NO_CCI")) {
+					if cciCache, err := intelligence.NewCCICache(intelligence.CCICacheConfig{
+						ProjectRoot:   projectPath,
+						LocalFallback: baseCache,
+					}); err == nil {
+						baseCache = cciCache
+					} else {
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warn: failed to initialize CCI cache (%v); using local cache only\n", err)
+					}
+				}
+				serverOpts = append(serverOpts, mcp.WithIntelligenceCache(baseCache))
 				server := mcp.NewServerWithOptions(backend, serverOpts...)
 				participants = append(participants, func(runCtx context.Context) error { return server.Serve(runCtx, os.Stdin, cmd.OutOrStdout()) })
 			}

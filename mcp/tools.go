@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/specscore/codegrapher/intelligence"
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
@@ -264,6 +265,7 @@ const tinyRepoFileThreshold = 500
 // toolHandlers binds the tool handlers to a backend.
 type toolHandlers struct {
 	backend           GraphBackend
+	intelCacheMu      sync.Mutex
 	intelCache        intelligence.Cache
 	intelToolsVisible *bool
 }

@@ -143,18 +143,20 @@ func (c *Compiler) GetSymbolBrief(symbol string) (*SymbolBrief, error) {
 	if target == nil {
 		return nil, fmt.Errorf("intelligence: symbol %q not found", symbol)
 	}
-	return c.getSymbolBriefForNode(target, symbol)
+	return c.getSymbolBriefForNode(target, symbol, true)
 }
 
-func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string) (*SymbolBrief, error) {
+func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string, recordLedger bool) (*SymbolBrief, error) {
 	if target == nil {
 		return nil, fmt.Errorf("intelligence: nil target node")
 	}
 	cacheKey := "symbol:" + target.ID
-	if cached, ok := c.lookupCached(cacheKey); ok {
+	obs := c.beginObservation(recordLedger)
+	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
 		var brief SymbolBrief
 		if err := json.Unmarshal(cached.Payload, &brief); err == nil {
 			brief.Node = cached.Node
+			c.finishObservation(&obs, cacheKey, cached, true)
 			return &brief, nil
 		}
 	}
@@ -301,9 +303,11 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 		SourceExcerpt: excerpt,
 	}
 	finalizeNodeSize(node, brief)
-	if !indexStale {
-		_ = c.storeCached(cacheKey, "GetSymbolBrief", node, brief)
+	entry := c.buildCachedEntry(cacheKey, "GetSymbolBrief", node, brief)
+	if !indexStale && entry != nil {
+		_ = c.cache.Put(cacheKey, entry)
 	}
+	c.finishObservation(&obs, cacheKey, entry, true)
 	return brief, nil
 }
 
@@ -311,10 +315,12 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 func (c *Compiler) GetComponentBrief(componentPath string) (*ComponentBrief, error) {
 	prefix := strings.Trim(filepath.ToSlash(strings.TrimSpace(componentPath)), "/")
 	cacheKey := "component:" + prefix
-	if cached, ok := c.lookupCached(cacheKey); ok {
+	obs := c.beginObservation(true)
+	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
 		var brief ComponentBrief
 		if err := json.Unmarshal(cached.Payload, &brief); err == nil {
 			brief.Node = cached.Node
+			c.finishObservation(&obs, cacheKey, cached, true)
 			return &brief, nil
 		}
 	}
@@ -475,19 +481,23 @@ func (c *Compiler) GetComponentBrief(componentPath string) (*ComponentBrief, err
 		SpecLinks:       specs,
 	}
 	finalizeNodeSize(node, brief)
-	if !indexStale {
-		_ = c.storeCached(cacheKey, "GetComponentBrief", node, brief)
+	entry := c.buildCachedEntry(cacheKey, "GetComponentBrief", node, brief)
+	if !indexStale && entry != nil {
+		_ = c.cache.Put(cacheKey, entry)
 	}
+	c.finishObservation(&obs, cacheKey, entry, true)
 	return brief, nil
 }
 
 // GetArchitectureBrief compiles or retrieves a repository-wide architecture brief.
 func (c *Compiler) GetArchitectureBrief() (*ArchitectureBrief, error) {
 	const cacheKey = "architecture:root"
-	if cached, ok := c.lookupCached(cacheKey); ok {
+	obs := c.beginObservation(true)
+	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
 		var brief ArchitectureBrief
 		if err := json.Unmarshal(cached.Payload, &brief); err == nil {
 			brief.Node = cached.Node
+			c.finishObservation(&obs, cacheKey, cached, true)
 			return &brief, nil
 		}
 	}
@@ -654,9 +664,11 @@ func (c *Compiler) GetArchitectureBrief() (*ArchitectureBrief, error) {
 		MeaningGraphs:   meanings,
 	}
 	finalizeNodeSize(node, brief)
-	if !indexStale {
-		_ = c.storeCached(cacheKey, "GetArchitectureBrief", node, brief)
+	entry := c.buildCachedEntry(cacheKey, "GetArchitectureBrief", node, brief)
+	if !indexStale && entry != nil {
+		_ = c.cache.Put(cacheKey, entry)
 	}
+	c.finishObservation(&obs, cacheKey, entry, true)
 	return brief, nil
 }
 
@@ -669,19 +681,23 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 		depth = 6
 	}
 	cacheKey := fmt.Sprintf("impact:%s:%d", target, depth)
-	if cached, ok := c.lookupCached(cacheKey); ok {
+	obs := c.beginObservation(true)
+	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
 		var impact ChangeImpact
 		if err := json.Unmarshal(cached.Payload, &impact); err == nil {
 			impact.Node = cached.Node
+			c.finishObservation(&obs, cacheKey, cached, true)
 			return &impact, nil
 		}
 	}
 
 	sym, err := c.findBestSymbol(target)
 	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
 		return nil, err
 	}
 	if sym == nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
 		return nil, fmt.Errorf("intelligence: target %q not found", target)
 	}
 	alternatives := c.findSymbolAlternatives(target, sym.ID, 10)
@@ -893,9 +909,11 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 		RiskSummary:       risk,
 	}
 	finalizeNodeSize(node, impact)
-	if !indexStale {
-		_ = c.storeCached(cacheKey, "GetChangeImpact", node, impact)
+	entry := c.buildCachedEntry(cacheKey, "GetChangeImpact", node, impact)
+	if !indexStale && entry != nil {
+		_ = c.cache.Put(cacheKey, entry)
 	}
+	c.finishObservation(&obs, cacheKey, entry, true)
 	return impact, nil
 }
 
@@ -905,10 +923,12 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 		budgetTokens = 4000
 	}
 	cacheKey := fmt.Sprintf("task:%s:%d", taskQuery, budgetTokens)
-	if cached, ok := c.lookupCached(cacheKey); ok {
+	obs := c.beginObservation(true)
+	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
 		var ctx TaskContext
 		if err := json.Unmarshal(cached.Payload, &ctx); err == nil {
 			ctx.Node = cached.Node
+			c.finishObservation(&obs, cacheKey, cached, true)
 			return &ctx, nil
 		}
 	}
@@ -942,7 +962,7 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 			continue
 		}
 
-		brief, err := c.getSymbolBriefForNode(&n, n.Name)
+		brief, err := c.getSymbolBriefForNode(&n, n.Name, false)
 		if err != nil {
 			continue
 		}
@@ -1003,9 +1023,11 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 		Omitted:         omitted,
 	}
 	finalizeNodeSize(node, tc)
-	if !indexStale {
-		_ = c.storeCached(cacheKey, "GetTaskContext", node, tc)
+	entry := c.buildCachedEntry(cacheKey, "GetTaskContext", node, tc)
+	if !indexStale && entry != nil {
+		_ = c.cache.Put(cacheKey, entry)
 	}
+	c.finishObservation(&obs, cacheKey, entry, true)
 	return tc, nil
 }
 
@@ -1016,16 +1038,19 @@ func (c *Compiler) ExpandContextNode(nodeID string) (*ExpandedNode, error) {
 		return nil, fmt.Errorf("intelligence: nodeID must not be empty")
 	}
 	cacheKey := "expand:" + nodeID
-	if cached, ok := c.lookupCached(cacheKey); ok {
+	obs := c.beginObservation(true)
+	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
 		var expanded ExpandedNode
 		if err := json.Unmarshal(cached.Payload, &expanded); err == nil {
 			expanded.Node = cached.Node
+			c.finishObservation(&obs, cacheKey, cached, true)
 			return &expanded, nil
 		}
 	}
 
 	node := c.getNodeByIDAcrossStores(nodeID)
 	if node == nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
 		return nil, fmt.Errorf("intelligence: node %q not found", nodeID)
 	}
 
@@ -1097,27 +1122,89 @@ func (c *Compiler) ExpandContextNode(nodeID string) (*ExpandedNode, error) {
 		Metadata:   node.Metadata,
 	}
 	finalizeNodeSize(intelNode, expanded)
-	if !indexStale {
-		_ = c.storeCached(cacheKey, "ExpandContextNode", intelNode, expanded)
+	entry := c.buildCachedEntry(cacheKey, "ExpandContextNode", intelNode, expanded)
+	if !indexStale && entry != nil {
+		_ = c.cache.Put(cacheKey, entry)
 	}
+	c.finishObservation(&obs, cacheKey, entry, true)
 	return expanded, nil
 }
 
 // --- cache validation & freshness helpers -----------------------------------
 
-func (c *Compiler) lookupCached(key string) (*CachedEntry, bool) {
-	entry, ok := c.cache.Get(key)
+type compileObservation struct {
+	startTime time.Time
+	snap      string
+	outcome   string
+	enabled   bool
+}
+
+func (c *Compiler) beginObservation(enabled bool) compileObservation {
+	if !enabled {
+		return compileObservation{}
+	}
+	if _, ok := c.cache.(compileLedgerHook); !ok {
+		return compileObservation{}
+	}
+	return compileObservation{
+		startTime: time.Now(),
+		snap:      c.computeSnapshotDigest(),
+		outcome:   "miss",
+		enabled:   true,
+	}
+}
+
+func (c *Compiler) finishObservation(obs *compileObservation, key string, entry *CachedEntry, taskPassed bool) {
+	if obs == nil || !obs.enabled {
+		return
+	}
+	hook, ok := c.cache.(compileLedgerHook)
 	if !ok {
-		c.cache.RecordMiss()
+		return
+	}
+	durMs := time.Since(obs.startTime).Milliseconds()
+	hook.RecordCompileLedger(obs.outcome, key, entry, durMs, taskPassed)
+}
+
+func (c *Compiler) lookupCachedWithObs(key string, obs *compileObservation) (*CachedEntry, bool) {
+	hook, hasHook := c.cache.(compileLedgerHook)
+	var (
+		entry *CachedEntry
+		ok    bool
+	)
+	if hasHook && obs != nil && obs.enabled {
+		entry, ok = hook.GetForSnapshot(key, obs.snap)
+	} else {
+		entry, ok = c.cache.Get(key)
+	}
+	if !ok {
+		if hasHook && obs != nil && obs.enabled {
+			hook.RecordMissStat()
+			obs.outcome = "miss"
+		} else {
+			c.cache.RecordMiss()
+		}
 		return nil, false
 	}
 	if !c.isEntryFresh(entry) {
-		_ = c.cache.Delete(key)
-		c.cache.RecordInvalidation()
-		c.cache.RecordMiss()
+		if hasHook && obs != nil && obs.enabled {
+			_ = hook.DeleteForSnapshot(key, obs.snap)
+			hook.RecordInvalidationStat()
+			hook.RecordMissStat()
+			obs.outcome = "invalidation"
+		} else {
+			_ = c.cache.Delete(key)
+			c.cache.RecordInvalidation()
+			c.cache.RecordMiss()
+		}
 		return nil, false
 	}
-	c.cache.RecordHit()
+	if hasHook && obs != nil && obs.enabled {
+		hook.RecordHitStat()
+		obs.outcome = "hit"
+	} else {
+		c.cache.RecordHit()
+	}
 	if entry.Node != nil {
 		cp := *entry.Node
 		cp.CacheHit = true
@@ -1349,12 +1436,12 @@ func (c *Compiler) loadStoreFileHashes() map[string]string {
 	return out
 }
 
-func (c *Compiler) storeCached(key, op string, node *IntelligenceNode, payload any) error {
+func (c *Compiler) buildCachedEntry(key, op string, node *IntelligenceNode, payload any) *CachedEntry {
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return nil
 	}
-	return c.cache.Put(key, &CachedEntry{
+	return &CachedEntry{
 		Key:                key,
 		Operation:          op,
 		SnapshotDigest:     node.SnapshotDigest,
@@ -1364,7 +1451,7 @@ func (c *Compiler) storeCached(key, op string, node *IntelligenceNode, payload a
 		DependencyHashes:   node.DependencyHashes,
 		Node:               node,
 		Payload:            raw,
-	})
+	}
 }
 
 func (c *Compiler) fileContentHash(relPath string) string {
