@@ -53,6 +53,7 @@ func (h *toolHandlers) withIntelligenceCompiler(args map[string]any, fn func(*in
 			} else {
 				cache = intelligence.NewMemoryCache()
 			}
+			cache = wrapMCPCCICache(absTarget, cache)
 			comp := intelligence.NewMultiStoreCompiler(
 				idx.Stores(),
 				intelligence.WithProjectRoot(absTarget),
@@ -70,16 +71,45 @@ func (h *toolHandlers) withIntelligenceCompiler(args map[string]any, fn func(*in
 	if len(stores) == 0 {
 		return errorResult("No graph stores available for intelligence compilation")
 	}
-	cache := h.intelCache
-	if cache == nil {
-		cache = intelligence.NewMemoryCache()
-	}
+	cache := h.ensureMCPIntelCache(root)
 	comp := intelligence.NewMultiStoreCompiler(
 		stores,
 		intelligence.WithProjectRoot(root),
 		intelligence.WithCache(cache),
 	)
 	return marshalIntelligenceResult(fn(comp))
+}
+
+func (h *toolHandlers) ensureMCPIntelCache(projectRoot string) intelligence.Cache {
+	h.intelCacheMu.Lock()
+	defer h.intelCacheMu.Unlock()
+	if h.intelCache == nil {
+		h.intelCache = intelligence.NewMemoryCache()
+	}
+	h.intelCache = wrapMCPCCICache(projectRoot, h.intelCache)
+	return h.intelCache
+}
+
+func wrapMCPCCICache(projectRoot string, base intelligence.Cache) intelligence.Cache {
+	if cciDisabledByEnv() {
+		return base
+	}
+	if _, ok := base.(*intelligence.CCICache); ok {
+		return base
+	}
+	cciCache, err := intelligence.NewCCICache(intelligence.CCICacheConfig{
+		ProjectRoot:   projectRoot,
+		LocalFallback: base,
+	})
+	if err != nil {
+		return base
+	}
+	return cciCache
+}
+
+func cciDisabledByEnv() bool {
+	raw := strings.TrimSpace(os.Getenv("CODEGRAPH_NO_CCI"))
+	return raw != "" && raw != "0" && strings.ToLower(raw) != "false"
 }
 
 func marshalIntelligenceResult(val any, err error) toolResult {

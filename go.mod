@@ -10,7 +10,7 @@ require (
 	github.com/meaninggraph/cli v0.3.0
 	github.com/modelspec-org/cli v0.2.0
 	github.com/odvcencio/gotreesitter v0.20.2
-	github.com/specscore/specscore-cli v0.62.0
+	github.com/specscore/specscore-cli v0.64.0
 	github.com/spf13/cobra v1.10.2
 	github.com/strongo/buildinfo v0.3.2
 	github.com/strongo/cli-helpers v0.26.0

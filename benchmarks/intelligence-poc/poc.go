@@ -27,17 +27,24 @@ import (
 
 // Report is the full machine-readable output written to report.json.
 type Report struct {
-	GeneratedAtUTC    string                 `json:"generatedAtUtc"`
-	ToolCommit        string                 `json:"toolCommit"`
-	ToolDirty         bool                   `json:"toolDirty"`
-	Command           string                 `json:"command"`
-	GoVersion         string                 `json:"goVersion"`
-	GOOS              string                 `json:"goos"`
-	GOARCH            string                 `json:"goarch"`
-	NumCPU            int                    `json:"numCpu"`
-	Codebases         []CodebaseBenchmark    `json:"codebases"`
-	SemanticBenchmark SemanticImpactReport   `json:"semanticBenchmark"`
-	MeasurementScope  MeasurementBoundaryDoc `json:"measurementScope"`
+	GeneratedAtUTC       string                 `json:"generatedAtUtc"`
+	ToolCommit           string                 `json:"toolCommit"`
+	ToolDirty            bool                   `json:"toolDirty"`
+	Command              string                 `json:"command"`
+	GoVersion            string                 `json:"goVersion"`
+	GOOS                 string                 `json:"goos"`
+	GOARCH               string                 `json:"goarch"`
+	NumCPU               int                    `json:"numCpu"`
+	Codebases            []CodebaseBenchmark    `json:"codebases"`
+	S1InvalidationStress *S1BenchmarkResult     `json:"s1InvalidationStress,omitempty"`
+	SemanticBenchmark    SemanticImpactReport   `json:"semanticBenchmark"`
+	MeasurementScope     MeasurementBoundaryDoc `json:"measurementScope"`
+}
+
+// RunOptions configures deterministic benchmark execution.
+type RunOptions struct {
+	Seed    int64
+	S1Edits int
 }
 
 // MeasurementBoundaryDoc separates empirically measured signals from unmeasured ones.
@@ -207,9 +214,25 @@ func DefaultTargets(repoRoot string) []CodebaseTarget {
 	return targets
 }
 
-// RunAll executes both the real-codebase context compaction benchmark and the
+// RunAll executes the real-codebase context compaction benchmark, the S1 real-edit
+// invalidation stress benchmark (with DefaultS1Seed / DefaultS1Edits), and the
 // 9-class semantic impact benchmark.
 func RunAll(repoRoot string, targets []CodebaseTarget) (*Report, error) {
+	return RunAllWithOptions(repoRoot, targets, RunOptions{
+		Seed:    DefaultS1Seed,
+		S1Edits: DefaultS1Edits,
+	})
+}
+
+// RunAllWithOptions executes the full benchmark suite with explicit S1 seed/edit configuration.
+func RunAllWithOptions(repoRoot string, targets []CodebaseTarget, opts RunOptions) (*Report, error) {
+	if opts.Seed == 0 {
+		opts.Seed = DefaultS1Seed
+	}
+	if opts.S1Edits <= 0 {
+		opts.S1Edits = DefaultS1Edits
+	}
+
 	corpusDir := filepath.Join(repoRoot, "benchmarks", "intelligence-poc", "corpus")
 	semRep, err := RunSemanticBenchmark(corpusDir)
 	if err != nil {
@@ -225,23 +248,30 @@ func RunAll(repoRoot string, targets []CodebaseTarget) (*Report, error) {
 		codebases = append(codebases, *cb)
 	}
 
+	s1Rep, err := RunS1InvalidationBenchmark(repoRoot, opts.Seed, opts.S1Edits)
+	if err != nil {
+		return nil, fmt.Errorf("S1 invalidation stress: %w", err)
+	}
+
 	return &Report{
-		GeneratedAtUTC:    time.Now().UTC().Format(time.RFC3339),
-		ToolCommit:        gitRev(repoRoot),
-		ToolDirty:         gitDirty(repoRoot),
-		Command:           "go run ./benchmarks/intelligence-poc/cmd/runbench",
-		GoVersion:         runtime.Version(),
-		GOOS:              runtime.GOOS,
-		GOARCH:            runtime.GOARCH,
-		NumCPU:            runtime.NumCPU(),
-		Codebases:         codebases,
-		SemanticBenchmark: *semRep,
+		GeneratedAtUTC:       time.Now().UTC().Format(time.RFC3339),
+		ToolCommit:           gitRev(repoRoot),
+		ToolDirty:            gitDirty(repoRoot),
+		Command:              fmt.Sprintf("go run ./benchmarks/intelligence-poc/cmd/runbench --seed %d --s1-edits %d", opts.Seed, opts.S1Edits),
+		GoVersion:            runtime.Version(),
+		GOOS:                 runtime.GOOS,
+		GOARCH:               runtime.GOARCH,
+		NumCPU:               runtime.NumCPU(),
+		Codebases:            codebases,
+		S1InvalidationStress: s1Rep,
+		SemanticBenchmark:    *semRep,
 		MeasurementScope: MeasurementBoundaryDoc{
 			Measured: []string{
 				"Deterministic raw-source file traversal bytes and chars/4 estimated tokens across real workspace repositories",
 				"Deterministic CodeGrapher SQLite graph query JSON payload bytes and query latency (ms)",
 				"Cold vs warm progressive intelligence brief compilation latency (ms), JSON bytes, chars/4 estimated tokens, compaction ratio, and cache hit rate",
 				"Dependency-aware cache invalidation accuracy when an upstream dependency file changes while target file stays untouched",
+				"Fixed-seed S1 100-edit real Go AST mutation + indexer.Sync invalidation stress with per-hit fresh-compile verification (0 stale hits) and unrelated-brief cache retention rate",
 				"Static OpenFlange contract compatibility detection (True Positives, False Positives, False Negatives, Precision, Recall) over 9 semantic-incompatibility classes and 4 negative controls",
 			},
 			Unmeasured: []string{
@@ -962,6 +992,22 @@ func RenderMarkdownReport(rep *Report) string {
 				t.CompactionRatioVsRaw, t.TokenReductionPct)
 		}
 		b.WriteString("\n")
+	}
+
+	if s1 := rep.S1InvalidationStress; s1 != nil {
+		b.WriteString("## 1b. S1 Fixed-Seed Real-Edit + `indexer.Sync` Invalidation Stress Benchmark\n\n")
+		fmt.Fprintf(&b, "- **Seed:** `%d` | **Edits Executed:** `%d` | **Sync Calls:** `%d` | **Duration:** `%.1f ms`\n",
+			s1.Seed, s1.EditsExecuted, s1.SyncCalls, s1.DurationMs)
+		fmt.Fprintf(&b, "- **Target Slice:** `%s` (`%d` Go files, `%d` tracked briefs)\n",
+			strings.Join(s1.SourcePackages, ", "), s1.SourceFiles, s1.TrackedBriefs)
+		fmt.Fprintf(&b, "- **Total Queries:** `%d` | **Cache Hits Verified vs Fresh Compile:** `%d` | **Stale Hits:** **`%d`**\n",
+			s1.TotalQueries, s1.FreshVerifyChecks, s1.StaleHits)
+		fmt.Fprintf(&b, "- **Affected Brief Invalidation:** `%d/%d` (%.2f%%)\n",
+			s1.AffectedInvalidated, s1.AffectedQueries, s1.AffectedInvalidationRate*100)
+		fmt.Fprintf(&b, "- **Unrelated-Brief Cache Retention Rate:** `%d/%d` (**%.2f%%**)\n",
+			s1.UnaffectedRetainedHits, s1.UnaffectedQueries, s1.UnrelatedBriefRetentionRate*100)
+		fmt.Fprintf(&b, "- **CCI Store & BLK-06 Ledger:** verified=`%v` (`%d` ledger entries)\n\n",
+			s1.CCIStoreVerified, s1.CCILedgerEntries)
 	}
 
 	sb := rep.SemanticBenchmark

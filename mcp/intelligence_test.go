@@ -12,6 +12,7 @@ import (
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/intelligence"
 	"github.com/specscore/codegrapher/mcp"
+	"github.com/specscore/specscore-cli/pkg/cci"
 )
 
 type rpcClient struct {
@@ -212,6 +213,10 @@ func copyTestDir(t *testing.T, src, dst string) {
 }
 
 func TestMCPIntelligenceToolsCallAndCacheReuse(t *testing.T) {
+	cciDir := t.TempDir()
+	t.Setenv("WB_CCI_DIR", cciDir)
+	t.Setenv("WB_CCI_PRINCIPAL", "agent:mcp-test")
+
 	srcDir, err := filepath.Abs(filepath.Join(repoRoot, "testdata", "fixtures", "go-small"))
 	if err != nil {
 		t.Fatal(err)
@@ -351,5 +356,29 @@ func TestMCPIntelligenceToolsCallAndCacheReuse(t *testing.T) {
 	errText, isErr := client.callToolText(8, "codegraph_architecture_brief", map[string]any{"projectPath": t.TempDir()})
 	if !isErr {
 		t.Errorf("expected error for uninitialized projectPath, got: %s", errText)
+	}
+
+	// 8. Verify CCI store and BLK-06 ledger recorded MCP tool calls automatically.
+	entries, err := cci.ReadLedger(filepath.Join(cciDir, "ledger.jsonl"))
+	if err != nil {
+		t.Fatalf("ReadLedger: %v", err)
+	}
+	if len(entries) < 7 {
+		t.Fatalf("expected >= 7 CCI ledger entries from MCP calls, got %d", len(entries))
+	}
+	var hits, misses int
+	for _, e := range entries {
+		if e.PrincipalID != "agent:mcp-test" {
+			t.Errorf("unexpected PrincipalID %q", e.PrincipalID)
+		}
+		switch e.Outcome {
+		case "hit":
+			hits++
+		case "miss":
+			misses++
+		}
+	}
+	if hits < 2 || misses < 5 {
+		t.Errorf("expected >=2 hits and >=5 misses in MCP ledger, got hits=%d misses=%d", hits, misses)
 	}
 }

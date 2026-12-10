@@ -45,6 +45,17 @@ type Cache interface {
 	Clear() error
 }
 
+// compileLedgerHook is an optional extension implemented by CCICache so Compiler
+// can scope snapshot lookups and emit one accurate BLK-06 ledger record per invocation.
+type compileLedgerHook interface {
+	GetForSnapshot(key, snapshotDigest string) (*CachedEntry, bool)
+	DeleteForSnapshot(key, snapshotDigest string) error
+	RecordHitStat()
+	RecordMissStat()
+	RecordInvalidationStat()
+	RecordCompileLedger(outcome, key string, entry *CachedEntry, durationMs int64, taskPassed bool)
+}
+
 // MemoryCache is a thread-safe in-memory cache with JSON persistence helpers.
 type MemoryCache struct {
 	mu      sync.RWMutex

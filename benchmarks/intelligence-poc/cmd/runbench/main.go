@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,10 @@ import (
 )
 
 func main() {
+	seed := flag.Int64("seed", poc.DefaultS1Seed, "Deterministic PRNG seed for S1 real-edit invalidation benchmark")
+	s1Edits := flag.Int("s1-edits", poc.DefaultS1Edits, "Number of randomized Go AST edits for S1 invalidation stress benchmark")
+	flag.Parse()
+
 	cwd, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "getwd: %v\n", err)
@@ -17,7 +22,10 @@ func main() {
 	root := findRepoRoot(cwd)
 	targets := poc.DefaultTargets(root)
 
-	rep, err := poc.RunAll(root, targets)
+	rep, err := poc.RunAllWithOptions(root, targets, poc.RunOptions{
+		Seed:    *seed,
+		S1Edits: *s1Edits,
+	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "runbench failed: %v\n", err)
 		os.Exit(1)
@@ -37,6 +45,11 @@ func main() {
 			cb.Name, cb.IndexedFiles, cb.IndexedNodes, cb.IndexedEdges,
 			cb.AvgCompactionRatio, cb.AvgTokenReductionPct,
 			cb.WarmCacheHitRate*100, cb.InvalidationCheck.InvalidationAccuracy*100)
+	}
+	if s1 := rep.S1InvalidationStress; s1 != nil {
+		fmt.Printf("  s1 seed=%d edits=%d queries=%d hits=%d staleHits=%d affectedInvalidated=%d/%d unrelatedRetention=%.2f%% ledgerEntries=%d\n",
+			s1.Seed, s1.EditsExecuted, s1.TotalQueries, s1.TotalCacheHits, s1.StaleHits,
+			s1.AffectedInvalidated, s1.AffectedQueries, s1.UnrelatedBriefRetentionRate*100, s1.CCILedgerEntries)
 	}
 	fmt.Printf("  semantic cases=%d TP=%d TN=%d FP=%d FN=%d precision=%.2f%% recall=%.2f%%\n",
 		rep.SemanticBenchmark.TotalCases,
