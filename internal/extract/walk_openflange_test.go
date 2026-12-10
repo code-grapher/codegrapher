@@ -178,3 +178,107 @@ func Example() string {
 		t.Fatalf("expected only real comment directive real-pipe.outputs.events, got %v", found)
 	}
 }
+
+func TestExtractOpenFlangeFiveFragmentsAndRejectHEAD(t *testing.T) {
+	flowYAML := []byte(`spec: openflange.org/flow/v0.1
+id: pay-flow
+meanings:
+  pins:
+    - repo: github.com/acme/shared-meanings
+      ref: 0123456789abcdef0123456789abcdef01234567
+specs:
+  pins:
+    - repo: github.com/acme/shared-specs
+      ref: fedcba9876543210fedcba9876543210fedcba98
+baseline:
+  id: base-v1
+  checksum: sha256:abc123
+verification:
+  status: verified
+  verifier: ci-bot
+changePropagation:
+  mode: strict
+nodes:
+  ingestor:
+    outputs:
+      events:
+        kind: records
+        schema:
+          ref: modelspec://acme/ledger#EventRecord
+        guarantees:
+          completeness:
+            id: guar_non_empty
+            notNull: [id]
+  downstream:
+    inputs:
+      in:
+        kind: records
+        expectations:
+          units:
+            id: exp_valid_cur
+            currency: USD
+flows:
+  - id: f_main
+    from: ingestor.outputs.events
+    to: downstream.inputs.in
+`)
+	fres, err := ExtractFile("flows/pay.flow.yaml", flowYAML, model.LangOpenFlange)
+	if err != nil {
+		t.Fatalf("ExtractFile flow: %v", err)
+	}
+	var sawPins, sawClauseIDs bool
+	for _, n := range fres.Nodes {
+		if n.Kind == model.KindFlow && n.Name == "pay-flow" {
+			if pins, ok := n.Metadata["meaningPins"]; ok && pins != nil {
+				sawPins = true
+			}
+			if _, ok := n.Metadata["flowEdgeIDs"]; !ok {
+				t.Errorf("expected flowEdgeIDs metadata on flow node")
+			}
+		}
+		if n.Kind == model.KindFlowContract {
+			if ids, _ := n.Metadata["clauseIDs"].([]string); slices.Contains(ids, "guar_non_empty") || slices.Contains(ids, "exp_valid_cur") {
+				sawClauseIDs = true
+			}
+		}
+	}
+	if !sawPins {
+		t.Errorf("expected pins metadata on extracted pay-flow node")
+	}
+	if !sawClauseIDs {
+		t.Errorf("expected clauseIDs metadata on contract nodes")
+	}
+
+	goSrc := []byte(`package pay
+
+// openflange:implements openflange:///pay-flow#system:ingestor
+// openflange:produces openflange:///pay-flow#port:ingestor.outputs.events
+// openflange:transforms openflange:///pay-flow#flow:f_main
+// openflange:implements openflange:///pay-flow#guarantee:guar_non_empty
+// openflange:consumes openflange:///pay-flow#expectation:exp_valid_cur
+// openflange:consumes openflange://github.com/acme/upstream/pay?ref=HEAD#port:in
+func HandlePay() {}
+`)
+	gres, err := ExtractFile("pay/handle.go", goSrc, model.LangGo)
+	if err != nil {
+		t.Fatalf("ExtractFile go: %v", err)
+	}
+	var refs []string
+	for _, r := range gres.UnresolvedReferences {
+		if slices.Contains(r.Candidates, "openflange") {
+			refs = append(refs, r.ReferenceName)
+		}
+	}
+	if len(refs) != 5 {
+		t.Fatalf("expected 5 valid 5-fragment openflange refs (rejecting ?ref=HEAD), got %d: %v", len(refs), refs)
+	}
+	var headErr bool
+	for _, e := range gres.Errors {
+		if e.Code == "openflange_directive_error" {
+			headErr = true
+		}
+	}
+	if !headErr {
+		t.Errorf("expected openflange_directive_error for ?ref=HEAD directive")
+	}
+}

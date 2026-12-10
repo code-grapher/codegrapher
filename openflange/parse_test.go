@@ -531,3 +531,204 @@ flows:
 		t.Fatalf("normalizeProvenance(observed) = %q, want %q", got, ProvenanceObserved)
 	}
 }
+
+func TestParseRFC0005ExtendedMetadataAndRejectHEAD(t *testing.T) {
+	flowYAML := `spec: openflange.org/flow/v0.1
+id: settlement-flow
+mode: proposed
+pins:
+  - repo: github.com/acme/settlement-pipes
+    ref: 1111111111111111111111111111111111111111
+meanings:
+  pins:
+    - repo: github.com/acme/semantics
+      ref: 2222222222222222222222222222222222222222
+  refs:
+    - meaning://github.com/acme/semantics/settlement-amount
+specs:
+  pins:
+    - repo: github.com/acme/specs
+      ref: 3333333333333333333333333333333333333333
+  features:
+    - specscore://github.com/acme/specs/spec/features/settlement#req:net-zero
+baseline:
+  id: settlement-flow
+  path: ./baseline.flow.yaml
+  mode: declared
+  ref: 4444444444444444444444444444444444444444
+verification:
+  status: verified
+  method: rehearsal
+  tool: rehearse
+  specRef: specscore://github.com/acme/specs/spec/features/settlement#ac:rehearsed
+changePropagation:
+  policy: strict-review
+  onBreak: block-merge
+  requiresApproval: true
+  notify: [payments-team]
+systems:
+  producer:
+    kind: pipe
+    pipe: openflange://github.com/acme/settlement-pipes/emit-settlement#system:emitter
+    verification:
+      status: passed
+      method: unit-test
+    changePropagation: notify-consumers
+    outputs:
+      settlements:
+        kind: records
+        schema:
+          format: modelspec
+          ref: modelspec://github.com/acme/models/billing.Settlement?ref=5555555555555555555555555555555555555555
+        guarantees:
+          id: prod-guarantees
+          cardinality:
+            id: card-one
+            relation: one-to-one
+          completeness:
+            id: comp-zero
+            includeZeroValues: true
+          ordering:
+            id: ord-part
+            ordered: true
+            scope: partition
+          units:
+            id: unit-cents
+            unit: cents
+          precision:
+            id: prec-2
+            decimalPlaces: 2
+          timing:
+            id: tim-stream
+            deliveryModel: streaming
+          freshness:
+            id: fresh-5s
+            maxAgeMs: 5000
+          uniqueness:
+            id: uniq-stream
+            unique: true
+          errorSemantics:
+            id: err-dlq
+            mode: dead-letter-port
+          operationalConstraints:
+            id: op-internal
+            classification: internal
+  consumer:
+    kind: pipe
+    inputs:
+      settlements:
+        kind: records
+        schema: modelspec:///billing.Settlement
+        changePropagation:
+          mode: alert
+        expectations:
+          completeness:
+            id: exp-zero
+            includeZeroValues: true
+flows:
+  - id: producer-to-consumer
+    from: producer.outputs.settlements
+    to: consumer.inputs.settlements
+    verification:
+      status: verified
+      method: static
+    changePropagation:
+      policy: block-breaking
+`
+	flow, err := ParseFlowFile("settlement.flow.yaml", []byte(flowYAML))
+	if err != nil {
+		t.Fatalf("ParseFlowFile: %v", err)
+	}
+	if len(flow.Pins) != 1 || flow.Pins[0].Repo != "github.com/acme/settlement-pipes" {
+		t.Fatalf("unexpected flow.Pins: %+v", flow.Pins)
+	}
+	if len(flow.Meanings.Pins) != 1 || flow.Meanings.Pins[0].Repo != "github.com/acme/semantics" {
+		t.Fatalf("unexpected flow.Meanings.Pins: %+v", flow.Meanings.Pins)
+	}
+	if len(flow.Specs.Pins) != 1 || len(flow.Specs.Features) != 1 {
+		t.Fatalf("unexpected flow.Specs: %+v", flow.Specs)
+	}
+	if flow.Baseline == nil || flow.Baseline.Ref == "" {
+		t.Fatalf("unexpected flow.Baseline: %+v", flow.Baseline)
+	}
+	if flow.Verification == nil || flow.Verification.Method != "rehearsal" {
+		t.Fatalf("unexpected flow.Verification: %+v", flow.Verification)
+	}
+	if flow.ChangePropagation == nil || flow.ChangePropagation.Policy != "strict-review" || flow.ChangePropagation.RequiresApproval == nil || !*flow.ChangePropagation.RequiresApproval {
+		t.Fatalf("unexpected flow.ChangePropagation: %+v", flow.ChangePropagation)
+	}
+	prodPort := flow.Nodes["producer"].Outputs["settlements"]
+	if !strings.HasPrefix(prodPort.SchemaRef, "modelspec://github.com/acme/models/billing.Settlement?ref=") {
+		t.Fatalf("unexpected prodPort.SchemaRef: %q", prodPort.SchemaRef)
+	}
+	consPort := flow.Nodes["consumer"].Inputs["settlements"]
+	if consPort.SchemaRef != "modelspec:///billing.Settlement" {
+		t.Fatalf("unexpected consPort.SchemaRef: %q", consPort.SchemaRef)
+	}
+	if len(flow.ModelSpecRefs) != 2 {
+		t.Fatalf("expected 2 flow.ModelSpecRefs, got %v", flow.ModelSpecRefs)
+	}
+	dimIDs := prodPort.Guarantees.DimensionIDs
+	for _, want := range []struct{ dim, id string }{
+		{"cardinality", "card-one"},
+		{"completeness", "comp-zero"},
+		{"ordering", "ord-part"},
+		{"units", "unit-cents"},
+		{"precision", "prec-2"},
+		{"timing", "tim-stream"},
+		{"freshness", "fresh-5s"},
+		{"uniqueness", "uniq-stream"},
+		{"error_semantics", "err-dlq"},
+		{"operational_constraints", "op-internal"},
+	} {
+		if dimIDs[want.dim] != want.id {
+			t.Errorf("DimensionIDs[%q] = %q, want %q", want.dim, dimIDs[want.dim], want.id)
+		}
+	}
+
+	// Reject ?ref=HEAD and symbolic HEAD pins everywhere.
+	badCases := []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "meanings-pin-head",
+			yaml: "spec: openflange.org/flow/v0.1\nid: f\nmeanings:\n  pins:\n    - repo: github.com/a/b\n      ref: HEAD\nsystems:\n  a:\n    kind: pipe\n",
+		},
+		{
+			name: "specs-pin-head",
+			yaml: "spec: openflange.org/flow/v0.1\nid: f\nspecs:\n  pins:\n    - repo: github.com/a/b\n      ref: head\nsystems:\n  a:\n    kind: pipe\n",
+		},
+		{
+			name: "flows-pin-head",
+			yaml: "spec: openflange.org/flow/v0.1\nid: f\npins:\n  - repo: github.com/a/b\n    ref: HEAD\nsystems:\n  a:\n    kind: pipe\n",
+		},
+		{
+			name: "baseline-ref-head",
+			yaml: "spec: openflange.org/flow/v0.1\nid: f\nbaseline:\n  id: f\n  ref: HEAD\nsystems:\n  a:\n    kind: pipe\n",
+		},
+		{
+			name: "openflange-uri-ref-head",
+			yaml: "spec: openflange.org/flow/v0.1\nid: f\nsystems:\n  a:\n    pipe: openflange://github.com/a/b/p?ref=HEAD\n",
+		},
+		{
+			name: "meaning-uri-ref-head",
+			yaml: "spec: openflange.org/flow/v0.1\nid: f\nsystems:\n  a:\n    outputs:\n      o:\n        meanings:\n          - meaning://github.com/a/b/c?ref=HEAD\n",
+		},
+		{
+			name: "modelspec-schema-ref-head",
+			yaml: "spec: openflange.org/flow/v0.1\nid: f\nsystems:\n  a:\n    outputs:\n      o:\n        schema:\n          ref: modelspec://github.com/a/b/m.E?ref=HEAD\n",
+		},
+		{
+			name: "specscore-uri-ref-head",
+			yaml: "spec: openflange.org/flow/v0.1\nid: f\nspecs:\n  features:\n    - specscore://github.com/a/b/spec/features/x?ref=HEAD\nsystems:\n  a:\n    kind: pipe\n",
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseFlowFile("bad.flow.yaml", []byte(tc.yaml)); err == nil {
+				t.Fatalf("expected error rejecting HEAD ref in %s", tc.name)
+			}
+		})
+	}
+}

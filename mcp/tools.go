@@ -212,6 +212,7 @@ var toolDefs = []toolDef{
 			"properties": {
 				"target": {"type": "string", "description": "Target symbol name or node ID to analyze"},
 				"depth": {"type": "number", "description": "Dependency traversal depth (1-6, default: 2)", "default": 2},
+				"repos": {"description": "Optional explicit offline repo mappings (org/repo=path list/string or {org/repo: path} object; defaults to CODEGRAPH_REPOS)"},
 				"projectPath": ` + projectPathProperty + `
 			},
 			"required": ["target"]

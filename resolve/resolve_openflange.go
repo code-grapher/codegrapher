@@ -5,8 +5,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/specscore/codegrapher/federation"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
+	"github.com/specscore/specscore-cli/pkg/projectdef"
+	"github.com/specscore/specscore-cli/pkg/sourceref"
 )
 
 type indexBucket struct {
@@ -50,12 +53,19 @@ func (b indexBucket) lookup(key string) (node model.Node, ok bool, ambiguous boo
 }
 
 type openFlangeIndex struct {
-	ready   bool
-	pipes   indexBucket
-	ports   indexBucket
-	flows   indexBucket
-	meaning indexBucket
-	specAll indexBucket
+	ready        bool
+	pipes        indexBucket
+	systems      indexBucket
+	ports        indexBucket
+	flows        indexBucket
+	guarantees   indexBucket
+	expectations indexBucket
+	meaning      indexBucket
+	specAll      indexBucket
+
+	flowPins    []projectdef.RepoPin
+	meaningPins []projectdef.RepoPin
+	specPins    []projectdef.RepoPin
 }
 
 func isOpenFlangeDirectiveRef(ref model.UnresolvedReference) bool {
@@ -75,6 +85,9 @@ func resolveOpenFlangeRef(
 	s *store.Store,
 	cache *openFlangeIndex,
 	specsCache *specsCoreIndex,
+	reg *federation.Registry,
+	fedNodes *[]model.Node,
+	diags *[]federation.PinStatus,
 ) *model.Edge {
 	if !cache.ready {
 		*cache = buildOpenFlangeIndex([]*store.Store{s})
@@ -83,16 +96,27 @@ func resolveOpenFlangeRef(
 		*specsCache = buildSpecsCoreIndex(s)
 	}
 
+	if hasSymbolicHEADRef(ref.ReferenceName) {
+		if diags != nil {
+			*diags = append(*diags, federation.PinStatus{
+				ExpectedPin: "HEAD",
+				Status:      federation.StatusInvalidPin,
+				Reason:      "symbolic ?ref=HEAD is not allowed in " + ref.ReferenceName,
+			})
+		}
+		return nil
+	}
+
 	var target model.Node
 	var ok bool
 
 	switch ref.ReferenceKind {
 	case model.EdgeReferencesMeaning:
-		target, ok = cache.lookupMeaning(ref.ReferenceName)
+		target, ok = cache.lookupMeaningWithFederation(ref.ReferenceName, reg, fedNodes, diags)
 	case model.EdgeReferencesSpec:
-		target, ok = cache.lookupSpec(ref.ReferenceName, ref.FilePath, specsCache)
+		target, ok = cache.lookupSpecWithFederation(ref.ReferenceName, ref.FilePath, specsCache, reg, fedNodes, diags)
 	default:
-		target, ok = cache.lookupPipeOrPort(ref.ReferenceName)
+		target, ok = cache.lookupPipeOrPortWithFederation(ref.ReferenceName, reg, fedNodes, diags)
 	}
 
 	if !ok || target.ID == ref.FromNodeID {
@@ -108,24 +132,88 @@ func resolveOpenFlangeRef(
 	}
 }
 
+// OpenFlangeResolver resolves local 5-fragment OpenFlange targets and
+// pin-verified cross-repo federated OpenFlange targets against store indices.
+type OpenFlangeResolver struct {
+	idx openFlangeIndex
+	reg *federation.Registry
+}
+
+// NewOpenFlangeResolver constructs a reusable OpenFlange target resolver over
+// extracted stores and an optional offline federation registry.
+func NewOpenFlangeResolver(stores []*store.Store, reg *federation.Registry) *OpenFlangeResolver {
+	return &OpenFlangeResolver{
+		idx: buildOpenFlangeIndex(stores),
+		reg: reg,
+	}
+}
+
+// Pins returns deduplicated declared repository pins discovered in OpenFlange nodes.
+func (r *OpenFlangeResolver) Pins() []projectdef.RepoPin {
+	if r == nil {
+		return nil
+	}
+	return r.idx.flowPins
+}
+
+// LookupTarget resolves an OpenFlange URI (with any of the 5 fragment kinds) or
+// short local pipe/port/flow/system reference, verifying pins via federation when external.
+func (r *OpenFlangeResolver) LookupTarget(raw string) (node model.Node, isFederated bool, diags []federation.PinStatus, ok bool) {
+	if r == nil {
+		return model.Node{}, false, nil, false
+	}
+	if hasSymbolicHEADRef(raw) {
+		diags = append(diags, federation.PinStatus{
+			ExpectedPin: "HEAD",
+			Status:      federation.StatusInvalidPin,
+			Reason:      "symbolic ?ref=HEAD is not allowed in " + raw,
+		})
+		return model.Node{}, false, diags, false
+	}
+	var fedNodes []model.Node
+	node, ok = r.idx.lookupPipeOrPortWithFederation(raw, r.reg, &fedNodes, &diags)
+	return node, len(fedNodes) > 0, diags, ok
+}
+
 // ResolveOpenFlangeDirectivesAcrossStores resolves OpenFlange directive edges
 // when source code and OpenFlange files reside in separate scope stores.
 func ResolveOpenFlangeDirectivesAcrossStores(stores []*store.Store, refs []model.UnresolvedReference) []model.Edge {
+	edges, _, _ := ResolveOpenFlangeDirectivesAcrossStoresWithFederation(stores, refs, nil)
+	return edges
+}
+
+// ResolveOpenFlangeDirectivesAcrossStoresWithFederation resolves local cross-store
+// and pin-verified federated OpenFlange/Meaning/Spec references.
+func ResolveOpenFlangeDirectivesAcrossStoresWithFederation(
+	stores []*store.Store,
+	refs []model.UnresolvedReference,
+	reg *federation.Registry,
+) ([]model.Edge, []model.Node, []federation.PinStatus) {
 	idx := buildOpenFlangeIndex(stores)
 	var out []model.Edge
+	var fedNodes []model.Node
+	var diags []federation.PinStatus
 	for _, ref := range refs {
 		if !isOpenFlangeDirectiveRef(ref) {
+			continue
+		}
+		if hasSymbolicHEADRef(ref.ReferenceName) {
+			diags = append(diags, federation.PinStatus{
+				ExpectedPin: "HEAD",
+				Status:      federation.StatusInvalidPin,
+				Reason:      "symbolic ?ref=HEAD is not allowed in " + ref.ReferenceName,
+			})
 			continue
 		}
 		var target model.Node
 		var ok bool
 		switch ref.ReferenceKind {
 		case model.EdgeReferencesMeaning:
-			target, ok = idx.lookupMeaning(ref.ReferenceName)
+			target, ok = idx.lookupMeaningWithFederation(ref.ReferenceName, reg, &fedNodes, &diags)
 		case model.EdgeReferencesSpec:
-			target, ok = idx.lookupSpec(ref.ReferenceName, ref.FilePath, nil)
+			target, ok = idx.lookupSpecWithFederation(ref.ReferenceName, ref.FilePath, nil, reg, &fedNodes, &diags)
 		default:
-			target, ok = idx.lookupPipeOrPort(ref.ReferenceName)
+			target, ok = idx.lookupPipeOrPortWithFederation(ref.ReferenceName, reg, &fedNodes, &diags)
 		}
 		if !ok || target.ID == ref.FromNodeID {
 			continue
@@ -139,17 +227,20 @@ func ResolveOpenFlangeDirectivesAcrossStores(stores []*store.Store, refs []model
 			Provenance: "openflange",
 		})
 	}
-	return out
+	return out, fedNodes, diags
 }
 
 func buildOpenFlangeIndex(stores []*store.Store) openFlangeIndex {
 	idx := openFlangeIndex{
-		ready:   true,
-		pipes:   newIndexBucket(),
-		ports:   newIndexBucket(),
-		flows:   newIndexBucket(),
-		meaning: newIndexBucket(),
-		specAll: newIndexBucket(),
+		ready:        true,
+		pipes:        newIndexBucket(),
+		systems:      newIndexBucket(),
+		ports:        newIndexBucket(),
+		flows:        newIndexBucket(),
+		guarantees:   newIndexBucket(),
+		expectations: newIndexBucket(),
+		meaning:      newIndexBucket(),
+		specAll:      newIndexBucket(),
 	}
 	for _, s := range stores {
 		if s == nil {
@@ -167,16 +258,65 @@ func buildOpenFlangeIndex(stores []*store.Store) openFlangeIndex {
 				if dir := path.Base(path.Dir(normalizePath(n.FilePath))); dir != "." && dir != "" {
 					idx.pipes.add(dir, n)
 				}
+				if flowID, sysID, hasSys := strings.Cut(n.QualifiedName, "::"); hasSys {
+					idx.systems.add(flowID+"#system:"+sysID, n)
+					idx.systems.add(n.QualifiedName, n)
+				} else {
+					idx.systems.add(n.QualifiedName+"#system:"+n.Name, n)
+					idx.systems.add(n.Name, n)
+				}
+				idx.flowPins = appendPinsUnique(idx.flowPins, extractPinsFromMeta(n.Metadata, "pins"))
+				idx.meaningPins = appendPinsUnique(idx.meaningPins, extractPinsFromMeta(n.Metadata, "meaningPins"))
+				idx.specPins = appendPinsUnique(idx.specPins, extractPinsFromMeta(n.Metadata, "specPins"))
 			case model.KindFlowPort:
 				idx.ports.add(n.QualifiedName, n)
-				// Also index suffix forms like "<pipe>.inputs.<port>" / "<pipe>.outputs.<port>"
-				if _, after, ok := strings.Cut(n.QualifiedName, "::"); ok {
+				if flowID, after, ok := strings.Cut(n.QualifiedName, "::"); ok {
 					idx.ports.add(after, n)
+					idx.ports.add(flowID+"#port:"+after, n)
+					idx.ports.add(flowID+"#port:"+n.Name, n)
+					if pid, ok := n.Metadata["portID"].(string); ok && pid != "" {
+						idx.ports.add(flowID+"#port:"+pid, n)
+					}
+				} else if ownerID, _, hasDot := strings.Cut(n.QualifiedName, "."); hasDot {
+					idx.ports.add(ownerID+"#port:"+n.Name, n)
+					if pid, ok := n.Metadata["portID"].(string); ok && pid != "" {
+						idx.ports.add(ownerID+"#port:"+pid, n)
+					}
 				}
 				idx.ports.add(n.Name, n)
+				if pid, ok := n.Metadata["portID"].(string); ok && pid != "" {
+					idx.ports.add(pid, n)
+				}
 			case model.KindFlow:
 				idx.flows.add(n.QualifiedName, n)
 				idx.flows.add(n.Name, n)
+				for _, feID := range extractStringSliceMeta(n.Metadata, "flowEdgeIDs") {
+					idx.flows.add(n.QualifiedName+"#flow:"+feID, n)
+					idx.flows.add(feID, n)
+				}
+				idx.flowPins = appendPinsUnique(idx.flowPins, extractPinsFromMeta(n.Metadata, "pins"))
+				idx.meaningPins = appendPinsUnique(idx.meaningPins, extractPinsFromMeta(n.Metadata, "meaningPins"))
+				idx.specPins = appendPinsUnique(idx.specPins, extractPinsFromMeta(n.Metadata, "specPins"))
+			case model.KindFlowContract:
+				role, _ := n.Metadata["role"].(string)
+				flowID := n.QualifiedName
+				if before, _, ok := strings.Cut(n.QualifiedName, "::"); ok {
+					flowID = before
+				}
+				fragKind := "guarantee"
+				bucket := idx.guarantees
+				if role == "expectations" {
+					fragKind = "expectation"
+					bucket = idx.expectations
+				}
+				if cid, ok := n.Metadata["contractID"].(string); ok && cid != "" {
+					bucket.add(flowID+"#"+fragKind+":"+cid, n)
+					bucket.add(cid, n)
+				}
+				for _, cid := range extractStringSliceMeta(n.Metadata, "clauseIDs") {
+					bucket.add(flowID+"#"+fragKind+":"+cid, n)
+					bucket.add(cid, n)
+				}
 			case model.KindMeaningConcept:
 				idx.meaning.add(n.QualifiedName, n)
 				idx.meaning.add(n.Name, n)
@@ -191,6 +331,122 @@ func buildOpenFlangeIndex(stores []*store.Store) openFlangeIndex {
 		}
 	}
 	return idx
+}
+
+func (idx openFlangeIndex) lookupPipeOrPortWithFederation(
+	raw string,
+	reg *federation.Registry,
+	fedNodes *[]model.Node,
+	diags *[]federation.PinStatus,
+) (model.Node, bool) {
+	target := strings.TrimSpace(raw)
+	if target == "" {
+		return model.Node{}, false
+	}
+	if strings.HasPrefix(strings.ToLower(target), "openflange://") || strings.HasPrefix(strings.ToLower(target), "openflange:/") {
+		parsed, err := sourceref.ParseOpenFlangeTarget(target)
+		if err != nil {
+			return model.Node{}, false
+		}
+		if !parsed.IsLocal() {
+			if reg == nil {
+				if diags != nil {
+					*diags = append(*diags, federation.PinStatus{
+						Repo:        parsed.RepoIdentity(),
+						ExpectedPin: parsed.Ref,
+						Status:      federation.StatusInconclusiveOffline,
+						Reason:      "cross-repo openflange target requires --repos / CODEGRAPH_REPOS",
+					})
+				}
+				return model.Node{}, false
+			}
+			res, rerr := reg.ResolveOpenFlange(target, idx.flowPins)
+			if rerr != nil {
+				if res != nil && res.PinStatus.Status != "" && res.PinStatus.Status != federation.StatusVerified && diags != nil {
+					*diags = append(*diags, res.PinStatus)
+				}
+				return model.Node{}, false
+			}
+			if res.PinStatus.Status != federation.StatusVerified {
+				if diags != nil {
+					*diags = append(*diags, res.PinStatus)
+				}
+				return model.Node{}, false
+			}
+			if res.Node != nil {
+				if fedNodes != nil {
+					*fedNodes = append(*fedNodes, *res.Node)
+				}
+				return *res.Node, true
+			}
+			return model.Node{}, false
+		}
+		return idx.lookupLocalOpenFlangeTarget(parsed)
+	}
+	return idx.lookupPipeOrPort(target)
+}
+
+func (idx openFlangeIndex) lookupLocalOpenFlangeTarget(t *sourceref.OpenFlangeTarget) (model.Node, bool) {
+	if t == nil {
+		return model.Node{}, false
+	}
+	switch t.FragmentKind {
+	case sourceref.OpenFlangeFragmentNone:
+		for _, b := range []indexBucket{idx.flows, idx.pipes, idx.systems} {
+			if n, ok, amb := b.lookup(t.ID); amb {
+				return model.Node{}, false
+			} else if ok {
+				return n, true
+			}
+		}
+		return model.Node{}, false
+	case sourceref.OpenFlangeFragmentSystem:
+		for _, key := range []string{t.ID + "#system:" + t.FragmentID, t.ID + "::" + t.FragmentID} {
+			if n, ok, amb := idx.systems.lookup(key); amb {
+				return model.Node{}, false
+			} else if ok {
+				return n, true
+			}
+		}
+		return model.Node{}, false
+	case sourceref.OpenFlangeFragmentPort:
+		for _, key := range []string{t.ID + "#port:" + t.FragmentID, t.ID + "::" + t.FragmentID} {
+			if n, ok, amb := idx.ports.lookup(key); amb {
+				return model.Node{}, false
+			} else if ok {
+				return n, true
+			}
+		}
+		return model.Node{}, false
+	case sourceref.OpenFlangeFragmentFlow:
+		if n, ok, amb := idx.flows.lookup(t.ID + "#flow:" + t.FragmentID); amb {
+			return model.Node{}, false
+		} else if ok {
+			return n, true
+		}
+		if t.ID == t.FragmentID {
+			if n, ok, amb := idx.flows.lookup(t.ID); !amb && ok {
+				return n, true
+			}
+		}
+		return model.Node{}, false
+	case sourceref.OpenFlangeFragmentGuarantee:
+		if n, ok, amb := idx.guarantees.lookup(t.ID + "#guarantee:" + t.FragmentID); amb {
+			return model.Node{}, false
+		} else if ok {
+			return n, true
+		}
+		return model.Node{}, false
+	case sourceref.OpenFlangeFragmentExpectation:
+		if n, ok, amb := idx.expectations.lookup(t.ID + "#expectation:" + t.FragmentID); amb {
+			return model.Node{}, false
+		} else if ok {
+			return n, true
+		}
+		return model.Node{}, false
+	default:
+		return model.Node{}, false
+	}
 }
 
 func (idx openFlangeIndex) lookupPipeOrPort(raw string) (model.Node, bool) {
@@ -223,20 +479,67 @@ func (idx openFlangeIndex) lookupPipeOrPort(raw string) (model.Node, bool) {
 			return n, true
 		}
 	}
-	// Handle "<pipe>#<port>" -> "<pipe>.outputs.<port>" or "<pipe>.inputs.<port>".
-	if pipePart, portPart, ok := strings.Cut(target, "#"); ok {
+	if pipePart, fragPart, ok := strings.Cut(target, "#"); ok {
 		for _, candidate := range []string{
-			pipePart + ".outputs." + portPart,
-			pipePart + ".inputs." + portPart,
+			pipePart + "#" + fragPart,
+			pipePart + ".outputs." + fragPart,
+			pipePart + ".inputs." + fragPart,
 		} {
-			if n, found, amb := idx.ports.lookup(candidate); amb {
-				return model.Node{}, false
-			} else if found {
-				return n, true
+			for _, b := range []indexBucket{idx.systems, idx.ports, idx.flows, idx.guarantees, idx.expectations} {
+				if n, found, amb := b.lookup(candidate); amb {
+					return model.Node{}, false
+				} else if found {
+					return n, true
+				}
 			}
 		}
 	}
 	return model.Node{}, false
+}
+
+func (idx openFlangeIndex) lookupMeaningWithFederation(
+	raw string,
+	reg *federation.Registry,
+	fedNodes *[]model.Node,
+	diags *[]federation.PinStatus,
+) (model.Node, bool) {
+	target := strings.TrimSpace(raw)
+	if target == "" {
+		return model.Node{}, false
+	}
+	if strings.HasPrefix(strings.ToLower(target), "meaning://") {
+		if parsed, err := sourceref.ParseMeaningTarget(target); err == nil {
+			if !parsed.IsLocal() {
+				if reg == nil {
+					if diags != nil {
+						*diags = append(*diags, federation.PinStatus{
+							Repo:        parsed.RepoIdentity(),
+							ExpectedPin: parsed.Ref,
+							Status:      federation.StatusInconclusiveOffline,
+							Reason:      "cross-repo meaning target requires --repos / CODEGRAPH_REPOS",
+						})
+					}
+					return model.Node{}, false
+				}
+				res, rerr := reg.ResolveMeaning(target, idx.meaningPins)
+				if rerr != nil || res.PinStatus.Status != federation.StatusVerified {
+					if res != nil && res.PinStatus.Status != "" && res.PinStatus.Status != federation.StatusVerified && diags != nil {
+						*diags = append(*diags, res.PinStatus)
+					}
+					return model.Node{}, false
+				}
+				if res.Node != nil {
+					if fedNodes != nil {
+						*fedNodes = append(*fedNodes, *res.Node)
+					}
+					return *res.Node, true
+				}
+				return model.Node{}, false
+			}
+			return idx.lookupMeaning(parsed.Concept)
+		}
+	}
+	return idx.lookupMeaning(target)
 }
 
 func (idx openFlangeIndex) lookupMeaning(raw string) (model.Node, bool) {
@@ -261,8 +564,55 @@ func (idx openFlangeIndex) lookupMeaning(raw string) (model.Node, bool) {
 	return model.Node{}, false
 }
 
+func (idx openFlangeIndex) lookupSpecWithFederation(
+	raw, fromPath string,
+	specsCache *specsCoreIndex,
+	reg *federation.Registry,
+	fedNodes *[]model.Node,
+	diags *[]federation.PinStatus,
+) (model.Node, bool) {
+	target := strings.TrimSpace(raw)
+	if target == "" {
+		return model.Node{}, false
+	}
+	if parsed, err := sourceref.ParseReference(target); err == nil && parsed.CrossRepoSuffix != "" {
+		if reg == nil {
+			if diags != nil {
+				*diags = append(*diags, federation.PinStatus{
+					Repo:        strings.TrimPrefix(parsed.CrossRepoSuffix, "@"),
+					ExpectedPin: parsed.Ref,
+					Status:      federation.StatusInconclusiveOffline,
+					Reason:      "cross-repo spec target requires --repos / CODEGRAPH_REPOS",
+				})
+			}
+			return model.Node{}, false
+		}
+		res, rerr := reg.ResolveSpec(target, idx.specPins)
+		if rerr != nil || res.PinStatus.Status != federation.StatusVerified {
+			if res != nil && res.PinStatus.Status != "" && res.PinStatus.Status != federation.StatusVerified && diags != nil {
+				*diags = append(*diags, res.PinStatus)
+			}
+			return model.Node{}, false
+		}
+		if res.Node != nil {
+			if fedNodes != nil {
+				*fedNodes = append(*fedNodes, *res.Node)
+			}
+			return *res.Node, true
+		}
+		return model.Node{}, false
+	}
+	return idx.lookupSpec(target, fromPath, specsCache)
+}
+
 func (idx openFlangeIndex) lookupSpec(raw, fromPath string, specsCache *specsCoreIndex) (model.Node, bool) {
 	target := strings.TrimSpace(raw)
+	if parsed, err := sourceref.ParseReference(target); err == nil && parsed.CrossRepoSuffix == "" {
+		target = parsed.ResolvedPath
+		if parsed.Fragment != "" {
+			target += "#" + parsed.Fragment
+		}
+	}
 	target = strings.TrimPrefix(target, "specscore:")
 	if target == "" {
 		return model.Node{}, false
@@ -292,4 +642,80 @@ func (idx openFlangeIndex) lookupSpec(raw, fromPath string, specsCache *specsCor
 		return n, true
 	}
 	return model.Node{}, false
+}
+
+func hasSymbolicHEADRef(raw string) bool {
+	low := strings.ToLower(raw)
+	return strings.Contains(low, "?ref=head") || strings.Contains(low, "&ref=head")
+}
+
+func extractStringSliceMeta(meta map[string]any, key string) []string {
+	if meta == nil {
+		return nil
+	}
+	switch v := meta[key].(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func extractPinsFromMeta(meta map[string]any, key string) []projectdef.RepoPin {
+	if meta == nil {
+		return nil
+	}
+	switch v := meta[key].(type) {
+	case []projectdef.RepoPin:
+		return v
+	case []any:
+		var out []projectdef.RepoPin
+		for _, item := range v {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			repo, _ := m["Repo"].(string)
+			if repo == "" {
+				repo, _ = m["repo"].(string)
+			}
+			ref, _ := m["Ref"].(string)
+			if ref == "" {
+				ref, _ = m["ref"].(string)
+			}
+			if repo != "" && ref != "" {
+				out = append(out, projectdef.RepoPin{Repo: repo, Ref: ref})
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func appendPinsUnique(dst, add []projectdef.RepoPin) []projectdef.RepoPin {
+	for _, p := range add {
+		if p.Repo == "" || p.Ref == "" {
+			continue
+		}
+		dup := false
+		for _, existing := range dst {
+			if existing.Repo == p.Repo && existing.Ref == p.Ref {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			dst = append(dst, p)
+		}
+	}
+	return dst
 }

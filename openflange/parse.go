@@ -16,6 +16,9 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/specscore/specscore-cli/pkg/projectdef"
+	"github.com/specscore/specscore-cli/pkg/sourceref"
 )
 
 // Spec identifiers supported by this package.
@@ -64,64 +67,260 @@ type Document struct {
 
 // PipeManifest represents an OPENFLANGE.md pipe contract.
 type PipeManifest struct {
-	Spec           string              `yaml:"spec" json:"spec"`
-	ID             string              `yaml:"id" json:"id"`
-	Version        string              `yaml:"version" json:"version"`
-	Title          string              `yaml:"title,omitempty" json:"title,omitempty"`
-	Description    string              `yaml:"description,omitempty" json:"description,omitempty"`
-	License        string              `yaml:"license,omitempty" json:"license,omitempty"`
-	Keywords       []string            `yaml:"keywords,omitempty" json:"keywords,omitempty"`
-	Maturity       string              `yaml:"maturity,omitempty" json:"maturity,omitempty"`
-	Scope          string              `yaml:"scope,omitempty" json:"scope,omitempty"`
-	Cardinality    string              `yaml:"cardinality,omitempty" json:"cardinality,omitempty"`
-	Deterministic  bool                `yaml:"deterministic,omitempty" json:"deterministic,omitempty"`
-	Provenance     string              `yaml:"provenance,omitempty" json:"provenance,omitempty"`
-	Inputs         map[string]FlowPort `yaml:"inputs,omitempty" json:"inputs,omitempty"`
-	Outputs        map[string]FlowPort `yaml:"outputs,omitempty" json:"outputs,omitempty"`
-	Parameters     map[string]any      `yaml:"parameters,omitempty" json:"parameters,omitempty"`
-	Implementation map[string]any      `yaml:"implementation,omitempty" json:"implementation,omitempty"`
-	Permissions    map[string]any      `yaml:"permissions,omitempty" json:"permissions,omitempty"`
-	Guarantees     SemanticContract    `yaml:"guarantees,omitempty" json:"guarantees,omitempty"`
-	Expectations   SemanticContract    `yaml:"expectations,omitempty" json:"expectations,omitempty"`
-	Meaning        StringOrSlice       `yaml:"meaning,omitempty" json:"meaning,omitempty"`
-	SpecsCore      StringOrSlice       `yaml:"specscore,omitempty" json:"specscore,omitempty"`
-	XMeaning       StringOrSlice       `yaml:"x-meaning,omitempty" json:"xMeaning,omitempty"`
-	XSpecsCore     StringOrSlice       `yaml:"x-specscore,omitempty" json:"xSpecscore,omitempty"`
-	XGuarantees    *SemanticContract   `yaml:"x-guarantees,omitempty" json:"xGuarantees,omitempty"`
-	XExpectations  *SemanticContract   `yaml:"x-expectations,omitempty" json:"xExpectations,omitempty"`
-	Line           int                 `yaml:"-" json:"line,omitempty"`
+	Spec              string                 `yaml:"spec" json:"spec"`
+	ID                string                 `yaml:"id" json:"id"`
+	Version           string                 `yaml:"version" json:"version"`
+	Title             string                 `yaml:"title,omitempty" json:"title,omitempty"`
+	Description       string                 `yaml:"description,omitempty" json:"description,omitempty"`
+	License           string                 `yaml:"license,omitempty" json:"license,omitempty"`
+	Keywords          []string               `yaml:"keywords,omitempty" json:"keywords,omitempty"`
+	Maturity          string                 `yaml:"maturity,omitempty" json:"maturity,omitempty"`
+	Scope             string                 `yaml:"scope,omitempty" json:"scope,omitempty"`
+	Cardinality       string                 `yaml:"cardinality,omitempty" json:"cardinality,omitempty"`
+	Deterministic     bool                   `yaml:"deterministic,omitempty" json:"deterministic,omitempty"`
+	Provenance        string                 `yaml:"provenance,omitempty" json:"provenance,omitempty"`
+	Pins              []projectdef.RepoPin   `yaml:"pins,omitempty" json:"pins,omitempty"`
+	Inputs            map[string]FlowPort    `yaml:"inputs,omitempty" json:"inputs,omitempty"`
+	Outputs           map[string]FlowPort    `yaml:"outputs,omitempty" json:"outputs,omitempty"`
+	Parameters        map[string]any         `yaml:"parameters,omitempty" json:"parameters,omitempty"`
+	Implementation    map[string]any         `yaml:"implementation,omitempty" json:"implementation,omitempty"`
+	Permissions       map[string]any         `yaml:"permissions,omitempty" json:"permissions,omitempty"`
+	Guarantees        SemanticContract       `yaml:"guarantees,omitempty" json:"guarantees,omitempty"`
+	Expectations      SemanticContract       `yaml:"expectations,omitempty" json:"expectations,omitempty"`
+	Verification      *VerificationSpec      `yaml:"verification,omitempty" json:"verification,omitempty"`
+	ChangePropagation *ChangePropagationSpec `yaml:"changePropagation,omitempty" json:"changePropagation,omitempty"`
+	Meaning           StringOrSlice          `yaml:"meaning,omitempty" json:"meaning,omitempty"`
+	Meanings          MeaningsConfig         `yaml:"meanings,omitempty" json:"meanings,omitempty"`
+	SpecsCore         StringOrSlice          `yaml:"specscore,omitempty" json:"specscore,omitempty"`
+	Specs             SpecsConfig            `yaml:"specs,omitempty" json:"specs,omitempty"`
+	XMeaning          StringOrSlice          `yaml:"x-meaning,omitempty" json:"xMeaning,omitempty"`
+	XSpecsCore        StringOrSlice          `yaml:"x-specscore,omitempty" json:"xSpecscore,omitempty"`
+	XGuarantees       *SemanticContract      `yaml:"x-guarantees,omitempty" json:"xGuarantees,omitempty"`
+	XExpectations     *SemanticContract      `yaml:"x-expectations,omitempty" json:"xExpectations,omitempty"`
+	Line              int                    `yaml:"-" json:"line,omitempty"`
+}
+
+// MeaningsConfig decodes RFC 0005 `meanings:` blocks (`pins`, `refs`) or bare sequences.
+type MeaningsConfig struct {
+	Pins []projectdef.RepoPin `yaml:"pins,omitempty" json:"pins,omitempty"`
+	Refs SemanticRefList      `yaml:"refs,omitempty" json:"refs,omitempty"`
+}
+
+// UnmarshalYAML accepts either a sequence of meaning references or a mapping with `pins` and `refs`.
+func (m *MeaningsConfig) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.SequenceNode:
+		var refs SemanticRefList
+		if err := value.Decode(&refs); err != nil {
+			return err
+		}
+		m.Refs = refs
+		return nil
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			k := strings.TrimSpace(value.Content[i].Value)
+			v := value.Content[i+1]
+			switch k {
+			case "pins":
+				pins, err := decodeRepoPinsNode(v)
+				if err != nil {
+					return err
+				}
+				m.Pins = append(m.Pins, pins...)
+			case "refs", "concepts", "terms", "items":
+				var refs SemanticRefList
+				if err := v.Decode(&refs); err != nil {
+					return err
+				}
+				m.Refs = append(m.Refs, refs...)
+			}
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+// SpecsConfig decodes RFC 0005 `specs:` blocks (`pins`, `features`, `refs`) or bare sequences.
+type SpecsConfig struct {
+	Pins     []projectdef.RepoPin `yaml:"pins,omitempty" json:"pins,omitempty"`
+	Features []string             `yaml:"features,omitempty" json:"features,omitempty"`
+	Refs     []string             `yaml:"refs,omitempty" json:"refs,omitempty"`
+}
+
+// UnmarshalYAML accepts either a sequence of spec references or a mapping with `pins`, `features`, and `refs`.
+func (s *SpecsConfig) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.SequenceNode:
+		refs, err := decodeStringOrRefSeq(value)
+		if err != nil {
+			return err
+		}
+		s.Refs = refs
+		return nil
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			k := strings.TrimSpace(value.Content[i].Value)
+			v := value.Content[i+1]
+			switch k {
+			case "pins":
+				pins, err := decodeRepoPinsNode(v)
+				if err != nil {
+					return err
+				}
+				s.Pins = append(s.Pins, pins...)
+			case "features":
+				feats, err := decodeStringOrRefSeq(v)
+				if err != nil {
+					return err
+				}
+				s.Features = append(s.Features, feats...)
+			case "refs":
+				refs, err := decodeStringOrRefSeq(v)
+				if err != nil {
+					return err
+				}
+				s.Refs = append(s.Refs, refs...)
+			}
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+// FlowBaseline captures the RFC 0005 `baseline:` reference for proposed flows.
+type FlowBaseline struct {
+	ID     string `yaml:"id,omitempty" json:"id,omitempty"`
+	Path   string `yaml:"path,omitempty" json:"path,omitempty"`
+	Mode   string `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Repo   string `yaml:"repo,omitempty" json:"repo,omitempty"`
+	Ref    string `yaml:"ref,omitempty" json:"ref,omitempty"`
+	URI    string `yaml:"uri,omitempty" json:"uri,omitempty"`
+	Commit string `yaml:"commit,omitempty" json:"commit,omitempty"`
+}
+
+// UnmarshalYAML accepts either a scalar path/URI or a baseline mapping.
+func (b *FlowBaseline) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		v := strings.TrimSpace(value.Value)
+		if strings.Contains(v, "://") {
+			b.URI = v
+		} else {
+			b.Path = v
+		}
+		return nil
+	}
+	type rawFlowBaseline FlowBaseline
+	var tmp rawFlowBaseline
+	if err := value.Decode(&tmp); err != nil {
+		return err
+	}
+	*b = FlowBaseline(tmp)
+	return nil
+}
+
+// VerificationSpec captures RFC 0005 `verification:` metadata on flows, systems, or edges.
+type VerificationSpec struct {
+	Status     string         `yaml:"status,omitempty" json:"status,omitempty"`
+	Method     string         `yaml:"method,omitempty" json:"method,omitempty"`
+	Methods    []string       `yaml:"methods,omitempty" json:"methods,omitempty"`
+	Tool       string         `yaml:"tool,omitempty" json:"tool,omitempty"`
+	Suite      string         `yaml:"suite,omitempty" json:"suite,omitempty"`
+	Command    string         `yaml:"command,omitempty" json:"command,omitempty"`
+	Evidence   string         `yaml:"evidence,omitempty" json:"evidence,omitempty"`
+	SpecRef    string         `yaml:"specRef,omitempty" json:"specRef,omitempty"`
+	VerifiedAt string         `yaml:"verifiedAt,omitempty" json:"verifiedAt,omitempty"`
+	Required   *bool          `yaml:"required,omitempty" json:"required,omitempty"`
+	Extra      map[string]any `yaml:",inline" json:"extra,omitempty"`
+}
+
+// UnmarshalYAML accepts either a scalar verification mode/status or a structured mapping.
+func (v *VerificationSpec) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		s := strings.TrimSpace(value.Value)
+		switch strings.ToLower(s) {
+		case "verified", "unverified", "passed", "failed", "pending":
+			v.Status = s
+		default:
+			v.Method = s
+		}
+		return nil
+	}
+	type rawVerificationSpec VerificationSpec
+	var tmp rawVerificationSpec
+	if err := value.Decode(&tmp); err != nil {
+		return err
+	}
+	*v = VerificationSpec(tmp)
+	return nil
+}
+
+// ChangePropagationSpec captures RFC 0005 `changePropagation:` rules on flows, systems, ports, or edges.
+type ChangePropagationSpec struct {
+	Policy           string         `yaml:"policy,omitempty" json:"policy,omitempty"`
+	Mode             string         `yaml:"mode,omitempty" json:"mode,omitempty"`
+	OnBreak          string         `yaml:"onBreak,omitempty" json:"onBreak,omitempty"`
+	RequiresApproval *bool          `yaml:"requiresApproval,omitempty" json:"requiresApproval,omitempty"`
+	Severity         string         `yaml:"severity,omitempty" json:"severity,omitempty"`
+	Notify           []string       `yaml:"notify,omitempty" json:"notify,omitempty"`
+	Targets          []string       `yaml:"targets,omitempty" json:"targets,omitempty"`
+	Downstream       []string       `yaml:"downstream,omitempty" json:"downstream,omitempty"`
+	Extra            map[string]any `yaml:",inline" json:"extra,omitempty"`
+}
+
+// UnmarshalYAML accepts either a scalar policy string or a structured mapping.
+func (c *ChangePropagationSpec) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		c.Policy = strings.TrimSpace(value.Value)
+		return nil
+	}
+	type rawChangePropagationSpec ChangePropagationSpec
+	var tmp rawChangePropagationSpec
+	if err := value.Decode(&tmp); err != nil {
+		return err
+	}
+	*c = ChangePropagationSpec(tmp)
+	return nil
 }
 
 // FlowDocument represents a pipeline.yaml or descriptive flow.yaml graph.
 type FlowDocument struct {
-	Spec          string              `yaml:"spec" json:"spec"`
-	ID            string              `yaml:"id,omitempty" json:"id,omitempty"`
-	Version       string              `yaml:"version,omitempty" json:"version,omitempty"`
-	Title         string              `yaml:"title,omitempty" json:"title,omitempty"`
-	Description   string              `yaml:"description,omitempty" json:"description,omitempty"`
-	Provenance    string              `yaml:"-" json:"provenance"`
-	ProvenanceRaw yaml.Node           `yaml:"provenance,omitempty" json:"-"`
-	Mode          string              `yaml:"mode,omitempty" json:"mode,omitempty"`
-	Status        string              `yaml:"status,omitempty" json:"status,omitempty"`
-	Parameters    map[string]any      `yaml:"parameters,omitempty" json:"parameters,omitempty"`
-	Inputs        map[string]FlowPort `yaml:"inputs,omitempty" json:"inputs,omitempty"`
-	Nodes         map[string]FlowNode `yaml:"nodes,omitempty" json:"nodes,omitempty"`
-	Systems       map[string]FlowNode `yaml:"systems,omitempty" json:"systems,omitempty"` // RFC 0005 descriptive flow systems
-	Pipes         map[string]FlowNode `yaml:"pipes,omitempty" json:"pipes,omitempty"`     // optional alias in descriptive flow.yaml
-	Edges         []FlowEdge          `yaml:"edges,omitempty" json:"edges,omitempty"`
-	Flows         []FlowEdge          `yaml:"flows,omitempty" json:"flows,omitempty"` // RFC 0005 descriptive flow edges
-	Outputs       map[string]FlowPort `yaml:"outputs,omitempty" json:"outputs,omitempty"`
-	Meaning       StringOrSlice       `yaml:"meaning,omitempty" json:"meaning,omitempty"`
-	MeaningsRaw   yaml.Node           `yaml:"meanings,omitempty" json:"-"`
-	SpecsCore     StringOrSlice       `yaml:"specscore,omitempty" json:"specscore,omitempty"`
-	SpecsRaw      yaml.Node           `yaml:"specs,omitempty" json:"-"`
-	XMeaning      StringOrSlice       `yaml:"x-meaning,omitempty" json:"xMeaning,omitempty"`
-	XSpecsCore    StringOrSlice       `yaml:"x-specscore,omitempty" json:"xSpecscore,omitempty"`
-	Line          int                 `yaml:"-" json:"line,omitempty"`
-	Path          string              `yaml:"-" json:"path,omitempty"`
-	MeaningRefs   []string            `yaml:"-" json:"meaningRefs,omitempty"`
-	SpecRefs      []string            `yaml:"-" json:"specRefs,omitempty"`
-	ResolvedEdges []FlowEdge          `yaml:"-" json:"resolvedEdges,omitempty"`
+	Spec              string                 `yaml:"spec" json:"spec"`
+	ID                string                 `yaml:"id,omitempty" json:"id,omitempty"`
+	Version           string                 `yaml:"version,omitempty" json:"version,omitempty"`
+	Title             string                 `yaml:"title,omitempty" json:"title,omitempty"`
+	Description       string                 `yaml:"description,omitempty" json:"description,omitempty"`
+	Provenance        string                 `yaml:"-" json:"provenance"`
+	ProvenanceRaw     yaml.Node              `yaml:"provenance,omitempty" json:"-"`
+	Mode              string                 `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Status            string                 `yaml:"status,omitempty" json:"status,omitempty"`
+	Baseline          *FlowBaseline          `yaml:"baseline,omitempty" json:"baseline,omitempty"`
+	Verification      *VerificationSpec      `yaml:"verification,omitempty" json:"verification,omitempty"`
+	ChangePropagation *ChangePropagationSpec `yaml:"changePropagation,omitempty" json:"changePropagation,omitempty"`
+	Pins              []projectdef.RepoPin   `yaml:"pins,omitempty" json:"pins,omitempty"`
+	Parameters        map[string]any         `yaml:"parameters,omitempty" json:"parameters,omitempty"`
+	Inputs            map[string]FlowPort    `yaml:"inputs,omitempty" json:"inputs,omitempty"`
+	Nodes             map[string]FlowNode    `yaml:"nodes,omitempty" json:"nodes,omitempty"`
+	Systems           map[string]FlowNode    `yaml:"systems,omitempty" json:"systems,omitempty"` // RFC 0005 descriptive flow systems
+	Pipes             map[string]FlowNode    `yaml:"pipes,omitempty" json:"pipes,omitempty"`     // optional alias in descriptive flow.yaml
+	Edges             []FlowEdge             `yaml:"edges,omitempty" json:"edges,omitempty"`
+	Flows             []FlowEdge             `yaml:"flows,omitempty" json:"flows,omitempty"` // RFC 0005 descriptive flow edges
+	Outputs           map[string]FlowPort    `yaml:"outputs,omitempty" json:"outputs,omitempty"`
+	Meaning           StringOrSlice          `yaml:"meaning,omitempty" json:"meaning,omitempty"`
+	MeaningsRaw       yaml.Node              `yaml:"meanings,omitempty" json:"-"`
+	Meanings          MeaningsConfig         `yaml:"-" json:"meanings,omitempty"`
+	SpecsCore         StringOrSlice          `yaml:"specscore,omitempty" json:"specscore,omitempty"`
+	SpecsRaw          yaml.Node              `yaml:"specs,omitempty" json:"-"`
+	Specs             SpecsConfig            `yaml:"-" json:"specs,omitempty"`
+	XMeaning          StringOrSlice          `yaml:"x-meaning,omitempty" json:"xMeaning,omitempty"`
+	XSpecsCore        StringOrSlice          `yaml:"x-specscore,omitempty" json:"xSpecscore,omitempty"`
+	Line              int                    `yaml:"-" json:"line,omitempty"`
+	Path              string                 `yaml:"-" json:"path,omitempty"`
+	MeaningRefs       []string               `yaml:"-" json:"meaningRefs,omitempty"`
+	SpecRefs          []string               `yaml:"-" json:"specRefs,omitempty"`
+	ModelSpecRefs     []string               `yaml:"-" json:"modelSpecRefs,omitempty"`
+	ResolvedEdges     []FlowEdge             `yaml:"-" json:"resolvedEdges,omitempty"`
 }
 
 // DiscoveredAssumption mirrors RFC 0005 $defs/discoveredAssumption on systems or edges.
@@ -141,71 +340,77 @@ type DiscoveredAssumption struct {
 
 // FlowNode represents one pipe instance, system, or processing stage inside a flow.
 type FlowNode struct {
-	ID            string                 `yaml:"id,omitempty" json:"id,omitempty"`
-	Pipe          string                 `yaml:"pipe,omitempty" json:"pipe,omitempty"`
-	Kind          string                 `yaml:"kind,omitempty" json:"kind,omitempty"`
-	Title         string                 `yaml:"title,omitempty" json:"title,omitempty"`
-	Description   string                 `yaml:"description,omitempty" json:"description,omitempty"`
-	Scope         string                 `yaml:"scope,omitempty" json:"scope,omitempty"`
-	Cardinality   string                 `yaml:"cardinality,omitempty" json:"cardinality,omitempty"`
-	Deterministic bool                   `yaml:"deterministic,omitempty" json:"deterministic,omitempty"`
-	Mode          string                 `yaml:"mode,omitempty" json:"mode,omitempty"`
-	Provenance    string                 `yaml:"-" json:"provenance,omitempty"`
-	ProvenanceRaw yaml.Node              `yaml:"provenance,omitempty" json:"-"`
-	Inputs        map[string]FlowPort    `yaml:"inputs,omitempty" json:"inputs,omitempty"`
-	Outputs       map[string]FlowPort    `yaml:"outputs,omitempty" json:"outputs,omitempty"`
-	Parameters    map[string]any         `yaml:"parameters,omitempty" json:"parameters,omitempty"`
-	Guarantees    SemanticContract       `yaml:"guarantees,omitempty" json:"guarantees,omitempty"`
-	Expectations  SemanticContract       `yaml:"expectations,omitempty" json:"expectations,omitempty"`
-	Assumptions   []DiscoveredAssumption `yaml:"assumptions,omitempty" json:"assumptions,omitempty"`
-	Transforms    []TransformSpec        `yaml:"transforms,omitempty" json:"transforms,omitempty"`
-	Meaning       StringOrSlice          `yaml:"meaning,omitempty" json:"meaning,omitempty"`
-	Meanings      SemanticRefList        `yaml:"meanings,omitempty" json:"-"`
-	SpecsCore     StringOrSlice          `yaml:"specscore,omitempty" json:"specscore,omitempty"`
-	SpecRef       string                 `yaml:"specRef,omitempty" json:"specRef,omitempty"`
-	XMeaning      StringOrSlice          `yaml:"x-meaning,omitempty" json:"xMeaning,omitempty"`
-	XSpecsCore    StringOrSlice          `yaml:"x-specscore,omitempty" json:"xSpecscore,omitempty"`
-	XGuarantees   *SemanticContract      `yaml:"x-guarantees,omitempty" json:"xGuarantees,omitempty"`
-	XExpectations *SemanticContract      `yaml:"x-expectations,omitempty" json:"xExpectations,omitempty"`
-	MeaningRefs   []string               `yaml:"-" json:"meaningRefs,omitempty"`
-	SpecRefs      []string               `yaml:"-" json:"specRefs,omitempty"`
-	Line          int                    `yaml:"-" json:"line,omitempty"`
+	ID                string                 `yaml:"id,omitempty" json:"id,omitempty"`
+	Pipe              string                 `yaml:"pipe,omitempty" json:"pipe,omitempty"`
+	Ref               string                 `yaml:"ref,omitempty" json:"ref,omitempty"`
+	Kind              string                 `yaml:"kind,omitempty" json:"kind,omitempty"`
+	Title             string                 `yaml:"title,omitempty" json:"title,omitempty"`
+	Description       string                 `yaml:"description,omitempty" json:"description,omitempty"`
+	Scope             string                 `yaml:"scope,omitempty" json:"scope,omitempty"`
+	Cardinality       string                 `yaml:"cardinality,omitempty" json:"cardinality,omitempty"`
+	Deterministic     bool                   `yaml:"deterministic,omitempty" json:"deterministic,omitempty"`
+	Mode              string                 `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Provenance        string                 `yaml:"-" json:"provenance,omitempty"`
+	ProvenanceRaw     yaml.Node              `yaml:"provenance,omitempty" json:"-"`
+	Inputs            map[string]FlowPort    `yaml:"inputs,omitempty" json:"inputs,omitempty"`
+	Outputs           map[string]FlowPort    `yaml:"outputs,omitempty" json:"outputs,omitempty"`
+	Parameters        map[string]any         `yaml:"parameters,omitempty" json:"parameters,omitempty"`
+	Guarantees        SemanticContract       `yaml:"guarantees,omitempty" json:"guarantees,omitempty"`
+	Expectations      SemanticContract       `yaml:"expectations,omitempty" json:"expectations,omitempty"`
+	Verification      *VerificationSpec      `yaml:"verification,omitempty" json:"verification,omitempty"`
+	ChangePropagation *ChangePropagationSpec `yaml:"changePropagation,omitempty" json:"changePropagation,omitempty"`
+	Assumptions       []DiscoveredAssumption `yaml:"assumptions,omitempty" json:"assumptions,omitempty"`
+	Transforms        []TransformSpec        `yaml:"transforms,omitempty" json:"transforms,omitempty"`
+	Meaning           StringOrSlice          `yaml:"meaning,omitempty" json:"meaning,omitempty"`
+	Meanings          SemanticRefList        `yaml:"meanings,omitempty" json:"-"`
+	SpecsCore         StringOrSlice          `yaml:"specscore,omitempty" json:"specscore,omitempty"`
+	SpecRef           string                 `yaml:"specRef,omitempty" json:"specRef,omitempty"`
+	XMeaning          StringOrSlice          `yaml:"x-meaning,omitempty" json:"xMeaning,omitempty"`
+	XSpecsCore        StringOrSlice          `yaml:"x-specscore,omitempty" json:"xSpecscore,omitempty"`
+	XGuarantees       *SemanticContract      `yaml:"x-guarantees,omitempty" json:"xGuarantees,omitempty"`
+	XExpectations     *SemanticContract      `yaml:"x-expectations,omitempty" json:"xExpectations,omitempty"`
+	MeaningRefs       []string               `yaml:"-" json:"meaningRefs,omitempty"`
+	SpecRefs          []string               `yaml:"-" json:"specRefs,omitempty"`
+	Line              int                    `yaml:"-" json:"line,omitempty"`
 }
 
 // FlowPort describes an input or output port on a pipe or flow node.
 type FlowPort struct {
-	Name          string               `yaml:"-" json:"name,omitempty"`
-	Direction     string               `yaml:"-" json:"direction,omitempty"` // "input" | "output"
-	ID            string               `yaml:"id,omitempty" json:"id,omitempty"`
-	Kind          string               `yaml:"kind,omitempty" json:"kind,omitempty"`
-	Required      *bool                `yaml:"required,omitempty" json:"required,omitempty"`
-	Variadic      bool                 `yaml:"variadic,omitempty" json:"variadic,omitempty"`
-	Description   string               `yaml:"description,omitempty" json:"description,omitempty"`
-	From          StringOrSlice        `yaml:"from,omitempty" json:"from,omitempty"`
-	Schema        FlexSchema           `yaml:"schema,omitempty" json:"schema,omitempty"`
-	MediaTypes    []string             `yaml:"mediaTypes,omitempty" json:"mediaTypes,omitempty"`
-	Discard       *bool                `yaml:"discard,omitempty" json:"discard,omitempty"`
-	Enabled       *bool                `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	Mode          string               `yaml:"mode,omitempty" json:"mode,omitempty"`
-	Provenance    string               `yaml:"-" json:"provenance,omitempty"`
-	ProvenanceRaw yaml.Node            `yaml:"provenance,omitempty" json:"-"`
-	Guarantees    SemanticContract     `yaml:"guarantees,omitempty" json:"guarantees,omitempty"`
-	Expectations  SemanticContract     `yaml:"expectations,omitempty" json:"expectations,omitempty"`
-	Expects       *SemanticContract    `yaml:"expects,omitempty" json:"expects,omitempty"`
-	Assumptions   []ConsumerAssumption `yaml:"assumptions,omitempty" json:"assumptions,omitempty"`
-	Meaning       StringOrSlice        `yaml:"meaning,omitempty" json:"meaning,omitempty"`
-	Meanings      SemanticRefList      `yaml:"meanings,omitempty" json:"-"`
-	PortMeanings  []string             `yaml:"-" json:"portMeanings,omitempty"`
-	FieldMeanings map[string][]string  `yaml:"-" json:"fieldMeanings,omitempty"`
-	SpecsCore     StringOrSlice        `yaml:"specscore,omitempty" json:"specscore,omitempty"`
-	SpecRef       string               `yaml:"specRef,omitempty" json:"specRef,omitempty"`
-	XMeaning      StringOrSlice        `yaml:"x-meaning,omitempty" json:"xMeaning,omitempty"`
-	XSpecsCore    StringOrSlice        `yaml:"x-specscore,omitempty" json:"xSpecscore,omitempty"`
-	XGuarantees   *SemanticContract    `yaml:"x-guarantees,omitempty" json:"xGuarantees,omitempty"`
-	XExpectations *SemanticContract    `yaml:"x-expectations,omitempty" json:"xExpectations,omitempty"`
-	MeaningRefs   []string             `yaml:"-" json:"meaningRefs,omitempty"`
-	SpecRefs      []string             `yaml:"-" json:"specRefs,omitempty"`
-	Line          int                  `yaml:"-" json:"line,omitempty"`
+	Name              string                 `yaml:"-" json:"name,omitempty"`
+	Direction         string                 `yaml:"-" json:"direction,omitempty"` // "input" | "output"
+	ID                string                 `yaml:"id,omitempty" json:"id,omitempty"`
+	Kind              string                 `yaml:"kind,omitempty" json:"kind,omitempty"`
+	Required          *bool                  `yaml:"required,omitempty" json:"required,omitempty"`
+	Variadic          bool                   `yaml:"variadic,omitempty" json:"variadic,omitempty"`
+	Description       string                 `yaml:"description,omitempty" json:"description,omitempty"`
+	From              StringOrSlice          `yaml:"from,omitempty" json:"from,omitempty"`
+	Schema            FlexSchema             `yaml:"schema,omitempty" json:"schema,omitempty"`
+	SchemaRef         string                 `yaml:"-" json:"schemaRef,omitempty"`
+	ModelSpecRefs     []string               `yaml:"-" json:"modelSpecRefs,omitempty"`
+	MediaTypes        []string               `yaml:"mediaTypes,omitempty" json:"mediaTypes,omitempty"`
+	Discard           *bool                  `yaml:"discard,omitempty" json:"discard,omitempty"`
+	Enabled           *bool                  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Mode              string                 `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Provenance        string                 `yaml:"-" json:"provenance,omitempty"`
+	ProvenanceRaw     yaml.Node              `yaml:"provenance,omitempty" json:"-"`
+	Guarantees        SemanticContract       `yaml:"guarantees,omitempty" json:"guarantees,omitempty"`
+	Expectations      SemanticContract       `yaml:"expectations,omitempty" json:"expectations,omitempty"`
+	Expects           *SemanticContract      `yaml:"expects,omitempty" json:"expects,omitempty"`
+	ChangePropagation *ChangePropagationSpec `yaml:"changePropagation,omitempty" json:"changePropagation,omitempty"`
+	Assumptions       []ConsumerAssumption   `yaml:"assumptions,omitempty" json:"assumptions,omitempty"`
+	Meaning           StringOrSlice          `yaml:"meaning,omitempty" json:"meaning,omitempty"`
+	Meanings          SemanticRefList        `yaml:"meanings,omitempty" json:"-"`
+	PortMeanings      []string               `yaml:"-" json:"portMeanings,omitempty"`
+	FieldMeanings     map[string][]string    `yaml:"-" json:"fieldMeanings,omitempty"`
+	SpecsCore         StringOrSlice          `yaml:"specscore,omitempty" json:"specscore,omitempty"`
+	SpecRef           string                 `yaml:"specRef,omitempty" json:"specRef,omitempty"`
+	XMeaning          StringOrSlice          `yaml:"x-meaning,omitempty" json:"xMeaning,omitempty"`
+	XSpecsCore        StringOrSlice          `yaml:"x-specscore,omitempty" json:"xSpecscore,omitempty"`
+	XGuarantees       *SemanticContract      `yaml:"x-guarantees,omitempty" json:"xGuarantees,omitempty"`
+	XExpectations     *SemanticContract      `yaml:"x-expectations,omitempty" json:"xExpectations,omitempty"`
+	MeaningRefs       []string               `yaml:"-" json:"meaningRefs,omitempty"`
+	SpecRefs          []string               `yaml:"-" json:"specRefs,omitempty"`
+	Line              int                    `yaml:"-" json:"line,omitempty"`
 }
 
 // SemanticRefList decodes RFC 0005 `meanings:` arrays containing either bare URIs or `{ref, field, role, notes}`.
@@ -320,32 +525,58 @@ func (p *FlowPort) UnmarshalYAML(value *yaml.Node) error {
 	if p.SpecRef != "" {
 		p.SpecsCore = append(p.SpecsCore, p.SpecRef)
 	}
+	p.extractSchemaRefs()
 	return nil
+}
+
+func (p *FlowPort) extractSchemaRefs() {
+	if len(p.Schema) == 0 {
+		return
+	}
+	if rawRef, ok := p.Schema["ref"].(string); ok && strings.TrimSpace(rawRef) != "" {
+		p.SchemaRef = strings.TrimSpace(rawRef)
+	}
+	for _, key := range []string{"ref", "path", "definition"} {
+		if raw, ok := p.Schema[key].(string); ok {
+			trimmed := strings.TrimSpace(raw)
+			if strings.HasPrefix(strings.ToLower(trimmed), "modelspec://") {
+				if p.SchemaRef == "" {
+					p.SchemaRef = trimmed
+				}
+				p.ModelSpecRefs = appendUniqueRef(p.ModelSpecRefs, trimmed)
+			}
+		}
+	}
 }
 
 // FlowEdge represents a producer -> consumer connection in a pipeline or flow.
 type FlowEdge struct {
-	ID            string                 `yaml:"id,omitempty" json:"id,omitempty"`
-	From          string                 `yaml:"from,omitempty" json:"from,omitempty"`
-	To            string                 `yaml:"to,omitempty" json:"to,omitempty"`
-	FromNode      string                 `yaml:"from_node,omitempty" json:"fromNode,omitempty"`
-	FromPort      string                 `yaml:"from_port,omitempty" json:"fromPort,omitempty"`
-	ToNode        string                 `yaml:"to_node,omitempty" json:"toNode,omitempty"`
-	ToPort        string                 `yaml:"to_port,omitempty" json:"toPort,omitempty"`
-	Mode          string                 `yaml:"mode,omitempty" json:"mode,omitempty"`
-	Channel       string                 `yaml:"channel,omitempty" json:"channel,omitempty"`
-	Provenance    string                 `yaml:"-" json:"provenance,omitempty"`
-	ProvenanceRaw yaml.Node              `yaml:"provenance,omitempty" json:"-"`
-	Description   string                 `yaml:"description,omitempty" json:"description,omitempty"`
-	Guarantees    SemanticContract       `yaml:"guarantees,omitempty" json:"guarantees,omitempty"`
-	Expectations  SemanticContract       `yaml:"expectations,omitempty" json:"expectations,omitempty"`
-	Assumptions   []DiscoveredAssumption `yaml:"assumptions,omitempty" json:"assumptions,omitempty"`
-	Meaning       StringOrSlice          `yaml:"meaning,omitempty" json:"meaning,omitempty"`
-	Meanings      SemanticRefList        `yaml:"meanings,omitempty" json:"-"`
-	SpecsCore     StringOrSlice          `yaml:"specscore,omitempty" json:"specscore,omitempty"`
-	SpecRef       string                 `yaml:"specRef,omitempty" json:"specRef,omitempty"`
-	UnknownKeys   []string               `yaml:"-" json:"unknownKeys,omitempty"`
-	Line          int                    `yaml:"-" json:"line,omitempty"`
+	ID                string                 `yaml:"id,omitempty" json:"id,omitempty"`
+	From              string                 `yaml:"from,omitempty" json:"from,omitempty"`
+	To                string                 `yaml:"to,omitempty" json:"to,omitempty"`
+	FromNode          string                 `yaml:"from_node,omitempty" json:"fromNode,omitempty"`
+	FromPort          string                 `yaml:"from_port,omitempty" json:"fromPort,omitempty"`
+	ToNode            string                 `yaml:"to_node,omitempty" json:"toNode,omitempty"`
+	ToPort            string                 `yaml:"to_port,omitempty" json:"toPort,omitempty"`
+	Mode              string                 `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Channel           string                 `yaml:"channel,omitempty" json:"channel,omitempty"`
+	Ref               string                 `yaml:"ref,omitempty" json:"ref,omitempty"`
+	Pins              []projectdef.RepoPin   `yaml:"pins,omitempty" json:"pins,omitempty"`
+	Provenance        string                 `yaml:"-" json:"provenance,omitempty"`
+	ProvenanceRaw     yaml.Node              `yaml:"provenance,omitempty" json:"-"`
+	Description       string                 `yaml:"description,omitempty" json:"description,omitempty"`
+	Guarantees        SemanticContract       `yaml:"guarantees,omitempty" json:"guarantees,omitempty"`
+	Expectations      SemanticContract       `yaml:"expectations,omitempty" json:"expectations,omitempty"`
+	Compatibility     map[string]any         `yaml:"compatibility,omitempty" json:"compatibility,omitempty"`
+	Verification      *VerificationSpec      `yaml:"verification,omitempty" json:"verification,omitempty"`
+	ChangePropagation *ChangePropagationSpec `yaml:"changePropagation,omitempty" json:"changePropagation,omitempty"`
+	Assumptions       []DiscoveredAssumption `yaml:"assumptions,omitempty" json:"assumptions,omitempty"`
+	Meaning           StringOrSlice          `yaml:"meaning,omitempty" json:"meaning,omitempty"`
+	Meanings          SemanticRefList        `yaml:"meanings,omitempty" json:"-"`
+	SpecsCore         StringOrSlice          `yaml:"specscore,omitempty" json:"specscore,omitempty"`
+	SpecRef           string                 `yaml:"specRef,omitempty" json:"specRef,omitempty"`
+	UnknownKeys       []string               `yaml:"-" json:"unknownKeys,omitempty"`
+	Line              int                    `yaml:"-" json:"line,omitempty"`
 }
 
 func isKnownFlowEdgeKey(key string) bool {
@@ -355,9 +586,9 @@ func isKnownFlowEdgeKey(key string) bool {
 	switch key {
 	case "id", "title", "description", "from", "to",
 		"from_node", "from_port", "to_node", "to_port",
-		"mode", "channel", "mediaType",
+		"mode", "channel", "mediaType", "ref", "pins",
 		"guarantees", "expectations", "assumptions",
-		"compatibility", "verification", "provenance",
+		"compatibility", "verification", "changePropagation", "provenance",
 		"meaning", "meanings", "specscore", "specRef":
 		return true
 	default:
@@ -435,7 +666,19 @@ type SemanticContract struct {
 	AvailabilitySlo           string                   `yaml:"-" json:"availabilitySlo,omitempty"`
 	Retention                 string                   `yaml:"-" json:"retention,omitempty"`
 	BusinessInvariants        []BusinessInvariantRef   `yaml:"businessInvariants,omitempty" json:"businessInvariants,omitempty"`
+	DimensionIDs              map[string]string        `yaml:"-" json:"dimensionIds,omitempty"`
 	UnknownKeys               []string                 `yaml:"-" json:"unknownKeys,omitempty"`
+}
+
+func (c *SemanticContract) setDimensionID(dim, id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	if c.DimensionIDs == nil {
+		c.DimensionIDs = map[string]string{}
+	}
+	c.DimensionIDs[dim] = id
 }
 
 // UnmarshalYAML decodes either legacy scalar-valued contract keys or canonical RFC 0005 $defs/contractTerms objects.
@@ -458,6 +701,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				out.Cardinality = strings.TrimSpace(val.Value)
 			case yaml.MappingNode:
 				var obj struct {
+					ID          string `yaml:"id"`
 					Relation    string `yaml:"relation"`
 					MinItems    *int   `yaml:"minItems"`
 					MaxItems    *int   `yaml:"maxItems"`
@@ -466,6 +710,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if err := val.Decode(&obj); err != nil {
 					return err
 				}
+				out.setDimensionID("cardinality", obj.ID)
 				if obj.Relation != "" {
 					out.Cardinality = obj.Relation
 				} else if obj.MinItems != nil || obj.MaxItems != nil {
@@ -478,6 +723,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				out.Completeness = strings.TrimSpace(val.Value)
 			case yaml.MappingNode:
 				var obj struct {
+					ID                  string    `yaml:"id"`
 					IncludeZeroValues   yaml.Node `yaml:"includeZeroValues"`
 					EmptyStreamAllowed  *bool     `yaml:"emptyStreamAllowed"`
 					CompleteSnapshot    *bool     `yaml:"completeSnapshot"`
@@ -489,6 +735,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if err := val.Decode(&obj); err != nil {
 					return err
 				}
+				out.setDimensionID("completeness", obj.ID)
 				if obj.IncludeZeroValues.Kind == yaml.ScalarNode && obj.IncludeZeroValues.Value != "" {
 					out.ZeroValueHandling = mapIncludeZeroValues(obj.IncludeZeroValues.Value)
 				}
@@ -524,8 +771,21 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				}
 			}
 		case "zero_value_handling":
-			if val.Kind == yaml.ScalarNode {
+			switch val.Kind {
+			case yaml.ScalarNode:
 				out.ZeroValueHandling = strings.TrimSpace(val.Value)
+			case yaml.MappingNode:
+				var obj struct {
+					ID       string `yaml:"id"`
+					Handling string `yaml:"handling"`
+					Mode     string `yaml:"mode"`
+					Value    string `yaml:"value"`
+				}
+				if err := val.Decode(&obj); err != nil {
+					return err
+				}
+				out.setDimensionID("zero_value_handling", obj.ID)
+				out.ZeroValueHandling = firstNonEmpty(obj.Handling, obj.Mode, obj.Value)
 			}
 		case "ordering":
 			switch val.Kind {
@@ -533,6 +793,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				out.Ordering = strings.TrimSpace(val.Value)
 			case yaml.MappingNode:
 				var obj struct {
+					ID           string   `yaml:"id"`
 					Ordered      *bool    `yaml:"ordered"`
 					Scope        string   `yaml:"scope"`
 					OrderBy      []string `yaml:"orderBy"`
@@ -543,6 +804,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if err := val.Decode(&obj); err != nil {
 					return err
 				}
+				out.setDimensionID("ordering", obj.ID)
 				if obj.Ordered != nil {
 					v := *obj.Ordered
 					out.OrderingOrdered = &v
@@ -583,6 +845,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				out.Units = strings.TrimSpace(val.Value)
 			case yaml.MappingNode:
 				var obj struct {
+					ID            string               `yaml:"id"`
 					Unit          string               `yaml:"unit"`
 					ScaleFactor   *float64             `yaml:"scaleFactor"`
 					CurrencyField string               `yaml:"currencyField"`
@@ -592,6 +855,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if err := val.Decode(&obj); err != nil {
 					return err
 				}
+				out.setDimensionID("units", obj.ID)
 				if strings.TrimSpace(obj.Unit) != "" {
 					out.Units = strings.TrimSpace(obj.Unit)
 				}
@@ -645,12 +909,25 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				}
 			}
 		case "rounding":
-			if val.Kind == yaml.ScalarNode {
+			switch val.Kind {
+			case yaml.ScalarNode:
 				out.Rounding = strings.TrimSpace(val.Value)
+			case yaml.MappingNode:
+				var obj struct {
+					ID   string `yaml:"id"`
+					Mode string `yaml:"mode"`
+					Rule string `yaml:"rule"`
+				}
+				if err := val.Decode(&obj); err != nil {
+					return err
+				}
+				out.setDimensionID("rounding", obj.ID)
+				out.Rounding = firstNonEmpty(obj.Mode, obj.Rule)
 			}
 		case "precision":
 			if val.Kind == yaml.MappingNode {
 				var obj struct {
+					ID                    string `yaml:"id"`
 					NumericRepresentation string `yaml:"numericRepresentation"`
 					DecimalPlaces         *int   `yaml:"decimalPlaces"`
 					RoundingMode          string `yaml:"roundingMode"`
@@ -663,6 +940,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if err := val.Decode(&obj); err != nil {
 					return err
 				}
+				out.setDimensionID("precision", obj.ID)
 				if obj.RoundingMode != "" {
 					out.Rounding = obj.RoundingMode
 				}
@@ -701,6 +979,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				out.Timing = strings.TrimSpace(val.Value)
 			case yaml.MappingNode:
 				var obj struct {
+					ID            string   `yaml:"id"`
 					DeliveryModel string   `yaml:"deliveryModel"`
 					MaxLatencyMs  *float64 `yaml:"maxLatencyMs"`
 					SLALatencyMs  *float64 `yaml:"slaLatencyMs"`
@@ -711,6 +990,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if err := val.Decode(&obj); err != nil {
 					return err
 				}
+				out.setDimensionID("timing", obj.ID)
 				if obj.DeliveryModel != "" {
 					out.TimingDeliveryModel = obj.DeliveryModel
 				}
@@ -748,6 +1028,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				out.Freshness = strings.TrimSpace(val.Value)
 			case yaml.MappingNode:
 				var obj struct {
+					ID             string `yaml:"id"`
 					MaxAgeMs       *int64 `yaml:"maxAgeMs"`
 					MaxAge         string `yaml:"maxAge"`
 					TimeBasis      string `yaml:"timeBasis"`
@@ -757,6 +1038,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if err := val.Decode(&obj); err != nil {
 					return err
 				}
+				out.setDimensionID("freshness", obj.ID)
 				if obj.MaxAgeMs != nil {
 					v := *obj.MaxAgeMs
 					out.FreshnessMaxAgeMs = &v
@@ -791,6 +1073,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				out.Uniqueness = strings.TrimSpace(val.Value)
 			case yaml.MappingNode:
 				var obj struct {
+					ID             string   `yaml:"id"`
 					Unique         *bool    `yaml:"unique"`
 					Deduplicated   *bool    `yaml:"deduplicated"`
 					KeyFields      []string `yaml:"keyFields"`
@@ -800,6 +1083,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if err := val.Decode(&obj); err != nil {
 					return err
 				}
+				out.setDimensionID("uniqueness", obj.ID)
 				if obj.Scope != "" {
 					out.UniquenessScope = obj.Scope
 				}
@@ -825,6 +1109,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				out.ErrorSemantics = strings.TrimSpace(val.Value)
 			case yaml.MappingNode:
 				var obj struct {
+					ID         string `yaml:"id"`
 					Mode       string `yaml:"mode"`
 					ErrorPort  string `yaml:"errorPort"`
 					Retryable  *bool  `yaml:"retryable"`
@@ -834,6 +1119,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if err := val.Decode(&obj); err != nil {
 					return err
 				}
+				out.setDimensionID("error_semantics", obj.ID)
 				if obj.Mode != "" {
 					out.ErrorSemantics = obj.Mode
 				}
@@ -854,8 +1140,20 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				}
 			}
 		case "interpretation", "x-interpretation":
-			if val.Kind == yaml.ScalarNode {
+			switch val.Kind {
+			case yaml.ScalarNode:
 				out.Interpretation = strings.TrimSpace(val.Value)
+			case yaml.MappingNode:
+				var obj struct {
+					ID    string `yaml:"id"`
+					Value string `yaml:"value"`
+					Rule  string `yaml:"rule"`
+				}
+				if err := val.Decode(&obj); err != nil {
+					return err
+				}
+				out.setDimensionID("interpretation", obj.ID)
+				out.Interpretation = firstNonEmpty(obj.Value, obj.Rule)
 			}
 		case "defaults", "x-defaults":
 			var m map[string]string
@@ -901,6 +1199,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 		case "operationalConstraints", "operational_constraints":
 			if val.Kind == yaml.MappingNode {
 				var obj struct {
+					ID               string   `yaml:"id"`
 					Classification   string   `yaml:"classification"`
 					RateLimit        string   `yaml:"rateLimit"`
 					MaxThroughputRps *float64 `yaml:"maxThroughputRps"`
@@ -911,6 +1210,7 @@ func (c *SemanticContract) UnmarshalYAML(value *yaml.Node) error {
 				if err := val.Decode(&obj); err != nil {
 					return err
 				}
+				out.setDimensionID("operational_constraints", obj.ID)
 				if obj.Classification != "" {
 					out.OperationalClassification = obj.Classification
 				}
@@ -1022,6 +1322,7 @@ func provenanceFromNode(mode string, node *yaml.Node) string {
 
 // FieldContract captures semantic properties scoped to an individual record field.
 type FieldContract struct {
+	ID                string        `yaml:"id,omitempty" json:"id,omitempty"`
 	Units             string        `yaml:"units,omitempty" json:"units,omitempty"`
 	Rounding          string        `yaml:"rounding,omitempty" json:"rounding,omitempty"`
 	Interpretation    string        `yaml:"interpretation,omitempty" json:"interpretation,omitempty"`
@@ -1053,7 +1354,7 @@ type ConsumerAssumption struct {
 }
 
 // FlexSchema accepts either a mapping (`{format, path, definition, ref}`) or
-// a scalar string file path (`../model/record.schema.json`).
+// a scalar string file path (`../model/record.schema.json`) or `modelspec://` URI.
 type FlexSchema map[string]any
 
 // UnmarshalYAML accepts scalar string or mapping.
@@ -1061,7 +1362,11 @@ func (s *FlexSchema) UnmarshalYAML(value *yaml.Node) error {
 	if value.Kind == yaml.ScalarNode {
 		v := strings.TrimSpace(value.Value)
 		if v != "" {
-			*s = FlexSchema{"path": v}
+			if strings.HasPrefix(strings.ToLower(v), "modelspec://") {
+				*s = FlexSchema{"ref": v}
+			} else {
+				*s = FlexSchema{"path": v}
+			}
 		}
 		return nil
 	}
@@ -1141,7 +1446,7 @@ func ParseFile(path string, content []byte) (*Document, error) {
 		lineOffset int
 	)
 
-	if base == "OPENFLANGE.md" {
+	if base == "OPENFLANGE.md" || strings.HasSuffix(base, ".openflange.md") {
 		fm, mdBody, err := splitFrontmatter(content)
 		if err != nil {
 			return nil, err
@@ -1204,6 +1509,13 @@ func ParseFile(path string, content []byte) (*Document, error) {
 		if manifest.XExpectations != nil {
 			manifest.Expectations = mergeContracts(manifest.Expectations, *manifest.XExpectations)
 		}
+		for _, m := range manifest.Meanings.Refs {
+			if m.Ref != "" {
+				manifest.Meaning = append(manifest.Meaning, m.Ref)
+			}
+		}
+		manifest.SpecsCore = append(manifest.SpecsCore, manifest.Specs.Features...)
+		manifest.SpecsCore = append(manifest.SpecsCore, manifest.Specs.Refs...)
 		normalizePortMap(manifest.Inputs, "input", lines, "inputs", lineOffset)
 		normalizePortMap(manifest.Outputs, "output", lines, "outputs", lineOffset)
 
@@ -1215,18 +1527,24 @@ func ParseFile(path string, content []byte) (*Document, error) {
 		doc.Description = manifest.Description
 		doc.Provenance = prov
 		doc.Pipe = &manifest
-		if base == "OPENFLANGE.md" {
+		if base == "OPENFLANGE.md" || strings.HasSuffix(base, ".openflange.md") {
 			doc.HasAttributionLink = hasAttributionLink(body)
 			if !doc.HasAttributionLink {
 				doc.Warnings = append(doc.Warnings, "missing OpenFlange attribution link https://openflange.org/ (E_ATTRIBUTION)")
 			}
 		}
 		doc.Flow = pipeAsFlow(doc.Path, &manifest, prov)
+		if err := validateOpenFlangeDocumentRefs(doc); err != nil {
+			return nil, err
+		}
 
 	case SpecPipelineV01, SpecFlowV01:
 		var flow FlowDocument
 		if err := rootNode.Decode(&flow); err != nil {
 			return nil, fmt.Errorf("openflange: decode flow: %w", err)
+		}
+		if err := decodeFlowExtensionBlocks(&flow); err != nil {
+			return nil, err
 		}
 		normalizeFlowDocument(&flow, path, lines, lineOffset)
 		if len(flow.Nodes) == 0 {
@@ -1243,6 +1561,9 @@ func ParseFile(path string, content []byte) (*Document, error) {
 		doc.Description = flow.Description
 		doc.Provenance = flow.Provenance
 		doc.Flow = &flow
+		if err := validateOpenFlangeDocumentRefs(doc); err != nil {
+			return nil, err
+		}
 
 	default:
 		return nil, fmt.Errorf("openflange: unsupported OpenFlange spec %q (E_UNSUPPORTED)", spec)
@@ -1445,10 +1766,94 @@ func normalizePortMap(ports map[string]FlowPort, dir string, lines map[string]in
 		if port.SpecRef != "" {
 			port.SpecsCore = append(port.SpecsCore, port.SpecRef)
 		}
+		port.extractSchemaRefs()
 		port.MeaningRefs = collectSemanticRefs(port.Meaning, port.XMeaning, port.Description, &port.Guarantees, &port.Expectations, meaningRefRe)
 		port.SpecRefs = collectSemanticRefs(port.SpecsCore, port.XSpecsCore, port.Description, &port.Guarantees, &port.Expectations, specRefRe)
 		ports[name] = port
 	}
+}
+
+func decodeFlowExtensionBlocks(flow *FlowDocument) error {
+	if flow.MeaningsRaw.Kind != 0 {
+		if err := flow.MeaningsRaw.Decode(&flow.Meanings); err != nil {
+			return fmt.Errorf("openflange: decode meanings: %w", err)
+		}
+		for _, m := range flow.Meanings.Refs {
+			if m.Ref != "" {
+				flow.Meaning = append(flow.Meaning, m.Ref)
+			}
+		}
+	}
+	if flow.SpecsRaw.Kind != 0 {
+		if err := flow.SpecsRaw.Decode(&flow.Specs); err != nil {
+			return fmt.Errorf("openflange: decode specs: %w", err)
+		}
+		flow.SpecsCore = append(flow.SpecsCore, flow.Specs.Features...)
+		flow.SpecsCore = append(flow.SpecsCore, flow.Specs.Refs...)
+	}
+	return nil
+}
+
+func decodeRepoPinsNode(value *yaml.Node) ([]projectdef.RepoPin, error) {
+	switch value.Kind {
+	case yaml.SequenceNode:
+		var out []projectdef.RepoPin
+		for _, item := range value.Content {
+			var p struct {
+				Repo       string `yaml:"repo"`
+				Repository string `yaml:"repository"`
+				Ref        string `yaml:"ref"`
+				Revision   string `yaml:"revision"`
+				Commit     string `yaml:"commit"`
+			}
+			if err := item.Decode(&p); err != nil {
+				return nil, err
+			}
+			out = append(out, projectdef.RepoPin{
+				Repo: strings.TrimSpace(firstNonEmpty(p.Repo, p.Repository)),
+				Ref:  strings.TrimSpace(firstNonEmpty(p.Ref, p.Revision, p.Commit)),
+			})
+		}
+		return out, nil
+	case yaml.MappingNode:
+		var out []projectdef.RepoPin
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			repo := strings.TrimSpace(value.Content[i].Value)
+			ref := strings.TrimSpace(value.Content[i+1].Value)
+			out = append(out, projectdef.RepoPin{Repo: repo, Ref: ref})
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("openflange: pins must be a sequence or mapping")
+	}
+}
+
+func decodeStringOrRefSeq(value *yaml.Node) ([]string, error) {
+	if value.Kind != yaml.SequenceNode {
+		return nil, nil
+	}
+	var out []string
+	for _, item := range value.Content {
+		switch item.Kind {
+		case yaml.ScalarNode:
+			if v := strings.TrimSpace(item.Value); v != "" {
+				out = append(out, v)
+			}
+		case yaml.MappingNode:
+			var obj struct {
+				Ref  string `yaml:"ref"`
+				Path string `yaml:"path"`
+				ID   string `yaml:"id"`
+			}
+			if err := item.Decode(&obj); err != nil {
+				return nil, err
+			}
+			if v := strings.TrimSpace(firstNonEmpty(obj.Ref, obj.Path, obj.ID)); v != "" {
+				out = append(out, v)
+			}
+		}
+	}
+	return out, nil
 }
 
 func normalizeFlowDocument(flow *FlowDocument, path string, lines map[string]int, lineOffset int) {
@@ -1498,8 +1903,21 @@ func normalizeFlowDocument(flow *FlowDocument, path string, lines map[string]int
 	normalizePortMap(flow.Inputs, "input", lines, "inputs", lineOffset)
 	normalizePortMap(flow.Outputs, "output", lines, "outputs", lineOffset)
 
+	if flow.Verification != nil && flow.Verification.SpecRef != "" {
+		flow.SpecsCore = append(flow.SpecsCore, flow.Verification.SpecRef)
+	}
 	flow.MeaningRefs = collectSemanticRefs(flow.Meaning, flow.XMeaning, flow.Description, nil, nil, meaningRefRe)
 	flow.SpecRefs = collectSemanticRefs(flow.SpecsCore, flow.XSpecsCore, flow.Description, nil, nil, specRefRe)
+	for _, p := range flow.Inputs {
+		for _, mr := range p.ModelSpecRefs {
+			flow.ModelSpecRefs = appendUniqueRef(flow.ModelSpecRefs, mr)
+		}
+	}
+	for _, p := range flow.Outputs {
+		for _, mr := range p.ModelSpecRefs {
+			flow.ModelSpecRefs = appendUniqueRef(flow.ModelSpecRefs, mr)
+		}
+	}
 
 	for id, node := range flow.Nodes {
 		if node.ID == "" {
@@ -1593,8 +2011,19 @@ func normalizeFlowDocument(flow *FlowDocument, path string, lines map[string]int
 		}
 		node.MeaningRefs = collectSemanticRefs(node.Meaning, node.XMeaning, node.Description, &node.Guarantees, &node.Expectations, meaningRefRe)
 		node.SpecRefs = collectSemanticRefs(node.SpecsCore, node.XSpecsCore, node.Description, &node.Guarantees, &node.Expectations, specRefRe)
+		for _, p := range node.Inputs {
+			for _, mr := range p.ModelSpecRefs {
+				flow.ModelSpecRefs = appendUniqueRef(flow.ModelSpecRefs, mr)
+			}
+		}
+		for _, p := range node.Outputs {
+			for _, mr := range p.ModelSpecRefs {
+				flow.ModelSpecRefs = appendUniqueRef(flow.ModelSpecRefs, mr)
+			}
+		}
 		flow.Nodes[id] = node
 	}
+	slices.Sort(flow.ModelSpecRefs)
 
 	// Build canonical deterministic ResolvedEdges from consumer `inputs.<port>.from`
 	// and explicit `edges:`. Also synthesize missing producer/consumer port shells
@@ -1731,36 +2160,56 @@ func parsePortRef(ref string) (nodeID, portName string, ok bool) {
 
 func pipeAsFlow(path string, p *PipeManifest, prov string) *FlowDocument {
 	node := FlowNode{
-		ID:            p.ID,
-		Pipe:          p.ID,
-		Kind:          "pipe",
-		Title:         p.Title,
-		Description:   p.Description,
-		Scope:         p.Scope,
-		Cardinality:   p.Cardinality,
-		Deterministic: p.Deterministic,
-		Provenance:    prov,
-		Inputs:        p.Inputs,
-		Outputs:       p.Outputs,
-		Parameters:    p.Parameters,
-		Guarantees:    p.Guarantees,
-		Expectations:  p.Expectations,
-		MeaningRefs:   collectSemanticRefs(p.Meaning, p.XMeaning, p.Description, &p.Guarantees, &p.Expectations, meaningRefRe),
-		SpecRefs:      collectSemanticRefs(p.SpecsCore, p.XSpecsCore, p.Description, &p.Guarantees, &p.Expectations, specRefRe),
-		Line:          p.Line,
+		ID:                p.ID,
+		Pipe:              p.ID,
+		Kind:              "pipe",
+		Title:             p.Title,
+		Description:       p.Description,
+		Scope:             p.Scope,
+		Cardinality:       p.Cardinality,
+		Deterministic:     p.Deterministic,
+		Provenance:        prov,
+		Inputs:            p.Inputs,
+		Outputs:           p.Outputs,
+		Parameters:        p.Parameters,
+		Guarantees:        p.Guarantees,
+		Expectations:      p.Expectations,
+		Verification:      p.Verification,
+		ChangePropagation: p.ChangePropagation,
+		MeaningRefs:       collectSemanticRefs(p.Meaning, p.XMeaning, p.Description, &p.Guarantees, &p.Expectations, meaningRefRe),
+		SpecRefs:          collectSemanticRefs(p.SpecsCore, p.XSpecsCore, p.Description, &p.Guarantees, &p.Expectations, specRefRe),
+		Line:              p.Line,
 	}
+	var modelRefs []string
+	for _, port := range p.Inputs {
+		for _, mr := range port.ModelSpecRefs {
+			modelRefs = appendUniqueRef(modelRefs, mr)
+		}
+	}
+	for _, port := range p.Outputs {
+		for _, mr := range port.ModelSpecRefs {
+			modelRefs = appendUniqueRef(modelRefs, mr)
+		}
+	}
+	slices.Sort(modelRefs)
 	return &FlowDocument{
-		Spec:        p.Spec,
-		ID:          p.ID,
-		Version:     p.Version,
-		Title:       p.Title,
-		Description: p.Description,
-		Provenance:  prov,
-		Nodes:       map[string]FlowNode{p.ID: node},
-		MeaningRefs: node.MeaningRefs,
-		SpecRefs:    node.SpecRefs,
-		Line:        p.Line,
-		Path:        path,
+		Spec:              p.Spec,
+		ID:                p.ID,
+		Version:           p.Version,
+		Title:             p.Title,
+		Description:       p.Description,
+		Provenance:        prov,
+		Pins:              p.Pins,
+		Meanings:          p.Meanings,
+		Specs:             p.Specs,
+		Verification:      p.Verification,
+		ChangePropagation: p.ChangePropagation,
+		Nodes:             map[string]FlowNode{p.ID: node},
+		MeaningRefs:       node.MeaningRefs,
+		SpecRefs:          node.SpecRefs,
+		ModelSpecRefs:     modelRefs,
+		Line:              p.Line,
+		Path:              path,
 	}
 }
 
@@ -1963,6 +2412,18 @@ func mergeContracts(base, overlay SemanticContract) SemanticContract {
 	if overlay.Retention != "" {
 		out.Retention = overlay.Retention
 	}
+	if base.DimensionIDs != nil {
+		cp := make(map[string]string, len(base.DimensionIDs)+len(overlay.DimensionIDs))
+		for k, v := range base.DimensionIDs {
+			cp[k] = v
+		}
+		out.DimensionIDs = cp
+	} else if len(overlay.DimensionIDs) > 0 {
+		out.DimensionIDs = make(map[string]string, len(overlay.DimensionIDs))
+	}
+	for k, v := range overlay.DimensionIDs {
+		out.DimensionIDs[k] = v
+	}
 	return out
 }
 
@@ -2051,6 +2512,9 @@ func mergeFieldContract(base, overlay FieldContract) FieldContract {
 	if overlay.Profile != "" {
 		out.Profile = overlay.Profile
 	}
+	if overlay.ID != "" {
+		out.ID = overlay.ID
+	}
 	return out
 }
 
@@ -2066,7 +2530,7 @@ func (c SemanticContract) HasData() bool {
 		c.OperationalClassification != "" || c.RateLimit != "" ||
 		c.UnitsScaleFactor != nil || c.PrecisionDecimalPlaces != nil ||
 		len(c.Defaults) > 0 || len(c.Fields) > 0 || len(c.Assumptions) > 0 ||
-		len(c.Extra) > 0 || len(c.BusinessInvariants) > 0 || len(c.UnknownKeys) > 0
+		len(c.Extra) > 0 || len(c.BusinessInvariants) > 0 || len(c.DimensionIDs) > 0 || len(c.UnknownKeys) > 0
 }
 
 func collectSemanticRefs(primary, ext StringOrSlice, desc string, c1, c2 *SemanticContract, re *regexp.Regexp) []string {
@@ -2109,7 +2573,256 @@ func collectSemanticRefs(primary, ext StringOrSlice, desc string, c1, c2 *Semant
 				}
 			}
 		}
+		if re == specRefRe {
+			for _, bi := range c.BusinessInvariants {
+				if bi.SpecRef != "" {
+					add(bi.SpecRef)
+				}
+				if strings.HasPrefix(bi.Ref, "specscore:") || strings.HasPrefix(bi.Ref, "https://specscore.org/") {
+					add(bi.Ref)
+				}
+			}
+		}
 	}
 	slices.Sort(out)
 	return out
+}
+
+func validateOpenFlangeDocumentRefs(doc *Document) error {
+	if doc == nil {
+		return nil
+	}
+	checkContract := func(c SemanticContract) error {
+		for _, bi := range c.BusinessInvariants {
+			if err := validateRefString(bi.Ref); err != nil {
+				return err
+			}
+			if err := validateRefString(bi.SpecRef); err != nil {
+				return err
+			}
+		}
+		for _, fc := range c.Fields {
+			for _, m := range fc.Meaning {
+				if err := validateRefString(m); err != nil {
+					return err
+				}
+			}
+			for _, s := range fc.SpecsCore {
+				if err := validateRefString(s); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	checkPorts := func(ports map[string]FlowPort) error {
+		for _, p := range ports {
+			for _, m := range p.MeaningRefs {
+				if err := validateRefString(m); err != nil {
+					return err
+				}
+			}
+			for _, m := range p.PortMeanings {
+				if err := validateRefString(m); err != nil {
+					return err
+				}
+			}
+			for _, refs := range p.FieldMeanings {
+				for _, m := range refs {
+					if err := validateRefString(m); err != nil {
+						return err
+					}
+				}
+			}
+			for _, s := range p.SpecRefs {
+				if err := validateRefString(s); err != nil {
+					return err
+				}
+			}
+			for _, mr := range p.ModelSpecRefs {
+				if err := validateRefString(mr); err != nil {
+					return err
+				}
+			}
+			if err := validateRefString(p.SchemaRef); err != nil {
+				return err
+			}
+			if err := checkContract(p.Guarantees); err != nil {
+				return err
+			}
+			if err := checkContract(p.Expectations); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	if doc.Pipe != nil {
+		if err := projectdef.ValidateRepoPins("openflange", doc.Pipe.Pins); err != nil {
+			return err
+		}
+		if err := projectdef.ValidateRepoPins("meanings", doc.Pipe.Meanings.Pins); err != nil {
+			return err
+		}
+		if err := projectdef.ValidateRepoPins("specs", doc.Pipe.Specs.Pins); err != nil {
+			return err
+		}
+	}
+
+	if doc.Flow == nil {
+		return nil
+	}
+	f := doc.Flow
+	if err := projectdef.ValidateRepoPins("openflange", f.Pins); err != nil {
+		return err
+	}
+	if err := projectdef.ValidateRepoPins("meanings", f.Meanings.Pins); err != nil {
+		return err
+	}
+	if err := projectdef.ValidateRepoPins("specs", f.Specs.Pins); err != nil {
+		return err
+	}
+	if f.Baseline != nil {
+		if strings.EqualFold(strings.TrimSpace(f.Baseline.Ref), "HEAD") || strings.EqualFold(strings.TrimSpace(f.Baseline.Commit), "HEAD") {
+			return fmt.Errorf("openflange: symbolic baseline ref HEAD is not allowed; pin an immutable commit")
+		}
+		if err := validateRefString(f.Baseline.URI); err != nil {
+			return err
+		}
+	}
+	if f.Verification != nil {
+		if err := validateRefString(f.Verification.SpecRef); err != nil {
+			return err
+		}
+	}
+	for _, m := range f.MeaningRefs {
+		if err := validateRefString(m); err != nil {
+			return err
+		}
+	}
+	for _, s := range f.SpecRefs {
+		if err := validateRefString(s); err != nil {
+			return err
+		}
+	}
+	for _, mr := range f.ModelSpecRefs {
+		if err := validateRefString(mr); err != nil {
+			return err
+		}
+	}
+	if err := checkPorts(f.Inputs); err != nil {
+		return err
+	}
+	if err := checkPorts(f.Outputs); err != nil {
+		return err
+	}
+	for _, n := range f.Nodes {
+		for _, raw := range []string{n.Pipe, n.Ref, n.SpecRef} {
+			if err := validateRefString(raw); err != nil {
+				return err
+			}
+		}
+		if n.Verification != nil {
+			if err := validateRefString(n.Verification.SpecRef); err != nil {
+				return err
+			}
+		}
+		for _, m := range n.MeaningRefs {
+			if err := validateRefString(m); err != nil {
+				return err
+			}
+		}
+		for _, s := range n.SpecRefs {
+			if err := validateRefString(s); err != nil {
+				return err
+			}
+		}
+		for _, a := range n.Assumptions {
+			if err := validateRefString(a.SpecRef); err != nil {
+				return err
+			}
+		}
+		if err := checkContract(n.Guarantees); err != nil {
+			return err
+		}
+		if err := checkContract(n.Expectations); err != nil {
+			return err
+		}
+		if err := checkPorts(n.Inputs); err != nil {
+			return err
+		}
+		if err := checkPorts(n.Outputs); err != nil {
+			return err
+		}
+	}
+	for _, e := range f.Edges {
+		if err := projectdef.ValidateRepoPins("edge", e.Pins); err != nil {
+			return err
+		}
+		for _, raw := range []string{e.From, e.To, e.Ref, e.SpecRef} {
+			if err := validateRefString(raw); err != nil {
+				return err
+			}
+		}
+		if e.Verification != nil {
+			if err := validateRefString(e.Verification.SpecRef); err != nil {
+				return err
+			}
+		}
+		for _, m := range e.Meaning {
+			if err := validateRefString(m); err != nil {
+				return err
+			}
+		}
+		for _, m := range e.Meanings {
+			if err := validateRefString(m.Ref); err != nil {
+				return err
+			}
+		}
+		for _, s := range e.SpecsCore {
+			if err := validateRefString(s); err != nil {
+				return err
+			}
+		}
+		for _, a := range e.Assumptions {
+			if err := validateRefString(a.SpecRef); err != nil {
+				return err
+			}
+		}
+		if err := checkContract(e.Guarantees); err != nil {
+			return err
+		}
+		if err := checkContract(e.Expectations); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var symbolicHEADQueryRe = regexp.MustCompile(`(?i)[?&]ref=HEAD(?:$|[&#])`)
+
+func validateRefString(raw string) error {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	if symbolicHEADQueryRe.MatchString(s) {
+		return fmt.Errorf("symbolic ?ref=HEAD is not allowed in %q; pin an immutable commit", s)
+	}
+	low := strings.ToLower(s)
+	if strings.HasPrefix(low, "openflange://") {
+		if _, err := sourceref.ParseOpenFlangeTarget(s); err != nil {
+			return err
+		}
+		return nil
+	}
+	if strings.HasPrefix(low, "meaning://") {
+		if strings.HasPrefix(s, "meaning:///") || strings.Count(strings.TrimPrefix(s, "meaning://"), "/") >= 3 {
+			if _, err := sourceref.ParseMeaningTarget(s); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return nil
 }

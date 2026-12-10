@@ -4,8 +4,10 @@ import (
 	"path"
 	"strings"
 
+	"github.com/specscore/codegrapher/federation"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
+	"github.com/specscore/specscore-cli/pkg/sourceref"
 )
 
 // specsCoreIndex maps the things a raw SpecsCore cross-reference target can name
@@ -32,10 +34,71 @@ type specsCoreIndex struct {
 // reference unresolved (no edge, no invented node), matching every other
 // resolver's miss behavior. Within-doc plan task-number deps (e.g. "2") are not
 // artifact references and simply miss.
-func resolveSpecsCoreRef(ref model.UnresolvedReference, s *store.Store, cache *specsCoreIndex) *model.Edge {
+func resolveSpecsCoreRef(
+	ref model.UnresolvedReference,
+	s *store.Store,
+	cache *specsCoreIndex,
+	openFlangeCache *openFlangeIndex,
+	reg *federation.Registry,
+	fedNodes *[]model.Node,
+	diags *[]federation.PinStatus,
+) *model.Edge {
 	idx := cache
 	if idx.bySlug == nil {
 		*idx = buildSpecsCoreIndex(s)
+	}
+
+	if hasSymbolicHEADRef(ref.ReferenceName) {
+		if diags != nil {
+			*diags = append(*diags, federation.PinStatus{
+				ExpectedPin: "HEAD",
+				Status:      federation.StatusInvalidPin,
+				Reason:      "symbolic ?ref=HEAD is not allowed in " + ref.ReferenceName,
+			})
+		}
+		return nil
+	}
+
+	// Canonical openflange:// or meaning:// URLs embedded inside SpecsCore artifacts.
+	low := strings.ToLower(strings.TrimSpace(ref.ReferenceName))
+	if strings.HasPrefix(low, "openflange://") || strings.HasPrefix(low, "openflange:/") || strings.HasPrefix(low, "meaning://") {
+		return resolveOpenFlangeRef(ref, s, openFlangeCache, idx, reg, fedNodes, diags)
+	}
+
+	// Cross-repo specscore:// or https://specscore.org/ references.
+	if parsed, err := sourceref.ParseReference(strings.TrimSpace(ref.ReferenceName)); err == nil && parsed.CrossRepoSuffix != "" {
+		if reg == nil {
+			if diags != nil {
+				*diags = append(*diags, federation.PinStatus{
+					Repo:        strings.TrimPrefix(parsed.CrossRepoSuffix, "@"),
+					ExpectedPin: parsed.Ref,
+					Status:      federation.StatusInconclusiveOffline,
+					Reason:      "cross-repo spec reference requires --repos / CODEGRAPH_REPOS",
+				})
+			}
+			return nil
+		}
+		if !openFlangeCache.ready {
+			*openFlangeCache = buildOpenFlangeIndex([]*store.Store{s})
+		}
+		res, rerr := reg.ResolveSpec(ref.ReferenceName, openFlangeCache.specPins)
+		if rerr != nil || res.PinStatus.Status != federation.StatusVerified || res.Node == nil {
+			if res != nil && res.PinStatus.Status != "" && res.PinStatus.Status != federation.StatusVerified && diags != nil {
+				*diags = append(*diags, res.PinStatus)
+			}
+			return nil
+		}
+		if fedNodes != nil {
+			*fedNodes = append(*fedNodes, *res.Node)
+		}
+		return &model.Edge{
+			Source:     ref.FromNodeID,
+			Target:     res.Node.ID,
+			Kind:       ref.ReferenceKind,
+			Line:       ref.Line,
+			Column:     ref.Column,
+			Provenance: "specscore",
+		}
 	}
 
 	target, ok := idx.lookup(ref.ReferenceName, ref.FilePath)
@@ -100,9 +163,27 @@ func (idx specsCoreIndex) lookup(rawTarget, fromPath string) (model.Node, bool) 
 	if h := strings.IndexByte(target, '#'); h >= 0 {
 		target = target[:h]
 	}
+	// Trim optional ?ref= query when resolving a local path/slug.
+	if q := strings.IndexByte(target, '?'); q >= 0 {
+		target = target[:q]
+	}
 	target = strings.TrimSpace(target)
 	if target == "" {
 		return model.Node{}, false
+	}
+
+	// Canonical local specscore:///... URL.
+	if parsed, err := sourceref.ParseReference(strings.TrimSpace(rawTarget)); err == nil && parsed.CrossRepoSuffix == "" {
+		if n, ok := idx.byPath[parsed.ResolvedPath]; ok {
+			return n, true
+		}
+		if n, ok := idx.byDir[strings.TrimSuffix(parsed.ResolvedPath, "/")]; ok {
+			return n, true
+		}
+		slug := path.Base(strings.TrimSuffix(parsed.ResolvedPath, "/"))
+		if n, ok := idx.bySlug[slug]; ok {
+			return n, true
+		}
 	}
 
 	// Relative markdown link → resolve against the source artifact's directory.

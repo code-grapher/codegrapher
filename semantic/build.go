@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -16,9 +17,18 @@ import (
 
 	meaning "github.com/meaninggraph/cli/pkg/meaning"
 	modelspec "github.com/modelspec-org/cli/pkg/modelspec"
+	"github.com/specscore/codegrapher/federation"
+	"github.com/specscore/codegrapher/internal/extract"
 	"github.com/specscore/codegrapher/model"
+	"github.com/specscore/codegrapher/resolve"
 	"github.com/specscore/codegrapher/store"
+	"github.com/specscore/specscore-cli/pkg/projectdef"
 )
+
+// BuildOptions configures optional offline federation during semantic graph construction.
+type BuildOptions struct {
+	Federation *federation.Registry
+}
 
 type Graph struct {
 	Nodes        []model.Node
@@ -37,6 +47,9 @@ type builder struct {
 	concepts    map[string][]string
 	snapshot    *sourceSnapshot
 	noticed     map[string]bool // model files whose earlier-spelling warning is stored
+	federation  *federation.Registry
+	ofResolver  *resolve.OpenFlangeResolver
+	pins        []projectdef.RepoPin
 }
 
 // writtenModelKind is the one place that maps a concept kind read by the
@@ -153,7 +166,26 @@ func parseRepoAddress(raw string) string {
 }
 
 func Build(root string, files []string, sources []*store.Store) (Graph, error) {
-	b := &builder{root: root, address: repoAddress(root), nodes: map[string]model.Node{}, models: map[string][]string{}, modelPaths: map[string]string{}, moduleNames: map[string]string{}, concepts: map[string][]string{}, snapshot: newSourceSnapshot(root), noticed: map[string]bool{}}
+	return BuildWithOptions(root, files, sources, BuildOptions{})
+}
+
+// BuildWithOptions constructs the semantic graph with optional pin-verified cross-repo federation.
+func BuildWithOptions(root string, files []string, sources []*store.Store, opts BuildOptions) (Graph, error) {
+	ofRes := resolve.NewOpenFlangeResolver(sources, opts.Federation)
+	b := &builder{
+		root:        root,
+		address:     repoAddress(root),
+		nodes:       map[string]model.Node{},
+		models:      map[string][]string{},
+		modelPaths:  map[string]string{},
+		moduleNames: map[string]string{},
+		concepts:    map[string][]string{},
+		snapshot:    newSourceSnapshot(root),
+		noticed:     map[string]bool{},
+		federation:  opts.Federation,
+		ofResolver:  ofRes,
+		pins:        ofRes.Pins(),
+	}
 	if err := b.modelSpec(files); err != nil {
 		return Graph{}, err
 	}
@@ -764,8 +796,37 @@ func (b *builder) meaningRef(source, scope, raw string, kind model.EdgeKind, lin
 		b.diagnostic(source, "invalid-reference", "invalid concept reference "+raw, line)
 		return
 	}
+	if strings.EqualFold(ref.Pin, "HEAD") {
+		b.diagnostic(source, "invalid-reference", "symbolic ?ref=HEAD is not allowed in "+raw, line)
+		return
+	}
 	if ref.Repo != "" && (ref.Repo != b.address || ref.Pin != "") {
-		b.diagnostic(source, "unresolved-pinned-reference", "external reference "+raw+" requires a verified exact revision", line)
+		if b.federation != nil {
+			res, err := b.federation.ResolveMeaning(raw, b.pins)
+			if err == nil && res != nil && res.PinStatus.Status == federation.StatusVerified && res.Node != nil {
+				if b.nodes[res.Node.ID].ID == "" {
+					b.put(*res.Node)
+				}
+				b.edge(source, res.Node.ID, kind, line, map[string]any{
+					"federated":       true,
+					"pinVerification": res.PinStatus,
+				})
+				return
+			}
+			diagCode := "unresolved-pinned-reference"
+			diagMsg := "external reference " + raw + " requires a verified exact revision"
+			if res != nil && res.PinStatus.Status != "" {
+				diagCode = string(res.PinStatus.Status)
+				if res.PinStatus.Reason != "" {
+					diagMsg = res.PinStatus.Reason
+				}
+			} else if err != nil {
+				diagMsg = err.Error()
+			}
+			b.diagnostic(source, diagCode, diagMsg, line)
+		} else {
+			b.diagnostic(source, "unresolved-pinned-reference", "external reference "+raw+" requires a verified exact revision", line)
+		}
 		n := b.nodes[source]
 		refs, _ := n.Metadata["unresolvedReferences"].([]map[string]any)
 		refs = append(refs, map[string]any{"uri": raw, "repository": ref.Repo, "revision": ref.Pin, "conceptId": ref.ID})
@@ -789,7 +850,7 @@ func (b *builder) annotations(files []string, sources []*store.Store) error {
 			return err
 		}
 		for _, n := range nodes {
-			if n.Kind == model.KindFile || n.Kind == model.KindSemanticCode || n.Language == model.LangMeaningGraph || n.Language == model.LangModelSpec {
+			if n.Kind == model.KindFile || n.Kind == model.KindSemanticCode || n.Language == model.LangMeaningGraph || n.Language == model.LangModelSpec || n.Language == model.LangOpenFlange {
 				continue
 			}
 			symbols[n.FilePath] = append(symbols[n.FilePath], n)
@@ -812,52 +873,168 @@ func (b *builder) annotations(files []string, sources []*store.Store) error {
 		if err != nil {
 			return err
 		}
-		for i, line := range strings.Split(string(data), "\n") {
+		content := string(data)
+		for i, line := range strings.Split(content, "\n") {
 			lineNo := i + 1
 			raw := strings.TrimSpace(line)
 			var ref string
 			var candidates []string
+			var fedKind string
 			switch {
 			case strings.HasPrefix(raw, "// modelspec: implements "):
 				ref = strings.TrimSpace(strings.TrimPrefix(raw, "// modelspec: implements "))
 				candidates = b.models[ref]
+				fedKind = "modelspec"
 			case strings.HasPrefix(raw, "// meaninggraph: references "):
 				ref = strings.TrimSpace(strings.TrimPrefix(raw, "// meaninggraph: references "))
 				candidates = b.concepts[ref]
+				fedKind = "meaning"
 			default:
 				continue
 			}
-			var code model.Node
-			for _, n := range ns {
-				if n.StartLine <= lineNo && lineNo <= n.EndLine {
-					if code.ID == "" || n.EndLine-n.StartLine < code.EndLine-code.StartLine {
-						code = n
-					}
-				}
-			}
+			code := findDirectiveCodeSymbol(ns, lineNo)
 			if code.ID == "" {
-				for _, n := range ns {
-					if n.StartLine > lineNo && n.StartLine-lineNo <= 3 {
-						code = n
-						break
-					}
-				}
-			}
-			if code.ID == "" {
-				continue
-			}
-			if len(candidates) != 1 {
-				// The annotation is retained on a bridge even when its target is absent.
-				bridge := b.bridge(code)
-				b.diagnostic(bridge, "unresolved-annotation", "unresolved or ambiguous semantic target "+ref, lineNo)
 				continue
 			}
 			bridge := b.bridge(code)
+			if strings.Contains(strings.ToLower(ref), "?ref=head") {
+				b.diagnostic(bridge, string(federation.StatusInvalidPin), "symbolic ?ref=HEAD is not allowed in "+ref, lineNo)
+				continue
+			}
+			if len(candidates) != 1 {
+				if len(candidates) == 0 && b.federation != nil {
+					if targetNode, pinDiag, ok := b.resolveFederatedAnnotation(fedKind, ref); ok {
+						if b.nodes[targetNode.ID].ID == "" {
+							b.put(targetNode)
+						}
+						b.edge(targetNode.ID, bridge, model.EdgeMapsToCode, lineNo, map[string]any{"annotation": raw, "sourcePath": path, "sourceLine": lineNo, "federated": true})
+						b.edges[len(b.edges)-1].Provenance = "explicit_annotation"
+						continue
+					} else if pinDiag != nil {
+						b.diagnostic(bridge, string(pinDiag.Status), pinDiag.Reason, lineNo)
+						continue
+					}
+				}
+				// The annotation is retained on a bridge even when its target is absent.
+				b.diagnostic(bridge, "unresolved-annotation", "unresolved or ambiguous semantic target "+ref, lineNo)
+				continue
+			}
 			b.edge(candidates[0], bridge, model.EdgeMapsToCode, lineNo, map[string]any{"annotation": raw, "sourcePath": path, "sourceLine": lineNo})
+			b.edges[len(b.edges)-1].Provenance = "explicit_annotation"
+		}
+		ofDirs, ofErrs := extract.ScanOpenFlangeDirectivesWithErrors(content)
+		for _, perr := range ofErrs {
+			code := findDirectiveCodeSymbol(ns, perr.Line)
+			if code.ID == "" {
+				continue
+			}
+			bridge := b.bridge(code)
+			b.diagnostic(bridge, string(federation.StatusInvalidPin), perr.Message, perr.Line)
+		}
+		for _, d := range ofDirs {
+			code := findDirectiveCodeSymbol(ns, d.Line)
+			if code.ID == "" {
+				continue
+			}
+			bridge := b.bridge(code)
+			target, isFed, pinDiags, ok := b.ofResolver.LookupTarget(d.Target)
+			if !ok {
+				if len(pinDiags) > 0 {
+					b.diagnostic(bridge, string(pinDiags[0].Status), pinDiags[0].Reason, d.Line)
+				} else {
+					b.diagnostic(bridge, "unresolved-annotation", "unresolved or ambiguous openflange target "+d.Target, d.Line)
+				}
+				continue
+			}
+			if isFed {
+				if b.nodes[target.ID].ID == "" {
+					b.put(target)
+				}
+			} else {
+				b.mirrorOpenFlangeNode(target, path)
+			}
+			b.edge(bridge, target.ID, d.EdgeKind, d.Line, map[string]any{
+				"annotation": "openflange: " + d.Relation + " " + d.Target,
+				"sourcePath": path,
+				"sourceLine": d.Line,
+				"federated":  isFed,
+			})
 			b.edges[len(b.edges)-1].Provenance = "explicit_annotation"
 		}
 	}
 	return nil
+}
+
+func findDirectiveCodeSymbol(ns []model.Node, lineNo int) model.Node {
+	var code model.Node
+	for _, n := range ns {
+		if n.StartLine <= lineNo && lineNo <= n.EndLine {
+			if code.ID == "" || n.EndLine-n.StartLine < code.EndLine-code.StartLine {
+				code = n
+			}
+		}
+	}
+	if code.ID == "" {
+		for _, n := range ns {
+			if n.StartLine > lineNo && n.StartLine-lineNo <= 3 {
+				return n
+			}
+		}
+	}
+	return code
+}
+
+func (b *builder) resolveFederatedAnnotation(kind, ref string) (model.Node, *federation.PinStatus, bool) {
+	switch kind {
+	case "modelspec":
+		if !strings.HasPrefix(ref, "modelspec://") {
+			return model.Node{}, nil, false
+		}
+		res, err := b.federation.ResolveModelSpec(ref, b.pins)
+		if err == nil && res != nil && res.PinStatus.Status == federation.StatusVerified && res.Node != nil {
+			return *res.Node, nil, true
+		}
+		if res != nil && res.PinStatus.Status != "" {
+			st := res.PinStatus
+			return model.Node{}, &st, false
+		}
+	case "meaning":
+		if !strings.HasPrefix(ref, "meaning://") {
+			return model.Node{}, nil, false
+		}
+		res, err := b.federation.ResolveMeaning(ref, b.pins)
+		if err == nil && res != nil && res.PinStatus.Status == federation.StatusVerified && res.Node != nil {
+			return *res.Node, nil, true
+		}
+		if res != nil && res.PinStatus.Status != "" {
+			st := res.PinStatus
+			return model.Node{}, &st, false
+		}
+	}
+	return model.Node{}, nil, false
+}
+
+func (b *builder) mirrorOpenFlangeNode(target model.Node, fallbackPath string) {
+	if b.nodes[target.ID].ID != "" {
+		return
+	}
+	mirror := target
+	if mirror.FilePath != "" {
+		full := filepath.Join(b.root, filepath.FromSlash(mirror.FilePath))
+		if info, err := os.Stat(full); err == nil && !info.IsDir() {
+			if _, rerr := b.snapshot.read(full); rerr != nil {
+				mirror.FilePath = fallbackPath
+			}
+		} else {
+			mirror.FilePath = fallbackPath
+		}
+	} else {
+		mirror.FilePath = fallbackPath
+	}
+	if mirror.Metadata == nil {
+		mirror.Metadata = map[string]any{}
+	}
+	b.put(mirror)
 }
 func (b *builder) bridge(code model.Node) string {
 	id := "semantic_code:" + code.ID

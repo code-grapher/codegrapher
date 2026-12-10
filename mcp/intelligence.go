@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/specscore/codegrapher/federation"
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/intelligence"
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
@@ -20,6 +21,11 @@ func (h *toolHandlers) showIntelligenceTools() bool {
 }
 
 func (h *toolHandlers) withIntelligenceCompiler(args map[string]any, fn func(*intelligence.Compiler) (any, error)) toolResult {
+	fedReg, ferr := federation.NewRegistryFromAny(args["repos"], os.Getenv(federation.EnvRepos))
+	if ferr != nil {
+		return errorResult(fmt.Sprintf("Invalid repos federation mapping: %s", ferr))
+	}
+
 	var rawProjectPath string
 	if v, ok := args["projectPath"].(string); ok {
 		rawProjectPath = strings.TrimSpace(v)
@@ -58,6 +64,7 @@ func (h *toolHandlers) withIntelligenceCompiler(args map[string]any, fn func(*in
 				idx.Stores(),
 				intelligence.WithProjectRoot(absTarget),
 				intelligence.WithCache(cache),
+				intelligence.WithFederationRegistry(fedReg),
 			)
 			return marshalIntelligenceResult(fn(comp))
 		}
@@ -76,6 +83,7 @@ func (h *toolHandlers) withIntelligenceCompiler(args map[string]any, fn func(*in
 		stores,
 		intelligence.WithProjectRoot(root),
 		intelligence.WithCache(cache),
+		intelligence.WithFederationRegistry(fedReg),
 	)
 	return marshalIntelligenceResult(fn(comp))
 }

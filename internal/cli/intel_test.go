@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/specscore/codegrapher/federation"
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/intelligence"
 	"github.com/specscore/specscore-cli/pkg/cci"
@@ -389,5 +391,89 @@ func TestIntelCCIFlagsAndLedgerRecording(t *testing.T) {
 	}
 	if entries[1].SavedCostMicros <= 0 {
 		t.Fatalf("expected positive SavedCostMicros on hit, got %d", entries[1].SavedCostMicros)
+	}
+}
+
+func TestIntelImpactReposFlagAndEnv(t *testing.T) {
+	t.Setenv("WB_CCI_DIR", t.TempDir())
+	upstreamDir := t.TempDir()
+	flowYAML := `spec: openflange.org/flow/v0.1
+id: orders-flow
+nodes:
+  emitter:
+    outputs:
+      events:
+        kind: records
+        guarantees:
+          units:
+            id: g_usd
+            currency: USD
+`
+	if err := os.MkdirAll(filepath.Join(upstreamDir, "flows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(upstreamDir, "flows", "orders.flow.yaml"), []byte(flowYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", upstreamDir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-q")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "initial")
+	sha := runGit("rev-parse", "HEAD")
+
+	projDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(projDir, "go.mod"), []byte("module example.com/billing\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	goSrc := `package billing
+
+func HandleOrders() {
+	// openflange:consumes openflange://github.com/acme/orders/orders-flow?ref=` + sha + `#port:emitter.outputs.events
+}
+`
+	if err := os.WriteFile(filepath.Join(projDir, "orders.go"), []byte(goSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	idx, _, err := indexer.Init(projDir, indexer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = idx.Close()
+
+	// 1. Explicit --repos flag
+	outFlag, err := runIntelCLI(t, "impact", "HandleOrders", "--path", projDir, "--no-cache", "--repos", "github.com/acme/orders="+upstreamDir, "--json")
+	if err != nil {
+		t.Fatalf("intel impact --repos: %v", err)
+	}
+	var impFlag intelligence.ChangeImpact
+	if err := json.Unmarshal([]byte(outFlag), &impFlag); err != nil {
+		t.Fatalf("unmarshal impFlag: %v", err)
+	}
+	if len(impFlag.CrossRepoFlows) != 1 || impFlag.CrossRepoFlows[0].PinStatus.Status != federation.StatusVerified {
+		t.Fatalf("expected 1 verified CrossRepoFlow via --repos flag, got %+v", impFlag.CrossRepoFlows)
+	}
+
+	// 2. CODEGRAPH_REPOS env var fallback
+	t.Setenv(federation.EnvRepos, "github.com/acme/orders="+upstreamDir)
+	outEnv, err := runIntelCLI(t, "impact", "HandleOrders", "--path", projDir, "--no-cache", "--json")
+	if err != nil {
+		t.Fatalf("intel impact CODEGRAPH_REPOS: %v", err)
+	}
+	var impEnv intelligence.ChangeImpact
+	if err := json.Unmarshal([]byte(outEnv), &impEnv); err != nil {
+		t.Fatalf("unmarshal impEnv: %v", err)
+	}
+	if len(impEnv.CrossRepoFlows) != 1 || impEnv.CrossRepoFlows[0].PinStatus.Status != federation.StatusVerified {
+		t.Fatalf("expected 1 verified CrossRepoFlow via CODEGRAPH_REPOS, got %+v", impEnv.CrossRepoFlows)
 	}
 }
