@@ -923,4 +923,21 @@ flows:
 	}) {
 		t.Errorf("expected UncertaintyNotes to explain pin mismatch, got %v", impMis.Node.UncertaintyNotes)
 	}
+
+	// B4f: GetChangeImpact with pin_mismatch must not persist into cache.
+	cMismatchCached := NewCompiler(s, WithProjectRoot(producerDir), WithFederationRegistry(reg2), WithCache(NewMemoryCache()))
+	impFirst, err := cMismatchCached.GetChangeImpact("EmitOrder", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if impFirst.Node.CacheHit {
+		t.Errorf("expected initial miss")
+	}
+	impSecond, err := cMismatchCached.GetChangeImpact("EmitOrder", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if impSecond.Node.CacheHit {
+		t.Errorf("expected B4f guard to skip caching GetChangeImpact when federation pins are unverified")
+	}
 }
