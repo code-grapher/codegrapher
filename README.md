@@ -8,6 +8,8 @@ SpecsCore defines what software should do. CodeGrapher provides intelligence
 about what software actually does. CodeGrapher discovers and understands
 semantic dependencies. Rehearsal validates semantic compatibility.
 
+CodeGrapher contributes implementation intelligence to **[Meaningful Engineering](https://meaningfulengineering.org)** (*"The ability to change systems must never outgrow our ability to understand and verify them."* — open engineering philosophy founded by Sneat Co.) and the **[Sneat Semantics](https://sneat.co/semantics/)** ecosystem.
+
 Website: https://codegrapher.dev
 
 ## Video
