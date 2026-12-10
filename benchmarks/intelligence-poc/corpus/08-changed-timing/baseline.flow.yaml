@@ -1,0 +1,26 @@
+spec: openflange.org/flow/v0.1
+id: window-attribution-timing
+mode: declared
+systems:
+  click_stream:
+    kind: pipe
+    pipe: ./pipes/click-stream
+    outputs:
+      clicks:
+        kind: records
+        guarantees:
+          freshness:
+            timeBasis: event-time
+  daily_rollup:
+    kind: pipe
+    pipe: ./pipes/daily-rollup
+    inputs:
+      clicks:
+        kind: records
+        expectations:
+          freshness:
+            timeBasis: event-time
+flows:
+  - id: clicks-to-rollup
+    from: click_stream.outputs.clicks
+    to: daily_rollup.inputs.clicks

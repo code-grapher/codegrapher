@@ -1,0 +1,33 @@
+spec: openflange.org/flow/v0.1
+id: vat-rounding-policy
+mode: proposed
+baseline: ./baseline.flow.yaml
+systems:
+  tax_calculator:
+    kind: pipe
+    pipe: ./pipes/tax-calculator
+    outputs:
+      tax_lines:
+        kind: records
+        guarantees:
+          precision:
+            roundingMode: half-even
+          units:
+            fields:
+              tax: eur_cents
+  fiscal_reporter:
+    kind: pipe
+    pipe: ./pipes/fiscal-reporter
+    inputs:
+      tax_lines:
+        kind: records
+        expectations:
+          precision:
+            roundingMode: half-up
+          units:
+            fields:
+              tax: eur_cents
+flows:
+  - id: tax-to-reporter
+    from: tax_calculator.outputs.tax_lines
+    to: fiscal_reporter.inputs.tax_lines

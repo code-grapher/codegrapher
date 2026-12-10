@@ -1,0 +1,60 @@
+spec: openflange.org/flow/v0.1
+id: neg-metadata-only
+mode: proposed
+baseline: ./baseline.flow.yaml
+systems:
+  producer:
+    kind: pipe
+    pipe: ./pipes/producer-v2
+    description: Rewritten in Go for higher throughput preserving every semantic contract
+    outputs:
+      events:
+        kind: records
+        guarantees:
+          cardinality:
+            relation: one-to-one
+          completeness:
+            includeZeroValues: true
+            completeSnapshot: true
+          ordering:
+            ordered: true
+            orderBy: ["+seq"]
+          units:
+            fields:
+              amount: eur_cents
+          precision:
+            roundingMode: half-up
+          freshness:
+            timeBasis: event-time
+          x-interpretation: net
+          x-defaults:
+            tax_rate: standard
+  consumer:
+    kind: pipe
+    pipe: ./pipes/consumer
+    inputs:
+      events:
+        kind: records
+        expectations:
+          cardinality:
+            relation: one-to-one
+          completeness:
+            includeZeroValues: true
+            completeSnapshot: true
+          ordering:
+            ordered: true
+            orderBy: ["+seq"]
+          units:
+            fields:
+              amount: eur_cents
+          precision:
+            roundingMode: half-up
+          freshness:
+            timeBasis: event-time
+          x-interpretation: net
+          x-defaults:
+            tax_rate: standard
+flows:
+  - id: producer-to-consumer
+    from: producer.outputs.events
+    to: consumer.inputs.events

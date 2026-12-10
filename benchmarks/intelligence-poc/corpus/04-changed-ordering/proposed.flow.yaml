@@ -1,0 +1,31 @@
+spec: openflange.org/flow/v0.1
+id: account-entry-ordering
+mode: proposed
+baseline: ./baseline.flow.yaml
+systems:
+  event_reader:
+    kind: pipe
+    pipe: ./pipes/event-reader
+    outputs:
+      entries:
+        kind: records
+        guarantees:
+          ordering:
+            ordered: true
+            scope: global
+            orderBy: ["-seq"]
+  running_balance:
+    kind: pipe
+    pipe: ./pipes/running-balance
+    inputs:
+      entries:
+        kind: records
+        expectations:
+          ordering:
+            ordered: true
+            scope: global
+            orderBy: ["+seq"]
+flows:
+  - id: entries-to-balance
+    from: event_reader.outputs.entries
+    to: running_balance.inputs.entries

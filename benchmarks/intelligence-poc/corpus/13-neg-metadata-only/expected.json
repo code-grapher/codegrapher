@@ -1,0 +1,9 @@
+{
+  "id": "13-neg-metadata-only",
+  "class": "negative_control_metadata_only",
+  "title": "Negative control: implementation refactors preserving all guarantees",
+  "expectedOutcome": "benign",
+  "expectedSeverity": "none",
+  "expectedDimensions": [],
+  "isNegativeControl": true
+}

@@ -1,0 +1,32 @@
+spec: openflange.org/flow/v0.1
+id: neg-strengthen-cardinality
+mode: declared
+systems:
+  enricher:
+    kind: pipe
+    pipe: ./pipes/enricher
+    outputs:
+      records:
+        kind: records
+        guarantees:
+          cardinality:
+            relation: any
+          units:
+            fields:
+              amount: eur_cents
+  sink:
+    kind: pipe
+    pipe: ./pipes/sink
+    inputs:
+      records:
+        kind: records
+        expectations:
+          cardinality:
+            relation: any
+          units:
+            fields:
+              amount: eur_cents
+flows:
+  - id: enricher-to-sink
+    from: enricher.outputs.records
+    to: sink.inputs.records

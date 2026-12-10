@@ -1,0 +1,27 @@
+spec: openflange.org/flow/v0.1
+id: neg-fresher-lag
+mode: proposed
+baseline: ./baseline.flow.yaml
+systems:
+  metrics_feed:
+    kind: pipe
+    pipe: ./pipes/metrics-feed
+    outputs:
+      metrics:
+        kind: records
+        guarantees:
+          freshness:
+            maxAge: 1m
+  dashboard_loader:
+    kind: pipe
+    pipe: ./pipes/dashboard-loader
+    inputs:
+      metrics:
+        kind: records
+        expectations:
+          freshness:
+            maxAge: 5m
+flows:
+  - id: metrics-to-dashboard
+    from: metrics_feed.outputs.metrics
+    to: dashboard_loader.inputs.metrics

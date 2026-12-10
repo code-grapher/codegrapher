@@ -1,0 +1,9 @@
+{
+  "id": "12-neg-ordered-for-unordered",
+  "class": "negative_control_ordered_for_unordered",
+  "title": "Negative control: producer orders stream while consumer accepts unordered + synonym units/rounding",
+  "expectedOutcome": "benign",
+  "expectedSeverity": "none",
+  "expectedDimensions": [],
+  "isNegativeControl": true
+}

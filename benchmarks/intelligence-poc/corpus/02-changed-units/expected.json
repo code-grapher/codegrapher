@@ -1,0 +1,9 @@
+{
+  "id": "02-changed-units",
+  "class": "class_2_changed_units",
+  "title": "Changed monetary units (cents -> EUR)",
+  "expectedOutcome": "break",
+  "expectedSeverity": "critical_semantic_break",
+  "expectedDimensions": ["units"],
+  "isNegativeControl": false
+}

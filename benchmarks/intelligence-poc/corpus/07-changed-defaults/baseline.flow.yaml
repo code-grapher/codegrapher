@@ -1,0 +1,26 @@
+spec: openflange.org/flow/v0.1
+id: invoice-tax-defaults
+mode: declared
+systems:
+  order_enricher:
+    kind: pipe
+    pipe: ./pipes/order-enricher
+    outputs:
+      enriched_orders:
+        kind: records
+        guarantees:
+          x-defaults:
+            tax_rate: standard
+  invoice_renderer:
+    kind: pipe
+    pipe: ./pipes/invoice-renderer
+    inputs:
+      enriched_orders:
+        kind: records
+        expectations:
+          x-defaults:
+            tax_rate: standard
+flows:
+  - id: orders-to-invoice
+    from: order_enricher.outputs.enriched_orders
+    to: invoice_renderer.inputs.enriched_orders

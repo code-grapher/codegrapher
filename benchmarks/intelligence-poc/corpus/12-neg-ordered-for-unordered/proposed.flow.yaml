@@ -1,0 +1,39 @@
+spec: openflange.org/flow/v0.1
+id: neg-ordered-for-unordered
+mode: proposed
+baseline: ./baseline.flow.yaml
+systems:
+  indexer:
+    kind: pipe
+    pipe: ./pipes/indexer
+    outputs:
+      docs:
+        kind: records
+        guarantees:
+          ordering:
+            ordered: true
+            orderBy: ["+seq"]
+          units:
+            fields:
+              latency: milliseconds
+          precision:
+            roundingMode: half-up
+  consumer:
+    kind: pipe
+    pipe: ./pipes/consumer
+    inputs:
+      docs:
+        kind: records
+        expectations:
+          ordering:
+            ordered: false
+            scope: unordered
+          units:
+            fields:
+              latency: ms
+          precision:
+            roundingMode: half-up
+flows:
+  - id: indexer-to-consumer
+    from: indexer.outputs.docs
+    to: consumer.inputs.docs

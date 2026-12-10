@@ -1,0 +1,9 @@
+{
+  "id": "08-changed-timing",
+  "class": "class_8_changed_timing",
+  "title": "Changed window timing semantics (event_time -> processing_time)",
+  "expectedOutcome": "break",
+  "expectedSeverity": "critical_semantic_break",
+  "expectedDimensions": ["timing"],
+  "isNegativeControl": false
+}

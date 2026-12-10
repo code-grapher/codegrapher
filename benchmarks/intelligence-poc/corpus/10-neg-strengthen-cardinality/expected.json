@@ -1,0 +1,9 @@
+{
+  "id": "10-neg-strengthen-cardinality",
+  "class": "negative_control_strengthen_cardinality",
+  "title": "Negative control: producer strengthens cardinality (any -> one-to-one)",
+  "expectedOutcome": "benign",
+  "expectedSeverity": "none",
+  "expectedDimensions": [],
+  "isNegativeControl": true
+}

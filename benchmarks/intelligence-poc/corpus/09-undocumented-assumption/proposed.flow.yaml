@@ -1,0 +1,41 @@
+spec: openflange.org/flow/v0.1
+id: payment-dedup-assumption
+mode: discovered
+provenance:
+  source: static-analysis
+  method: ast-assumption-scan
+  tool: codegrapher
+systems:
+  webhook_ingestor:
+    kind: pipe
+    pipe: ./pipes/webhook-ingestor
+    outputs:
+      payments:
+        kind: records
+        guarantees:
+          units:
+            fields:
+              amount: eur_cents
+  ledger_entry:
+    kind: pipe
+    pipe: ./pipes/ledger-entry
+    inputs:
+      payments:
+        kind: records
+        expectations:
+          units:
+            fields:
+              amount: eur_cents
+    assumptions:
+      - id: skip-idempotency-check
+        subject: ledger_entry.inputs.payments
+        description: Consumer skips idempotency check assuming producer already deduplicated events
+        confidence: 0.92
+        status: unverified
+        evidence: ledger_entry.go:L42
+        x-dimension: uniqueness
+        x-expected: unique
+flows:
+  - id: webhooks-to-ledger
+    from: webhook_ingestor.outputs.payments
+    to: ledger_entry.inputs.payments

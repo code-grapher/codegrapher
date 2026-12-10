@@ -1,0 +1,9 @@
+{
+  "id": "09-undocumented-assumption",
+  "class": "class_9_undocumented_consumer_assumption",
+  "title": "Undocumented consumer assumption without producer guarantee",
+  "expectedOutcome": "warning",
+  "expectedSeverity": "warning_undeclared_assumption",
+  "expectedDimensions": ["uniqueness"],
+  "isNegativeControl": false
+}

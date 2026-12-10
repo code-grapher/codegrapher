@@ -1,0 +1,27 @@
+spec: openflange.org/flow/v0.1
+id: daily-settlement-completeness
+mode: proposed
+baseline: ./baseline.flow.yaml
+systems:
+  settlement_window:
+    kind: pipe
+    pipe: ./pipes/settlement-window
+    outputs:
+      batches:
+        kind: records
+        guarantees:
+          completeness:
+            completeSnapshot: false
+  payout_disburser:
+    kind: pipe
+    pipe: ./pipes/payout-disburser
+    inputs:
+      batches:
+        kind: records
+        expectations:
+          completeness:
+            completeSnapshot: true
+flows:
+  - id: batches-to-disburser
+    from: settlement_window.outputs.batches
+    to: payout_disburser.inputs.batches
