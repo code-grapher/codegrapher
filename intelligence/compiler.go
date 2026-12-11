@@ -1591,6 +1591,17 @@ func (c *Compiler) fileContentHashWithMap(relPath string, storeHashes map[string
 }
 
 func (c *Compiler) fileContentHashAndStale(relPath string, storeHashes map[string]string) (string, bool) {
+	return c.fileContentHashAndStaleCaptured(relPath, storeHashes, nil)
+}
+
+// capturedDisk is a file read the caller already made; it stands in for the
+// disk read so a hash describes the bytes a verdict was computed from.
+type capturedDisk struct {
+	data []byte
+	err  error
+}
+
+func (c *Compiler) fileContentHashAndStaleCaptured(relPath string, storeHashes map[string]string, captured *capturedDisk) (string, bool) {
 	if c.hashResolver != nil {
 		if h := c.hashResolver(relPath); h != "" {
 			return h, false
@@ -1614,8 +1625,14 @@ func (c *Compiler) fileContentHashAndStale(relPath string, storeHashes map[strin
 	var diskHash string
 	diskMissing := false
 	if c.projectRoot != "" && relPath != "" {
-		p := filepath.Join(c.projectRoot, filepath.FromSlash(relPath))
-		if data, err := os.ReadFile(p); err == nil {
+		var data []byte
+		var err error
+		if captured != nil {
+			data, err = captured.data, captured.err
+		} else {
+			data, err = os.ReadFile(filepath.Join(c.projectRoot, filepath.FromSlash(relPath)))
+		}
+		if err == nil {
 			sum := sha256.Sum256(data)
 			diskHash = hex.EncodeToString(sum[:])
 		} else if os.IsNotExist(err) {
@@ -1637,12 +1654,18 @@ func (c *Compiler) fileContentHashAndStale(relPath string, storeHashes map[strin
 }
 
 func (c *Compiler) resolveDependencyHashes(files map[string]struct{}) (map[string]string, []string, bool) {
+	return c.resolveDependencyHashesCaptured(files, nil)
+}
+
+// resolveDependencyHashesCaptured is resolveDependencyHashes with the disk
+// component of some files taken from reads the caller already made.
+func (c *Compiler) resolveDependencyHashesCaptured(files map[string]struct{}, captured map[string]*capturedDisk) (map[string]string, []string, bool) {
 	list := sortedKeys(files)
 	hashes := make(map[string]string, len(list))
 	storeHashes := c.loadStoreFileHashes()
 	stale := false
 	for _, fp := range list {
-		h, fileStale := c.fileContentHashAndStale(fp, storeHashes)
+		h, fileStale := c.fileContentHashAndStaleCaptured(fp, storeHashes, captured[fp])
 		hashes[fp] = h
 		if fileStale {
 			stale = true

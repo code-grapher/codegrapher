@@ -815,10 +815,12 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	sortNodeRefs(unverifiedSymbols)
 	affectedFiles := sortedKeys(affectedFileSet)
 
-	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
-	// The report's dependency hash describes the bytes this verdict was computed
-	// from, never a second read of the file.
-	depHashes[defaultReviewPacketReportPath] = reportBytesHash(reportData, reportErr)
+	// The report's dependency hash and staleness describe the bytes this
+	// verdict was computed from, never a second read of the file; the format
+	// (disk/store suffix, IndexStale) is main's.
+	depHashes, depList, indexStale := c.resolveDependencyHashesCaptured(depFiles, map[string]*capturedDisk{
+		defaultReviewPacketReportPath: {data: reportData, err: reportErr},
+	})
 	if indexStale {
 		coverageBoundaries = appendUniqueString(coverageBoundaries, "Disk content differs from CodeGraph index for one or more dependency files; run `codegrapher sync` before relying on static graph edges.")
 	}
@@ -908,18 +910,6 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	return pkt, nil
 }
 
-// reportBytesHash hashes the captured report bytes the way a disk read would.
-func reportBytesHash(data []byte, readErr error) string {
-	switch {
-	case readErr == nil:
-		sum := sha256.Sum256(data)
-		return hex.EncodeToString(sum[:])
-	case os.IsNotExist(readErr):
-		return "missing"
-	}
-	return ""
-}
-
 // readRehearseReport reads latest.json exactly once per request; dispatch,
 // cache choice and evaluation all use these bytes.
 func readRehearseReport(projectRoot string) ([]byte, error) {
@@ -939,6 +929,9 @@ func readRehearseReport(projectRoot string) ([]byte, error) {
 func reportBytesFormalAware(data []byte, readErr error) bool {
 	if readErr != nil || !json.Valid(data) {
 		return false
+	}
+	if reportHasDuplicateKeys(data) {
+		return true
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -997,6 +990,70 @@ func reportBytesFormalAware(data []byte, readErr error) bool {
 		}
 	}
 	return false
+}
+
+// reportHasDuplicateKeys reports whether the report object or any scenario row
+// repeats a key, compared case-insensitively as Go's struct decoder does (the
+// last spelling silently wins there, which can erase a model marker). Only the
+// report object and its rows are checked; nested values are skipped.
+func reportHasDuplicateKeys(data []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	dup := false
+	// The input is valid JSON (checked by the caller), so token errors cannot
+	// occur; any that did would simply end the walk.
+	next := func() json.Token {
+		t, _ := dec.Token()
+		return t
+	}
+	// skip consumes the rest of a value whose first token t is already read.
+	var skip func(t json.Token)
+	skip = func(t json.Token) {
+		d, ok := t.(json.Delim)
+		if !ok {
+			return
+		}
+		for dec.More() {
+			if d == '{' {
+				next() // key
+			}
+			skip(next())
+		}
+		next() // closing delimiter
+	}
+	// object walks one object whose '{' is read; onValue consumes each value.
+	object := func(onValue func(key string, first json.Token)) {
+		seen := map[string]bool{}
+		for dec.More() {
+			key, _ := next().(string)
+			lk := strings.ToLower(key)
+			if seen[lk] {
+				dup = true
+			}
+			seen[lk] = true
+			onValue(key, next())
+		}
+		next() // closing }
+	}
+	if next() != json.Delim('{') {
+		return false
+	}
+	object(func(key string, v json.Token) {
+		if !strings.EqualFold(key, "scenarios") || v != json.Delim('[') {
+			skip(v)
+			return
+		}
+		for dec.More() {
+			rt := next()
+			if rt != json.Delim('{') {
+				skip(rt)
+				continue
+			}
+			object(func(_ string, first json.Token) { skip(first) })
+		}
+		next() // closing ]
+	})
+	return dup
 }
 
 // evaluateRehearseStatusEntry is the single entry point used by GetReviewPacket.
@@ -1591,7 +1648,13 @@ func evaluateRehearseStatus(
 	} else {
 		summary.ReportPath = defaultReviewPacketReportPath
 		var rep rehearseFormalReport
-		if uerr := json.Unmarshal(data, &rep); uerr != nil {
+		if reportHasDuplicateKeys(data) {
+			// Deliberate difference from origin/main for hand-edited reports:
+			// Go's decoder keeps the last of repeated (case-insensitive) keys,
+			// which can erase a model marker, so such a report fails closed.
+			summary.OverallStatus = "inconclusive"
+			staleness = append(staleness, "duplicate_report_keys (a key repeats in the report or a scenario row)")
+		} else if uerr := json.Unmarshal(data, &rep); uerr != nil {
 			summary.OverallStatus = "inconclusive"
 			staleness = append(staleness, fmt.Sprintf("invalid_report_json (%v)", uerr))
 		} else {

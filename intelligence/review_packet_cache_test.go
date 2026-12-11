@@ -1,10 +1,13 @@
 package intelligence_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/specscore/codegrapher/indexer"
@@ -149,5 +152,50 @@ func TestReviewPacketCacheHashesCapturedReportBytes(t *testing.T) {
 	}
 	if second.Rehearse.OverallStatus != "failing" {
 		t.Fatalf("a verdict computed from the pass bytes was bound to the fail report: %s", second.Rehearse.OverallStatus)
+	}
+}
+
+// An ordinary report that changed on disk after indexing keeps main's
+// dependency format: disk:<sha of the captured bytes>|store:<indexed hash>, with
+// IndexStale set.
+func TestReviewPacketReportDependencyKeepsStoreSuffix(t *testing.T) {
+	t.Setenv("WB_CCI_DIR", t.TempDir())
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	initGitRepo(t, root)
+	writeRepoFile(t, root, "go.mod", "module example.com/d\n\ngo 1.24\n")
+	writeRepoFile(t, root, "a.go", "package d\n\nfunc A() int { return 1 }\n")
+	runGitCmd(t, root, "add", ".")
+	runGitCmd(t, root, "commit", "-q", "-m", "base")
+	baseSHA := runGitCmd(t, root, "rev-parse", "HEAD")
+	writeRepoFile(t, root, "a.go", "package d\n\nfunc A() int { return 2 }\n")
+	writeRepoFile(t, root, "spec/features/d/_tests/s.md", "# s\nexercises a.go\n")
+	runGitCmd(t, root, "add", ".")
+	runGitCmd(t, root, "commit", "-q", "-m", "head")
+	head := runGitCmd(t, root, "rev-parse", "HEAD")
+	report := func(status string) string {
+		b, _ := json.Marshal(map[string]any{"git_sha": head, "git_dirty": false, "scenarios": []any{
+			map[string]any{"file": "spec/features/d/_tests/s.md", "status": status}}})
+		return string(b)
+	}
+	writeRepoFile(t, root, ".specscore/rehearse/latest.json", report("pass"))
+	idx, _, err := indexer.Init(root, indexer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = idx.Close() })
+	failing := report("fail")
+	writeRepoFile(t, root, ".specscore/rehearse/latest.json", failing)
+	sum := sha256.Sum256([]byte(failing))
+	pkt, err := intelligence.NewMultiStoreCompiler(idx.Stores(), intelligence.WithProjectRoot(root)).
+		GetReviewPacket(baseSHA, head, intelligence.ReviewPacketOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := pkt.Node.DependencyHashes[".specscore/rehearse/latest.json"]
+	if want := "disk:" + hex.EncodeToString(sum[:]) + "|store:"; !strings.HasPrefix(got, want) || !pkt.Node.IndexStale {
+		t.Fatalf("dependency %q (IndexStale=%v), want prefix %q", got, pkt.Node.IndexStale, want)
 	}
 }

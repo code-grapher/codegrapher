@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -60,6 +61,11 @@ func TestReportIsFormalAware(t *testing.T) {
 		"mixed-case Model_Evidence": {`{"scenarios":[{"file":"a.md","status":"pass","Model_Evidence":{"p":1}}]}`, true},
 		"case-only duplicate keys":  {`{"scenarios":[{"file":"a.md","status":"pass","formal":"","Formal":""}]}`, true},
 		"upper-case SCENARIOS":      {`{"SCENARIOS":[{"file":"a.md","status":"pass","formal":"model"}]}`, true},
+		"exact duplicate formal":    {`{"scenarios":[{"file":"a.md","status":"pass","formal":"model","formal":""}]}`, true},
+		"report-level duplicate":    {`{"git_sha":"a","GIT_SHA":"b","scenarios":[]}`, true},
+		"duplicate after nesting":   {`{"scenarios":[{"file":"a.md","n":{"x":[1,{"y":2}]},"status":"pass","Status":"fail"}]}`, true},
+		"nested duplicate ignored":  {`{"scenarios":[{"file":"a.md","status":"pass","n":{"x":1,"X":2}}],"other":{"k":1,"K":2}}`, false},
+		"non-object rows":           {`{"scenarios":[1,[2,{"a":1,"A":2}],"s",{"file":"a.md"}]}`, false},
 		"empty formal":              {`{"scenarios":[{"file":"a.md","status":"pass","formal":""}]}`, false},
 		"top-level array":           {`[]`, false},
 		"trailing garbage":          {`{"scenarios":[]} x`, false},
@@ -230,5 +236,81 @@ func TestLegacyDiagnosticsMatchMain(t *testing.T) {
 	want := "invalid_report_json (" + uerr.Error() + ")"
 	if len(sum.StalenessReasons) == 0 || sum.StalenessReasons[0] != want {
 		t.Fatalf("diagnostic differs from origin/main:\n got %v\nwant %s", sum.StalenessReasons, want)
+	}
+}
+
+// Duplicate keys (compared case-insensitively, as Go's decoder does) in the
+// report or a row fail closed. This deliberately differs from origin/main for
+// hand-edited reports: the decoder keeps the last spelling, which can erase a
+// model marker and turn a model pass into code verification.
+func TestDuplicateKeysNeverFresh(t *testing.T) {
+	const f = "spec/features/billing-core/_tests/plain.md"
+	for name, row := range map[string]string{
+		"model then empty":       `"formal":"model","formal":""`,
+		"model then upper empty": `"formal":"model","FORMAL":""`,
+		"two empty spellings":    `"formal":"","Formal":""`,
+		"class then empty":       `"evidence_class":"model_proved","Evidence_Class":""`,
+	} {
+		root := t.TempDir()
+		touchScenario(t, root, f)
+		body := `{"git_sha":"` + formalHead + `","git_dirty":false,"scenarios":[{"file":"` + f + `","status":"pass",` + row + `}]}`
+		abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+		_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+		_ = os.WriteFile(abs, []byte(body), 0o644)
+		data, err := readRehearseReport(root)
+		sum, _ := evaluateRehearseStatusEntry(root, data, err, formalHead, formalHead, false,
+			formalScenarios(f), nil, []string{"billing-core"}, nil, nil)
+		if sum.OverallStatus == "fresh" || !strings.Contains(strings.Join(sum.StalenessReasons, ","), "duplicate_report_keys") {
+			t.Errorf("%s: want inconclusive duplicate_report_keys, got %+v", name, sum)
+		}
+	}
+}
+
+// The captured-bytes hash helper keeps main's dependency format exactly.
+func TestCapturedDependencyHashMatchesDiskRead(t *testing.T) {
+	root := t.TempDir()
+	rel := "x/report.json"
+	abs := filepath.Join(root, filepath.FromSlash(rel))
+	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+	c := &Compiler{projectRoot: root}
+	sumOf := func(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+	data := []byte(`{"a":1}`)
+	cases := map[string]struct {
+		write bool
+		store string
+	}{
+		"disk only":        {true, ""},
+		"store equal":      {true, sumOf(data)},
+		"store differs":    {true, "oldhash"},
+		"missing no store": {false, ""},
+		"missing store":    {false, "oldhash"},
+	}
+	for name, tc := range cases {
+		_ = os.Remove(abs)
+		if tc.write {
+			_ = os.WriteFile(abs, data, 0o644)
+		}
+		sh := map[string]string{rel: tc.store}
+		wantH, wantS := c.fileContentHashAndStale(rel, sh)
+		var cap *capturedDisk
+		if tc.write {
+			cap = &capturedDisk{data: data}
+		} else {
+			cap = &capturedDisk{err: fs.ErrNotExist}
+		}
+		gotH, gotS := c.fileContentHashAndStaleCaptured(rel, sh, cap)
+		if gotH != wantH || gotS != wantS {
+			t.Errorf("%s: captured (%q,%v) != disk (%q,%v)", name, gotH, gotS, wantH, wantS)
+		}
+	}
+	// Captured bytes win over a later disk change; both store/stale semantics stay.
+	_ = os.WriteFile(abs, []byte("changed"), 0o644)
+	h, stale := c.fileContentHashAndStaleCaptured(rel, map[string]string{rel: "oldhash"}, &capturedDisk{data: data})
+	if h != "disk:"+sumOf(data)+"|store:oldhash" || !stale {
+		t.Errorf("captured bytes not used: %q %v", h, stale)
+	}
+	// An unreadable (non-missing) capture yields no disk component, as on main.
+	if h, _ := c.fileContentHashAndStaleCaptured(rel, map[string]string{rel: "s"}, &capturedDisk{err: os.ErrPermission}); h != "s" {
+		t.Errorf("unreadable capture: %q", h)
 	}
 }
