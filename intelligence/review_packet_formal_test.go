@@ -382,33 +382,38 @@ func verifiedViaPass(sum ReviewRehearseSummary, path string) bool {
 	return false
 }
 
-func TestFormalChangedFileAttributedToItsBranch(t *testing.T) {
+func TestFormalFileWithModelRowGivesNoChangedFileCredit(t *testing.T) {
 	const modelHead, codeHead = "When the model holds", "When the code agrees"
 	model := scen(fPlain, "pass", map[string]any{"case": modelHead, "evidence_class": "model_proved", "formal": "model"})
-	code := scen(fPlain, "pass", map[string]any{"case": codeHead})
-	rows := []any{model, code}
-
-	onlyModel := "Given a thing\n### " + modelHead + "\nchecks pkg/foo.go\n### " + codeHead + "\nunrelated\n"
-	if sum := evalBody(t, onlyModel, rows); sum.OverallStatus != "fresh" || verifiedViaPass(sum, "pkg/foo.go") {
-		t.Fatalf("model-only mention must not verify pkg/foo.go: %+v", sum)
+	bodies := map[string]string{
+		"plain":       "Given pkg/foo.go\n### " + modelHead + "\nmodel\n### " + codeHead + "\ncode\n",
+		"code-branch": "Given\n### " + modelHead + "\nmodel\n### " + codeHead + "\nchecks pkg/foo.go\n",
+		"tilde":       "Given\n~~~\n### " + modelHead + "\n~~~\npkg/foo.go\n### " + codeHead + "\ncode\n",
 	}
-	inCode := "Given a thing\n### " + modelHead + "\nmodel\n### " + codeHead + "\nchecks pkg/foo.go\n"
-	if sum := evalBody(t, inCode, rows); !verifiedViaPass(sum, "pkg/foo.go") {
-		t.Fatalf("code-branch mention must verify: %+v", sum)
+	codeRows := map[string]map[string]any{
+		"unlabeled": {},
+		"labeled":   {"case": codeHead},
 	}
-	inPreamble := "Given pkg/foo.go\n### " + modelHead + "\nmodel\n### " + codeHead + "\ncode\n"
-	if sum := evalBody(t, inPreamble, rows); !verifiedViaPass(sum, "pkg/foo.go") {
-		t.Fatalf("preamble mention must verify via the code case: %+v", sum)
+	for bn, body := range bodies {
+		for rn, extra := range codeRows {
+			code := scen(fPlain, "pass", extra)
+			for _, rows := range [][]any{{model, code}, {code, model}} {
+				sum := evalBody(t, body, rows)
+				if verifiedViaPass(sum, "pkg/foo.go") {
+					t.Fatalf("%s/%s: mixed file credited a changed file: %+v", bn, rn, sum)
+				}
+				for _, ms := range sum.MatchedScenarios {
+					if ms.Note != noChangedFileCreditNote || slices.Contains(ms.MatchedBy, "file:pkg/foo.go") {
+						t.Fatalf("%s/%s: entry lacks note or kept file credit: %+v", bn, rn, ms)
+					}
+				}
+			}
+		}
 	}
-	// Unsplittable labels + a model row in the file: fail closed.
-	unsplit := "pkg/foo.go mentioned, but no When headings at all\n"
-	if sum := evalBody(t, unsplit, rows); verifiedViaPass(sum, "pkg/foo.go") {
-		t.Fatalf("unsplittable mixed file must leave pkg/foo.go unverified: %+v", sum)
-	}
-	// A "### When" inside a code fence is not a branch.
-	fenced := "Given\n```\n### " + modelHead + "\n```\npkg/foo.go\n### " + codeHead + "\ncode\n"
-	if sum := evalBody(t, fenced, rows); !verifiedViaPass(sum, "pkg/foo.go") {
-		t.Fatalf("fenced heading must not split the preamble: %+v", sum)
+	// A file with no model rows keeps whole-body matching.
+	code := scen(fPlain, "pass", nil)
+	if sum := evalBody(t, "mentions pkg/foo.go\n", []any{code}); !verifiedViaPass(sum, "pkg/foo.go") {
+		t.Fatalf("plain file must still verify: %+v", sum)
 	}
 }
 
@@ -421,6 +426,9 @@ func TestFormalSameLabelDisplaysFailingCodeRow(t *testing.T) {
 			ms := sum.MatchedScenarios[0]
 			if sum.OverallStatus != "failing" || ms.ReportedStatus != "fail" || ms.ModelEvidence {
 				t.Fatalf("label %q: displayed row must be the failing code row: %+v", label, sum)
+			}
+			if !slices.Contains(sum.ModelEvidenceFiles, fPlain) {
+				t.Fatalf("label %q: model row dropped from modelEvidenceFiles: %+v", label, sum)
 			}
 		}
 	}

@@ -121,6 +121,8 @@ type RehearseScenarioStatus struct {
 	// Case is the nested "### When" case label; (File, Case) is the identity of
 	// a reported row. Empty for a flat scenario.
 	Case string `json:"case,omitempty"`
+	// Note explains a rule applied to this entry (e.g. no changed-file credit).
+	Note string `json:"note,omitempty"`
 	// ModelEvidence marks a scenario that is evidence about a formal model
 	// (evidence_class model_proved or formal=model). It is listed with its
 	// reported status but never counts as code verification.
@@ -1496,6 +1498,10 @@ func evaluateRehearseStatus(
 			summary.MatchedScenarios = append(summary.MatchedScenarios, item)
 			continue
 		}
+		fileModel := fileHasModelRow(reportRows[sc.File], rowKind)
+		if fileModel {
+			summary.ModelEvidenceFiles = appendUniqueString(summary.ModelEvidenceFiles, sc.File)
+		}
 		for _, cs := range caseOrder {
 			rows := byCase[cs]
 			sr := rows[0]
@@ -1513,7 +1519,10 @@ func evaluateRehearseStatus(
 			}
 			item := base
 			item.Case = cs
-			item.MatchedBy = caseMatchedBy(sc, cs, changedFiles, matchedByMap[sc.File], fileHasModelRow(reportRows[sc.File], rowKind))
+			if fileModel {
+				item.MatchedBy = withoutFileCredit(base.MatchedBy)
+				item.Note = noChangedFileCreditNote
+			}
 			item.ReportedStatus = sr.Status
 			item.EvidenceClass = sr.EvidenceClass
 			item.EvidenceAuthority = sr.EvidenceAuthority
@@ -1563,7 +1572,6 @@ func evaluateRehearseStatus(
 				item.ModelEvidence = true
 				item.Stale = isReportStale
 				item.EffectiveStatus = "model evidence, not code verification"
-				summary.ModelEvidenceFiles = appendUniqueString(summary.ModelEvidenceFiles, sc.File)
 			case kind == evidenceUnknown:
 				item.Stale = true
 				item.EffectiveStatus = "inconclusive (unknown_evidence_class)"
@@ -1691,66 +1699,16 @@ func fileHasModelRow(rows []rehearseScenarioReport, kindOf func(rehearseScenario
 	return false
 }
 
-// suiteBranches splits a nested suite body into the shared preamble (before the
-// first "### When" heading) and one body per branch keyed by the heading text,
-// mirroring specscore's own split (H3 "When" headings, fenced code ignored).
-func suiteBranches(body string) (preamble string, branches map[string]string) {
-	branches = map[string]string{}
-	var cur *strings.Builder
-	var pre strings.Builder
-	curLabel := ""
-	flush := func() {
-		if cur != nil {
-			branches[curLabel] += cur.String()
-		}
-	}
-	fenced := false
-	for _, line := range strings.SplitAfter(body, "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fenced = !fenced
-		}
-		if !fenced && reWhenHeading.MatchString(line) {
-			flush()
-			cur = &strings.Builder{}
-			curLabel = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
-			continue
-		}
-		if cur != nil {
-			cur.WriteString(line)
-		} else {
-			pre.WriteString(line)
-		}
-	}
-	flush()
-	return pre.String(), branches
-}
+// noChangedFileCreditNote is shown on every entry of a scenario file that has
+// any model row: such a file never moves a changed file out of the gaps list.
+const noChangedFileCreditNote = "model case present: no changed-file credit from this file"
 
-var reWhenHeading = regexp.MustCompile(`^###\s+When\b`)
-
-// caseMatchedBy narrows a scenario's matchedBy so a changed-file reference is
-// attributed only to the branch (plus shared preamble) that mentions it. When
-// the case cannot be located and the file mixes in model rows, no changed file
-// is attributed (fail closed: the file stays unverified).
-func caseMatchedBy(sc discoveredScenario, caseLabel string, changed []ChangedFileDiff, all []string, fileHasModel bool) []string {
+// withoutFileCredit drops the "file:" reasons from a matchedBy list.
+func withoutFileCredit(all []string) []string {
 	var out []string
 	for _, r := range all {
 		if !strings.HasPrefix(r, "file:") {
 			out = append(out, r)
-		}
-	}
-	text := sc.Body
-	if caseLabel != "" {
-		pre, branches := suiteBranches(sc.Body)
-		if br, ok := branches[strings.TrimSpace(caseLabel)]; ok {
-			text = pre + br
-		} else if fileHasModel {
-			text = ""
-		}
-	}
-	for _, cf := range changed {
-		if cf.Path != "" && (sc.File == cf.Path || strings.Contains(text, cf.Path)) {
-			out = appendUniqueString(out, "file:"+cf.Path)
 		}
 	}
 	return out
@@ -2167,6 +2125,9 @@ func FormatReviewPacketMarkdown(p *ReviewPacket) string {
 		}
 		fmt.Fprintf(&b, "  - %s: reported=`%s`, effective=`%s` (matchedBy=%s)\n",
 			label, ms.ReportedStatus, ms.EffectiveStatus, strings.Join(ms.MatchedBy, ","))
+		if ms.Note != "" {
+			fmt.Fprintf(&b, "    - %s\n", ms.Note)
+		}
 		if ms.ModelEvidence {
 			b.WriteString("    - model evidence about a formal model; not verification of the code\n")
 		}
