@@ -40,7 +40,7 @@ type HiddenTestFile struct {
 type TaskSpec struct {
 	ID              string           `json:"id"`
 	Repo            string           `json:"repo"`
-	Category        string           `json:"category"` // "graph-dependent" | "graph-neutral"
+	Category        string           `json:"category"` // "graph-dependent" | "graph-neutral" | "unlocalized-cross-package"
 	Description     string           `json:"description"`
 	Prompt          string           `json:"prompt"`
 	BaseCommit      string           `json:"baseCommit"`

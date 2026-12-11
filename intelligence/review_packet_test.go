@@ -483,3 +483,145 @@ concepts:
 		t.Errorf("expected stale rehearse status on dirty tree, got %q", pktDirty.Rehearse.OverallStatus)
 	}
 }
+
+func TestGetReviewPacketPart4SeedExcludesStdlibImportsAndTargetsChangedRepoSymbol(t *testing.T) {
+	t.Setenv("WB_CCI_DIR", t.TempDir())
+	repoDir := t.TempDir()
+	initGitRepo(t, repoDir)
+
+	writeRepoFile(t, repoDir, "go.mod", "module example.com/seedcheck\n\ngo 1.24\n")
+	writeRepoFile(t, repoDir, "README.md", "# Seed Check\n")
+	writeRepoFile(t, repoDir, "pkg/digest/digest.go", `package digest
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"strings"
+)
+
+func unchangedTopHelper(s string) string {
+	return strings.TrimSpace(s)
+}
+
+type Service struct{}
+
+func (s *Service) Process(input string) string {
+	sum := sha256.Sum256([]byte(unchangedTopHelper(input)))
+	return fmt.Sprintf("%x", sum[:4])
+}
+`)
+	writeRepoFile(t, repoDir, "pkg/caller/caller.go", `package caller
+
+import "example.com/seedcheck/pkg/digest"
+
+func Invoke(input string) string {
+	var svc digest.Service
+	return svc.Process(input)
+}
+`)
+	runGitCmd(t, repoDir, "add", ".")
+	runGitCmd(t, repoDir, "commit", "-q", "-m", "base")
+	baseSHA := runGitCmd(t, repoDir, "rev-parse", "HEAD")
+
+	// Modify only (*Service).Process while leaving imports and unchangedTopHelper intact.
+	writeRepoFile(t, repoDir, "pkg/digest/digest.go", `package digest
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"strings"
+)
+
+func unchangedTopHelper(s string) string {
+	return strings.TrimSpace(s)
+}
+
+type Service struct{}
+
+func (s *Service) Process(input string) string {
+	sum := sha256.Sum256([]byte(unchangedTopHelper(input)))
+	return fmt.Sprintf("v2:%x", sum[:4])
+}
+`)
+	runGitCmd(t, repoDir, "add", ".")
+	runGitCmd(t, repoDir, "commit", "-q", "-m", "modify Service.Process")
+	headSHA := runGitCmd(t, repoDir, "rev-parse", "HEAD")
+
+	// Also create a doc-only commit to test <target> fallback.
+	writeRepoFile(t, repoDir, "README.md", "# Seed Check\nUpdated docs.\n")
+	runGitCmd(t, repoDir, "add", "README.md")
+	runGitCmd(t, repoDir, "commit", "-q", "-m", "docs only")
+	docOnlySHA := runGitCmd(t, repoDir, "rev-parse", "HEAD")
+
+	idx, _, err := indexer.Init(repoDir, indexer.Options{})
+	if err != nil {
+		t.Fatalf("indexer.Init: %v", err)
+	}
+	defer func() { _ = idx.Close() }()
+
+	comp := intelligence.NewMultiStoreCompiler(idx.Stores(), intelligence.WithProjectRoot(repoDir))
+	pkt, err := comp.GetReviewPacket(baseSHA, headSHA, intelligence.ReviewPacketOptions{})
+	if err != nil {
+		t.Fatalf("GetReviewPacket: %v", err)
+	}
+
+	var impactCmd string
+	for _, step := range pkt.UnknownsAndGaps.RecommendedNextSteps {
+		for _, bad := range []string{"crypto/sha256", " fmt ", " strings "} {
+			if strings.Contains(step, bad) {
+				t.Fatalf("Part 4 step leaked stdlib import %q: %q", bad, step)
+			}
+		}
+		if strings.HasPrefix(step, "codegrapher intel impact ") {
+			impactCmd = step
+		}
+	}
+	if impactCmd == "" {
+		t.Fatalf("missing codegrapher intel impact recommendation in %v", pkt.UnknownsAndGaps.RecommendedNextSteps)
+	}
+	fields := strings.Fields(impactCmd)
+	if len(fields) < 4 {
+		t.Fatalf("unexpected impact command format: %q", impactCmd)
+	}
+	selectedSeed := fields[3]
+	if selectedSeed != "Service::Process" {
+		t.Fatalf("selected seed = %q, want Service::Process (steps=%v)", selectedSeed, pkt.UnknownsAndGaps.RecommendedNextSteps)
+	}
+	imp, err := comp.GetChangeImpact(selectedSeed, 2)
+	if err != nil {
+		t.Fatalf("GetChangeImpact(%q) failed: %v", selectedSeed, err)
+	}
+	if imp.Target != "Service::Process" || !slices.Contains(imp.AffectedFiles, "pkg/caller/caller.go") {
+		t.Fatalf("GetChangeImpact(%q) did not resolve changed Service::Process + caller: target=%q affectedFiles=%v", selectedSeed, imp.Target, imp.AffectedFiles)
+	}
+
+	// Explicit Target override is preserved.
+	pktExplicit, err := comp.GetReviewPacket(baseSHA, headSHA, intelligence.ReviewPacketOptions{Target: "unchangedTopHelper"})
+	if err != nil {
+		t.Fatalf("GetReviewPacket explicit: %v", err)
+	}
+	foundExplicit := false
+	for _, step := range pktExplicit.UnknownsAndGaps.RecommendedNextSteps {
+		if strings.HasPrefix(step, "codegrapher intel impact unchangedTopHelper ") {
+			foundExplicit = true
+		}
+	}
+	if !foundExplicit {
+		t.Fatalf("explicit target override not reflected in RecommendedNextSteps: %v", pktExplicit.UnknownsAndGaps.RecommendedNextSteps)
+	}
+
+	// Doc-only diff without symbols falls back cleanly to <target>.
+	pktDoc, err := comp.GetReviewPacket(headSHA, docOnlySHA, intelligence.ReviewPacketOptions{})
+	if err != nil {
+		t.Fatalf("GetReviewPacket doc-only: %v", err)
+	}
+	foundFallback := false
+	for _, step := range pktDoc.UnknownsAndGaps.RecommendedNextSteps {
+		if strings.HasPrefix(step, "codegrapher intel impact <target> ") {
+			foundFallback = true
+		}
+	}
+	if !foundFallback {
+		t.Fatalf("doc-only diff expected <target> fallback, got: %v", pktDoc.UnknownsAndGaps.RecommendedNextSteps)
+	}
+}
