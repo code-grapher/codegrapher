@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -252,11 +251,19 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	if c.federation != nil {
 		fedFP = c.federation.Fingerprint()
 	}
-	cacheKey := reviewPacketCacheKey(c.projectRoot, baseSHA, headSHA, currentHEAD, isDirty, fedFP, opts.Depth, opts.Target)
+	// Dispatch: a report with no formal evidence runs origin/main's evaluator and
+	// cache code verbatim (v2 key); a formal-aware report uses file identity, one
+	// model predicate and no cache (its verdict depends on on-disk identity that
+	// no cache key can see).
+	formalAware := reportIsFormalAware(c.projectRoot)
+	var cacheKey string
+	if formalAware {
+		cacheKey = reviewPacketCacheKey(c.projectRoot, baseSHA, headSHA, currentHEAD, isDirty, fedFP, opts.Depth, opts.Target)
+	} else {
+		cacheKey = reviewPacketCacheKeyLegacy(baseSHA, headSHA, isDirty, fedFP, opts.Depth, opts.Target)
+	}
 	obs := c.beginObservation(true)
-	// A report with any model-marked row is never cached: the verdict depends on
-	// on-disk file identity (aliases, symlinks) that the cache key cannot see.
-	skipCache := rehearseReportHasModelRow(c.projectRoot)
+	skipCache := formalAware
 	if !skipCache {
 		if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
 			var pkt ReviewPacket
@@ -759,7 +766,7 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	}
 	depFiles[defaultReviewPacketReportPath] = struct{}{}
 
-	rehearseSummary, rehearseUnapproved := evaluateRehearseStatus(
+	rehearseSummary, rehearseUnapproved := evaluateRehearseStatusEntry(
 		c.projectRoot,
 		headSHA,
 		currentHEAD,
@@ -895,29 +902,61 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	return pkt, nil
 }
 
-// rehearseReportHasModelRow reads the rehearse report and reports whether any
-// row (after inheriting report-level evidence fields) is model-marked.
-func rehearseReportHasModelRow(projectRoot string) bool {
+// formalProbe is the minimal shape reportIsFormalAware needs.
+type formalProbe struct {
+	EvidenceClass     string          `json:"evidence_class"`
+	EvidenceAuthority string          `json:"evidence_authority"`
+	Formal            string          `json:"formal"`
+	ModelEvidence     json.RawMessage `json:"model_evidence"`
+	Scenarios         []struct {
+		EvidenceClass     string          `json:"evidence_class"`
+		EvidenceAuthority string          `json:"evidence_authority"`
+		Formal            string          `json:"formal"`
+		ModelEvidence     json.RawMessage `json:"model_evidence"`
+	} `json:"scenarios"`
+}
+
+func (f formalProbe) marked(class, authority, formal string, rec json.RawMessage) bool {
+	r := strings.TrimSpace(string(rec))
+	return formal != "" || (r != "" && r != "null") || class == modelProvedToken || authority == modelProvedToken
+}
+
+// reportIsFormalAware is the dispatch predicate: true if the report level, or
+// any row, has a non-empty formal field (any value, so a malformed one still
+// lands on the fail-closed path), a model_evidence record, or a class or
+// authority of model_proved. Anything else runs origin/main's code verbatim.
+func reportIsFormalAware(projectRoot string) bool {
 	data, err := os.ReadFile(filepath.Join(projectRoot, filepath.FromSlash(defaultReviewPacketReportPath)))
 	if err != nil {
 		return false
 	}
-	var rep rehearseLatestReport
-	if json.Unmarshal(data, &rep) != nil {
+	var f formalProbe
+	if json.Unmarshal(data, &f) != nil {
 		return false
 	}
-	if isModelMarker(rep.EvidenceClass, rep.EvidenceAuthority, rep.Formal, false) {
+	if f.marked(f.EvidenceClass, f.EvidenceAuthority, f.Formal, f.ModelEvidence) {
 		return true
 	}
-	for _, sr := range rep.Scenarios {
-		if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" && !hasModelEvidenceRecord(sr) {
-			sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal = rep.EvidenceClass, rep.EvidenceAuthority, rep.Formal
-		}
-		if rowIsModel(sr) {
+	for _, r := range f.Scenarios {
+		if f.marked(r.EvidenceClass, r.EvidenceAuthority, r.Formal, r.ModelEvidence) {
 			return true
 		}
 	}
 	return false
+}
+
+// evaluateRehearseStatusEntry is the single entry point used by GetReviewPacket.
+func evaluateRehearseStatusEntry(
+	projectRoot, headSHA, currentHEAD string,
+	worktreeDirty bool,
+	discovered []discoveredScenario,
+	changedFiles []ChangedFileDiff,
+	impactedSlugs, impactedACRefs, impactedFlowIDs []string,
+) (ReviewRehearseSummary, []string) {
+	if reportIsFormalAware(projectRoot) {
+		return evaluateRehearseStatus(projectRoot, headSHA, currentHEAD, worktreeDirty, discovered, changedFiles, impactedSlugs, impactedACRefs, impactedFlowIDs)
+	}
+	return evaluateRehearseStatusLegacy(projectRoot, headSHA, currentHEAD, worktreeDirty, discovered, changedFiles, impactedSlugs, impactedACRefs, impactedFlowIDs)
 }
 
 // resolveRepoRoot is the one root resolution used by the cache key and the
@@ -1337,30 +1376,6 @@ func statInsideRoot(rootReal string, rootErr error, file string) (os.FileInfo, b
 	return info, true
 }
 
-// canonicalRehearsePath is the one canonical form of a scenario path, shared by
-// discovery and report rows: slash form relative to the repository root, with
-// "./" and ".." resolved and a leading repository-root prefix stripped. A path
-// that escapes the repository (or is empty) is not canonicalisable.
-func canonicalRehearsePath(projectRoot, p string) (string, bool) {
-	p = filepath.ToSlash(p)
-	if p == "" {
-		return "", false
-	}
-	if strings.HasPrefix(p, "/") || (len(p) > 1 && p[1] == ':') {
-		root := filepath.ToSlash(filepath.Clean(projectRoot))
-		trimmed := strings.TrimPrefix(path.Clean(p), strings.TrimSuffix(root, "/")+"/")
-		if trimmed == path.Clean(p) {
-			return "", false
-		}
-		p = trimmed
-	}
-	c := path.Clean(p)
-	if c == "." || c == ".." || strings.HasPrefix(c, "../") || strings.HasPrefix(c, "/") {
-		return "", false
-	}
-	return c, true
-}
-
 func discoverRehearseScenarios(projectRoot string) []discoveredScenario {
 	if projectRoot == "" {
 		return nil
@@ -1391,10 +1406,7 @@ func discoverRehearseScenarios(projectRoot string) []discoveredScenario {
 			if rerr != nil {
 				return nil
 			}
-			relSlash, okRel := canonicalRehearsePath(projectRoot, filepath.ToSlash(rel))
-			if !okRel {
-				return nil
-			}
+			relSlash := filepath.ToSlash(rel)
 			if requireTestsParent && !strings.Contains(relSlash, "/_tests/") {
 				return nil
 			}
@@ -1842,7 +1854,7 @@ func classifyEvidenceField(value string, code map[string]bool, unapproved ...str
 	switch {
 	case slices.Contains(unapproved, value):
 		return evidenceUnapproved
-	case value == "model_proved":
+	case isModelMarker(value, "", "", false):
 		return evidenceModel
 	case !code[value]:
 		return evidenceUnknown
@@ -1898,8 +1910,13 @@ func hasModelEvidenceRecord(r rehearseScenarioReport) bool {
 // or a class or authority of model_proved. proposed_unapproved alone is not
 // model. Every classifier goes through it.
 func isModelMarker(class, authority, formal string, record bool) bool {
-	return formal == "model" || record || class == "model_proved" || authority == "model_proved"
+	return formal == modelFormalValue || record || class == modelProvedToken || authority == modelProvedToken
 }
+
+const (
+	modelProvedToken = "model_proved"
+	modelFormalValue = "model"
+)
 
 // rowIsModel applies the model predicate to a report row (report-level fields
 // are already inherited onto rows with none of their own).
@@ -1942,10 +1959,10 @@ func mdCodeSpan(s string) string {
 }
 
 func formalKind(formal string) evidenceKind {
-	switch formal {
-	case "model":
+	switch {
+	case isModelMarker("", "", formal, false):
 		return evidenceModel
-	case "", "conformance":
+	case formal == "" || formal == "conformance":
 		return evidenceCode
 	}
 	return evidenceUnknown

@@ -548,20 +548,6 @@ func TestFormalEquivalentPathSpellingsShareOneBucket(t *testing.T) {
 	}
 }
 
-func TestFormalCanonicalRehearsePath(t *testing.T) {
-	root := "/repo/x"
-	for in, want := range map[string]string{"a/b.md": "a/b.md", "./a/b.md": "a/b.md", "a/../a/b.md": "a/b.md", "/repo/x/a/b.md": "a/b.md"} {
-		if got, ok := canonicalRehearsePath(root, in); !ok || got != want {
-			t.Errorf("canonical(%q)=%q,%v want %q", in, got, ok, want)
-		}
-	}
-	for _, in := range []string{"", ".", "..", "../a.md", "a/../../b.md", "/elsewhere/a.md", "C:/a.md"} {
-		if _, ok := canonicalRehearsePath(root, in); ok {
-			t.Errorf("canonical(%q) must fail", in)
-		}
-	}
-}
-
 func TestFormalModelMarkerFlagAndReportLevelFormal(t *testing.T) {
 	// Explicit marker with unknown authority: the row itself is flagged.
 	sum := evalFormal(t, map[string]any{"scenarios": []any{
