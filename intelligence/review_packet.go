@@ -1504,8 +1504,16 @@ func evaluateRehearseStatus(
 					sr = row
 				}
 			}
+			// The code verdict must show the failing code row whenever one exists.
+			for _, row := range rows {
+				if rowKind(row) == evidenceCode && row.Status == "fail" {
+					sr = row
+					break
+				}
+			}
 			item := base
 			item.Case = cs
+			item.MatchedBy = caseMatchedBy(sc, cs, changedFiles, matchedByMap[sc.File], fileHasModelRow(reportRows[sc.File], rowKind))
 			item.ReportedStatus = sr.Status
 			item.EvidenceClass = sr.EvidenceClass
 			item.EvidenceAuthority = sr.EvidenceAuthority
@@ -1672,6 +1680,101 @@ func rowWorse(a, b rehearseScenarioReport) bool {
 		return worstEvidence(ka, kb) == ka
 	}
 	return a.Status != "pass" && b.Status == "pass"
+}
+
+func fileHasModelRow(rows []rehearseScenarioReport, kindOf func(rehearseScenarioReport) evidenceKind) bool {
+	for _, r := range rows {
+		if kindOf(r) == evidenceModel {
+			return true
+		}
+	}
+	return false
+}
+
+// suiteBranches splits a nested suite body into the shared preamble (before the
+// first "### When" heading) and one body per branch keyed by the heading text,
+// mirroring specscore's own split (H3 "When" headings, fenced code ignored).
+func suiteBranches(body string) (preamble string, branches map[string]string) {
+	branches = map[string]string{}
+	var cur *strings.Builder
+	var pre strings.Builder
+	curLabel := ""
+	flush := func() {
+		if cur != nil {
+			branches[curLabel] += cur.String()
+		}
+	}
+	fenced := false
+	for _, line := range strings.SplitAfter(body, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+			fenced = !fenced
+		}
+		if !fenced && reWhenHeading.MatchString(line) {
+			flush()
+			cur = &strings.Builder{}
+			curLabel = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
+			continue
+		}
+		if cur != nil {
+			cur.WriteString(line)
+		} else {
+			pre.WriteString(line)
+		}
+	}
+	flush()
+	return pre.String(), branches
+}
+
+var reWhenHeading = regexp.MustCompile(`^###\s+When\b`)
+
+// caseMatchedBy narrows a scenario's matchedBy so a changed-file reference is
+// attributed only to the branch (plus shared preamble) that mentions it. When
+// the case cannot be located and the file mixes in model rows, no changed file
+// is attributed (fail closed: the file stays unverified).
+func caseMatchedBy(sc discoveredScenario, caseLabel string, changed []ChangedFileDiff, all []string, fileHasModel bool) []string {
+	var out []string
+	for _, r := range all {
+		if !strings.HasPrefix(r, "file:") {
+			out = append(out, r)
+		}
+	}
+	text := sc.Body
+	if caseLabel != "" {
+		pre, branches := suiteBranches(sc.Body)
+		if br, ok := branches[strings.TrimSpace(caseLabel)]; ok {
+			text = pre + br
+		} else if fileHasModel {
+			text = ""
+		}
+	}
+	for _, cf := range changed {
+		if cf.Path != "" && (sc.File == cf.Path || strings.Contains(text, cf.Path)) {
+			out = appendUniqueString(out, "file:"+cf.Path)
+		}
+	}
+	return out
+}
+
+// mdCodeSpan renders s as a Markdown code span whose fence is longer than any
+// backtick run inside s.
+func mdCodeSpan(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	longest, run := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", longest+1)
+	pad := ""
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		pad = " "
+	}
+	return fence + pad + s + pad + fence
 }
 
 func formalKind(formal string) evidenceKind {
@@ -2058,11 +2161,11 @@ func FormatReviewPacketMarkdown(p *ReviewPacket) string {
 	}
 	fmt.Fprintf(&b, "- **Discovered Scenarios:** %d | **Matched Scenarios:** %d\n", len(p.Rehearse.DiscoveredFiles), len(p.Rehearse.MatchedScenarios))
 	for _, ms := range p.Rehearse.MatchedScenarios {
-		label := ms.File
+		label := "`" + ms.File + "`"
 		if ms.Case != "" {
-			label += " [case: " + ms.Case + "]"
+			label += " [case: " + mdCodeSpan(ms.Case) + "]"
 		}
-		fmt.Fprintf(&b, "  - `%s`: reported=`%s`, effective=`%s` (matchedBy=%s)\n",
+		fmt.Fprintf(&b, "  - %s: reported=`%s`, effective=`%s` (matchedBy=%s)\n",
 			label, ms.ReportedStatus, ms.EffectiveStatus, strings.Join(ms.MatchedBy, ","))
 		if ms.ModelEvidence {
 			b.WriteString("    - model evidence about a formal model; not verification of the code\n")

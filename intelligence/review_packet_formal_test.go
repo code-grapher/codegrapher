@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -349,5 +350,96 @@ func TestFormalNestedCasesAreSeparateRows(t *testing.T) {
 	model2 := scen(fPlain, "pass", map[string]any{"case": "impl agrees", "formal": "model"})
 	if sum := evalFormal(t, map[string]any{"scenarios": []any{dup, model2}}, fPlain); sum.OverallStatus != "inconclusive" {
 		t.Fatalf("same-case model+code duplicates must conflict: %+v", sum)
+	}
+}
+
+func evalBody(t *testing.T, body string, rows []any) ReviewRehearseSummary {
+	t.Helper()
+	root := t.TempDir()
+	raw, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": rows})
+	abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(abs, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	disc := []discoveredScenario{{File: fPlain, Verifies: []string{"billing-core#ac:x"}, Body: body}}
+	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false, disc,
+		[]ChangedFileDiff{{Path: "pkg/foo.go"}}, []string{"billing-core"}, nil, nil)
+	return sum
+}
+
+func verifiedViaPass(sum ReviewRehearseSummary, path string) bool {
+	if sum.OverallStatus != "fresh" {
+		return false
+	}
+	for _, ms := range sum.MatchedScenarios {
+		if ms.EffectiveStatus == "pass" && slices.Contains(ms.MatchedBy, "file:"+path) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestFormalChangedFileAttributedToItsBranch(t *testing.T) {
+	const modelHead, codeHead = "When the model holds", "When the code agrees"
+	model := scen(fPlain, "pass", map[string]any{"case": modelHead, "evidence_class": "model_proved", "formal": "model"})
+	code := scen(fPlain, "pass", map[string]any{"case": codeHead})
+	rows := []any{model, code}
+
+	onlyModel := "Given a thing\n### " + modelHead + "\nchecks pkg/foo.go\n### " + codeHead + "\nunrelated\n"
+	if sum := evalBody(t, onlyModel, rows); sum.OverallStatus != "fresh" || verifiedViaPass(sum, "pkg/foo.go") {
+		t.Fatalf("model-only mention must not verify pkg/foo.go: %+v", sum)
+	}
+	inCode := "Given a thing\n### " + modelHead + "\nmodel\n### " + codeHead + "\nchecks pkg/foo.go\n"
+	if sum := evalBody(t, inCode, rows); !verifiedViaPass(sum, "pkg/foo.go") {
+		t.Fatalf("code-branch mention must verify: %+v", sum)
+	}
+	inPreamble := "Given pkg/foo.go\n### " + modelHead + "\nmodel\n### " + codeHead + "\ncode\n"
+	if sum := evalBody(t, inPreamble, rows); !verifiedViaPass(sum, "pkg/foo.go") {
+		t.Fatalf("preamble mention must verify via the code case: %+v", sum)
+	}
+	// Unsplittable labels + a model row in the file: fail closed.
+	unsplit := "pkg/foo.go mentioned, but no When headings at all\n"
+	if sum := evalBody(t, unsplit, rows); verifiedViaPass(sum, "pkg/foo.go") {
+		t.Fatalf("unsplittable mixed file must leave pkg/foo.go unverified: %+v", sum)
+	}
+	// A "### When" inside a code fence is not a branch.
+	fenced := "Given\n```\n### " + modelHead + "\n```\npkg/foo.go\n### " + codeHead + "\ncode\n"
+	if sum := evalBody(t, fenced, rows); !verifiedViaPass(sum, "pkg/foo.go") {
+		t.Fatalf("fenced heading must not split the preamble: %+v", sum)
+	}
+}
+
+func TestFormalSameLabelDisplaysFailingCodeRow(t *testing.T) {
+	for _, label := range []string{"", "When x"} {
+		model := scen(fPlain, "pass", map[string]any{"case": label, "evidence_class": "model_proved", "formal": "model"})
+		fail := scen(fPlain, "fail", map[string]any{"case": label})
+		for _, rows := range [][]any{{model, fail}, {fail, model}} {
+			sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain)
+			ms := sum.MatchedScenarios[0]
+			if sum.OverallStatus != "failing" || ms.ReportedStatus != "fail" || ms.ModelEvidence {
+				t.Fatalf("label %q: displayed row must be the failing code row: %+v", label, sum)
+			}
+		}
+	}
+}
+
+func TestFormalMarkdownEscapesCaseLabel(t *testing.T) {
+	for _, tc := range []struct{ label, want string }{
+		{"a `b` c", "``a `b` c``"},
+		{"x``y", "```x``y```"},
+		{"`edge`", "`` `edge` ``"},
+		{"line\nbreak", "`line break`"},
+	} {
+		if got := mdCodeSpan(tc.label); got != tc.want {
+			t.Errorf("mdCodeSpan(%q)=%q want %q", tc.label, got, tc.want)
+		}
+	}
+	sum := ReviewRehearseSummary{MatchedScenarios: []RehearseScenarioStatus{{File: fPlain, Case: "a `b` [x](y)", EffectiveStatus: "pass"}}}
+	md := FormatReviewPacketMarkdown(&ReviewPacket{Node: &IntelligenceNode{}, Rehearse: sum})
+	if !strings.Contains(md, "[case: ``a `b` [x](y)``]") {
+		t.Fatalf("label not code-spanned:\n%s", md)
 	}
 }
