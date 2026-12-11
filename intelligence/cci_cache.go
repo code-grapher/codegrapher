@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -16,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/specscore/codegrapher/gitexec"
 	"github.com/specscore/specscore-cli/pkg/cci"
 )
 
@@ -114,7 +114,7 @@ func resolveGitUserEmail(projectRoot string) string {
 	if strings.TrimSpace(projectRoot) == "" {
 		return ""
 	}
-	cmd := exec.Command("git", "-C", projectRoot, "config", "user.email")
+	cmd := gitexec.Command(projectRoot, "config", "user.email")
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -127,12 +127,12 @@ func inspectGitCleanDirty(projectRoot string) (isGitRepo bool, gitDirty bool) {
 	if root == "" {
 		return false, false
 	}
-	check := exec.Command("git", "-C", root, "rev-parse", "--is-inside-work-tree")
+	check := gitexec.Command(root, "rev-parse", "--is-inside-work-tree")
 	out, err := check.Output()
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
 		return false, false
 	}
-	status := exec.Command("git", "-C", root, "status", "--porcelain")
+	status := gitexec.Command(root, "status", "--porcelain")
 	sout, serr := status.Output()
 	if serr != nil {
 		return true, true

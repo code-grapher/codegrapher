@@ -3,9 +3,10 @@ package snapshot
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/specscore/codegrapher/gitexec"
 )
 
 // ---------------------------------------------------------------------------
@@ -423,7 +424,7 @@ func detectRemote(projectRoot string) (org, repo string, isGitHub bool) {
 		return "unknown", fallbackRepo, false
 	}
 
-	out, err := exec.Command("git", "-C", projectRoot, "remote", "get-url", "origin").Output()
+	out, err := gitexec.Command(projectRoot, "remote", "get-url", "origin").Output()
 	if err != nil {
 		return "unknown", fallbackRepo, false
 	}

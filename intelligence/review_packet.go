@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,6 +19,7 @@ import (
 	meaning "github.com/meaninggraph/cli/pkg/meaning"
 	modelspec "github.com/modelspec-org/cli/pkg/modelspec"
 	"github.com/specscore/codegrapher/federation"
+	"github.com/specscore/codegrapher/gitexec"
 	"github.com/specscore/codegrapher/internal/extract"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/openflange"
@@ -1129,11 +1129,11 @@ type rawGitDiff struct {
 }
 
 func resolveGitCommitRef(projectRoot, ref string) (string, error) {
-	cmd := exec.Command("git", "-C", projectRoot, "rev-parse", "--verify", ref+"^{commit}")
+	cmd := gitexec.Command(projectRoot, "rev-parse", "--verify", ref+"^{commit}")
 	out, err := cmd.Output()
 	if err != nil {
 		// Allow empty tree hash directly if passed.
-		cmd2 := exec.Command("git", "-C", projectRoot, "rev-parse", "--verify", ref)
+		cmd2 := gitexec.Command(projectRoot, "rev-parse", "--verify", ref)
 		out2, err2 := cmd2.Output()
 		if err2 != nil {
 			return "", fmt.Errorf("git rev-parse %s: %w", ref, err)
@@ -1144,7 +1144,7 @@ func resolveGitCommitRef(projectRoot, ref string) (string, error) {
 }
 
 func gitDiffNameStatus(projectRoot, baseSHA, headSHA string) ([]rawGitDiff, error) {
-	cmd := exec.Command("git", "-C", projectRoot, "diff", "--name-status", "-M", "-z", baseSHA, headSHA)
+	cmd := gitexec.Command(projectRoot, "diff", "--name-status", "-M", "-z", baseSHA, headSHA)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -1180,7 +1180,7 @@ func parseGitNameStatusZ(data []byte) []rawGitDiff {
 }
 
 func mergeWorkingTreeDiffs(projectRoot string, committed []rawGitDiff) []rawGitDiff {
-	cmd := exec.Command("git", "-C", projectRoot, "status", "--porcelain", "-z")
+	cmd := gitexec.Command(projectRoot, "status", "--porcelain", "-z")
 	out, err := cmd.Output()
 	if err != nil || len(out) == 0 {
 		return committed
@@ -1216,7 +1216,7 @@ func readGitBlob(projectRoot, sha, relPath string) ([]byte, bool) {
 	if projectRoot == "" || sha == "" || relPath == "" {
 		return nil, false
 	}
-	cmd := exec.Command("git", "-C", projectRoot, "show", sha+":"+filepath.ToSlash(relPath))
+	cmd := gitexec.Command(projectRoot, "show", sha+":"+filepath.ToSlash(relPath))
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, false
@@ -2145,11 +2145,11 @@ type lineRange struct {
 
 // gitDiffChangedLineRanges parses unified diff hunk headers into 1-based new-file line ranges per path.
 func gitDiffChangedLineRanges(projectRoot, baseSHA, headSHA string, includeWorkingTree bool) map[string][]lineRange {
-	args := []string{"-C", projectRoot, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", baseSHA}
+	args := []string{"-c", "core.quotePath=false", "diff", "-U0", "--no-color", baseSHA}
 	if !includeWorkingTree {
 		args = append(args, headSHA)
 	}
-	out, err := exec.Command("git", args...).Output()
+	out, err := gitexec.Command(projectRoot, args...).Output()
 	if err != nil || len(out) == 0 {
 		return nil
 	}

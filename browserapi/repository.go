@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/specscore/codegrapher/freshness"
+	"github.com/specscore/codegrapher/gitexec"
 	"github.com/specscore/codegrapher/indexer"
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
@@ -173,7 +173,7 @@ func publicFreshness(status freshness.Status, indexedAt time.Time) Freshness {
 
 func gitMetadata(root string) (remote, branch, head string) {
 	output := func(args ...string) string {
-		data, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
+		data, err := gitexec.Command(root, args...).Output()
 		if err != nil {
 			return ""
 		}

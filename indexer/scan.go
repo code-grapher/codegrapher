@@ -2,13 +2,13 @@ package indexer
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
 
+	"github.com/specscore/codegrapher/gitexec"
 	"github.com/specscore/codegrapher/internal/extract"
 	"github.com/specscore/codegrapher/model"
 )
@@ -314,7 +314,7 @@ func (f *PathFilter) IsIgnored(relPath string) bool {
 		// Unknown paths were created after the snapshot. Ask Git so nested
 		// patterns, info/exclude, global excludes, and tracked-file semantics
 		// exactly match --exclude-standard.
-		return exec.Command("git", "-C", f.root, "check-ignore", "-q", "--", filepath.FromSlash(relPath)).Run() == nil
+		return gitexec.Command(f.root, "check-ignore", "-q", "--", filepath.FromSlash(relPath)).Run() == nil
 	}
 	if f.base.Ignored(relPath, isDir) {
 		return true
@@ -357,7 +357,7 @@ func isIgnoredSyncPath(root, relPath string) bool {
 		return true
 	}
 	if IsGitRepo(root) {
-		return exec.Command("git", "-C", root, "check-ignore", "-q", "--", filepath.FromSlash(relPath)).Run() == nil
+		return gitexec.Command(root, "check-ignore", "-q", "--", filepath.FromSlash(relPath)).Run() == nil
 	}
 	return NewPathFilter(root).IsIgnored(relPath)
 }
@@ -412,7 +412,7 @@ func gitVisibleFiles(rootDir string) []string {
 	if gitRoot != absRoot {
 		// rootDir is nested inside a parent repo. If the parent ignores it,
 		// git ls-files would return nothing — fall back to a walk.
-		if exec.Command("git", "-C", rootDir, "check-ignore", "-q", absRoot).Run() == nil {
+		if gitexec.Command(rootDir, "check-ignore", "-q", absRoot).Run() == nil {
 			return nil
 		}
 	}
@@ -485,7 +485,7 @@ func gitOutput(dir string, args ...string) (string, error) {
 
 // gitOutputRaw preserves leading status columns required by porcelain output.
 func gitOutputRaw(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := gitexec.Command(dir, args...)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err

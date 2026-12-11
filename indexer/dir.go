@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/specscore/codegrapher/gitexec"
 )
 
 // defaultCodeGraphDir is the default per-project data directory name.
@@ -142,7 +144,7 @@ func CreateDirectory(projectRoot string) error {
 // modifying a repository's tracked .gitignore. Git resolves this path correctly
 // for both ordinary checkouts and linked worktrees.
 func ensureDataDirectoryGitExclude(projectRoot string) error {
-	output, err := exec.Command("git", "-C", projectRoot, "rev-parse", "--git-path", "info/exclude").Output()
+	output, err := gitexec.Command(projectRoot, "rev-parse", "--git-path", "info/exclude").Output()
 	if err != nil {
 		// Indexing non-Git directories remains supported.
 		return nil
@@ -185,7 +187,7 @@ func ensureDataDirectoryGitExclude(projectRoot string) error {
 // mask the ignore rules); check-ignore evaluates patterns only.
 func gitIgnoreState(projectRoot string) (ignored, isRepo bool) {
 	probe := filepath.ToSlash(filepath.Join(CodeGraphDirName(), ".ignore-probe"))
-	err := exec.Command("git", "-C", projectRoot, "check-ignore", "-q", "--", probe).Run()
+	err := gitexec.Command(projectRoot, "check-ignore", "-q", "--", probe).Run()
 	if err == nil {
 		return true, true
 	}
@@ -199,7 +201,7 @@ func gitIgnoreState(projectRoot string) (ignored, isRepo bool) {
 // directory's own .gitignore (committing that file is harmless and allowed).
 func trackedDataFiles(projectRoot string) []string {
 	dir := filepath.ToSlash(CodeGraphDirName())
-	out, err := exec.Command("git", "-C", projectRoot, "ls-files", "--", dir).Output()
+	out, err := gitexec.Command(projectRoot, "ls-files", "--", dir).Output()
 	if err != nil {
 		return nil
 	}

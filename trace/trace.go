@@ -6,11 +6,11 @@ package trace
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/specscore/codegrapher/gitexec"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 	"github.com/specscore/specscore-cli/pkg/sourceref"
@@ -384,7 +384,7 @@ func relPath(root, path string) string {
 }
 
 func indexedRevision(root string) string {
-	cmd := exec.Command("git", "-C", root, "rev-parse", "HEAD")
+	cmd := gitexec.Command(root, "rev-parse", "HEAD")
 	output, err := cmd.Output()
 	if err != nil {
 		return ""

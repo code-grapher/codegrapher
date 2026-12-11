@@ -2,10 +2,10 @@ package cli
 
 import (
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/specscore/codegrapher/gitexec"
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/snapshot"
 	"github.com/spf13/cobra"
@@ -107,7 +107,7 @@ func pct(part, whole int) float64 {
 // detectGitRef returns the current branch name, or "HEAD" when it cannot be
 // determined (detached HEAD, non-git directory, or git unavailable).
 func detectGitRef(dir string) string {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	out, err := gitexec.Command(dir, "rev-parse", "--abbrev-ref", "HEAD").Output()
 	branch := strings.TrimSpace(string(out))
 	if err != nil || branch == "" || branch == "HEAD" {
 		return "HEAD"

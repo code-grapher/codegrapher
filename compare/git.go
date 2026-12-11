@@ -9,11 +9,12 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/specscore/codegrapher/gitexec"
 )
 
 const Worktree = "WORKTREE"
@@ -43,7 +44,7 @@ type filePair struct {
 func git(ctx context.Context, root string, limit int, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "--literal-pathspecs", "-C", root}, args...)...)
+	cmd := gitexec.CommandContext(ctx, root, append([]string{"--no-optional-locks", "--literal-pathspecs"}, args...)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err

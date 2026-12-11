@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,6 +17,7 @@ import (
 	meaning "github.com/meaninggraph/cli/pkg/meaning"
 	modelspec "github.com/modelspec-org/cli/pkg/modelspec"
 	"github.com/specscore/codegrapher/federation"
+	"github.com/specscore/codegrapher/gitexec"
 	"github.com/specscore/codegrapher/internal/extract"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/resolve"
@@ -111,7 +111,7 @@ func rel(root, path string) string {
 }
 
 func repoAddress(root string) string {
-	out, err := exec.Command("git", "-C", root, "remote", "get-url", "origin").Output()
+	out, err := gitexec.Command(root, "remote", "get-url", "origin").Output()
 	if err != nil {
 		return ""
 	}

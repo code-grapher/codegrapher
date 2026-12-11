@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -17,6 +16,7 @@ import (
 
 	meaning "github.com/meaninggraph/cli/pkg/meaning"
 	modelspec "github.com/modelspec-org/cli/pkg/modelspec"
+	"github.com/specscore/codegrapher/gitexec"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/openflange"
 	"github.com/specscore/codegrapher/specdoc"
@@ -524,7 +524,7 @@ func gitResolveCommit(dir, rev string) (string, error) {
 	if !strings.EqualFold(rev, "HEAD") && !strings.HasSuffix(rev, "^{commit}") {
 		target = rev + "^{commit}"
 	}
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "--end-of-options", target).Output()
+	out, err := gitexec.Command(dir, "rev-parse", "--verify", "--end-of-options", target).Output()
 	if err != nil {
 		return "", err
 	}
@@ -1592,7 +1592,7 @@ func (r *Registry) RepoIdentityForDir(dir string) (string, string) {
 		return "", ""
 	}
 	head, _ := gitResolveCommit(dir, "HEAD")
-	if out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output(); err == nil {
+	if out, err := gitexec.Command(dir, "remote", "get-url", "origin").Output(); err == nil {
 		if addr := parseGitRemoteIdentity(strings.TrimSpace(string(out))); addr != "" {
 			return addr, head
 		}
