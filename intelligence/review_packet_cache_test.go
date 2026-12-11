@@ -1,6 +1,8 @@
 package intelligence_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -57,7 +59,17 @@ func TestReviewPacketOldCacheEntryNotReused(t *testing.T) {
 		t.Fatal("no review packet cached")
 	}
 
-	// Seed the legacy (v2) key with a poisoned "fresh" packet; the cache holds only it.
+	// Build a genuine legacy v2 entry: the v2 key layout (no current-HEAD
+	// segment), its own neighborhood digest, and a v2-shaped "fresh" payload.
+	digestOf := func(key string) string {
+		sum := sha256.Sum256([]byte(key + "\n")) // this repo has no rehearse scenarios
+		return hex.EncodeToString(sum[:])
+	}
+	if entry.NeighborhoodDigest != digestOf(newKey) {
+		t.Fatalf("digest recipe drifted: %q vs %q", entry.NeighborhoodDigest, digestOf(newKey))
+	}
+	parts := strings.Split(newKey, ":") // review-packet, v4, base, head, cur-X, dirty, fed, depth, target...
+	oldKey := "review-packet:v2:" + strings.Join(append(append([]string{}, parts[2:4]...), parts[5:]...), ":")
 	var pkt map[string]any
 	if err := json.Unmarshal(entry.Payload, &pkt); err != nil {
 		t.Fatal(err)
@@ -65,11 +77,8 @@ func TestReviewPacketOldCacheEntryNotReused(t *testing.T) {
 	pkt["rehearse"] = map[string]any{"overallStatus": "fresh-from-old-binary"}
 	poisoned := *entry
 	poisoned.Payload, _ = json.Marshal(pkt)
-	oldKey := strings.Replace(newKey, "review-packet:v4:", "review-packet:v2:", 1)
 	poisoned.Key = oldKey
-	if newKey == oldKey && !strings.HasPrefix(newKey, "review-packet:v2:") {
-		t.Fatalf("unexpected key %q", newKey)
-	}
+	poisoned.NeighborhoodDigest = digestOf(oldKey)
 	old := intelligence.NewMemoryCache()
 	if err := old.Put(oldKey, &poisoned); err != nil {
 		t.Fatal(err)

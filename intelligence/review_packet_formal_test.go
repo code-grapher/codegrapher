@@ -499,3 +499,58 @@ func TestFormalExplicitModelMarkerWithUnknownAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestFormalEquivalentPathSpellingsShareOneBucket(t *testing.T) {
+	// Model row "./x" and code row "x" for one discovered file: must not be fresh.
+	for _, spellings := range [][2]string{
+		{"./" + fPlain, fPlain},
+		{fPlain, "./" + fPlain},
+		{"spec/features/billing-core/../billing-core/_tests/plain.md", fPlain},
+	} {
+		sum := evalFormal(t, map[string]any{"scenarios": []any{
+			scen(spellings[0], "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"}),
+			scen(spellings[1], "pass", nil),
+		}}, fPlain)
+		if sum.OverallStatus == "fresh" || !slices.Contains(sum.ModelEvidenceFiles, fPlain) {
+			t.Fatalf("%v: spelling bypassed the model-file rule: %+v", spellings, sum)
+		}
+	}
+	// Rows whose path escapes the repository fail closed.
+	sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fPlain, "pass", nil),
+		scen("../outside.md", "pass", nil),
+	}}, fPlain)
+	if sum.OverallStatus == "fresh" || !strings.Contains(strings.Join(sum.StalenessReasons, ","), "report_row_path_unresolvable") {
+		t.Fatalf("escaping row must fail closed: %+v", sum)
+	}
+}
+
+func TestFormalCanonicalRehearsePath(t *testing.T) {
+	root := "/repo/x"
+	for in, want := range map[string]string{"a/b.md": "a/b.md", "./a/b.md": "a/b.md", "a/../a/b.md": "a/b.md", "/repo/x/a/b.md": "a/b.md"} {
+		if got, ok := canonicalRehearsePath(root, in); !ok || got != want {
+			t.Errorf("canonical(%q)=%q,%v want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"", ".", "..", "../a.md", "a/../../b.md", "/elsewhere/a.md", "C:/a.md"} {
+		if _, ok := canonicalRehearsePath(root, in); ok {
+			t.Errorf("canonical(%q) must fail", in)
+		}
+	}
+}
+
+func TestFormalModelMarkerFlagAndReportLevelFormal(t *testing.T) {
+	// Explicit marker with unknown authority: the row itself is flagged.
+	sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fPlain, "pass", map[string]any{"formal": "model", "evidence_authority": "bogus"}),
+	}}, fPlain)
+	if !sum.MatchedScenarios[0].ModelEvidence {
+		t.Fatalf("marker row not flagged: %+v", sum.MatchedScenarios[0])
+	}
+	// Report-level formal=model with unknown authority: inheriting rows' files listed.
+	sum = evalFormal(t, map[string]any{"formal": "model", "evidence_authority": "bogus",
+		"scenarios": []any{scen(fPlain, "pass", nil)}}, fPlain)
+	if !slices.Contains(sum.ModelEvidenceFiles, fPlain) || sum.OverallStatus == "fresh" {
+		t.Fatalf("report-level formal=model not propagated: %+v", sum)
+	}
+}

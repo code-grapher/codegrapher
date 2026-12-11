@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1252,6 +1253,30 @@ func extractModelSpecEntityDigests(data []byte, ok bool) map[string]string {
 	return out
 }
 
+// canonicalRehearsePath is the one canonical form of a scenario path, shared by
+// discovery and report rows: slash form relative to the repository root, with
+// "./" and ".." resolved and a leading repository-root prefix stripped. A path
+// that escapes the repository (or is empty) is not canonicalisable.
+func canonicalRehearsePath(projectRoot, p string) (string, bool) {
+	p = filepath.ToSlash(p)
+	if p == "" {
+		return "", false
+	}
+	if strings.HasPrefix(p, "/") || (len(p) > 1 && p[1] == ':') {
+		root := filepath.ToSlash(filepath.Clean(projectRoot))
+		trimmed := strings.TrimPrefix(path.Clean(p), strings.TrimSuffix(root, "/")+"/")
+		if trimmed == path.Clean(p) {
+			return "", false
+		}
+		p = trimmed
+	}
+	c := path.Clean(p)
+	if c == "." || c == ".." || strings.HasPrefix(c, "../") || strings.HasPrefix(c, "/") {
+		return "", false
+	}
+	return c, true
+}
+
 func discoverRehearseScenarios(projectRoot string) []discoveredScenario {
 	if projectRoot == "" {
 		return nil
@@ -1282,7 +1307,10 @@ func discoverRehearseScenarios(projectRoot string) []discoveredScenario {
 			if rerr != nil {
 				return nil
 			}
-			relSlash := filepath.ToSlash(rel)
+			relSlash, okRel := canonicalRehearsePath(projectRoot, filepath.ToSlash(rel))
+			if !okRel {
+				return nil
+			}
 			if requireTestsParent && !strings.Contains(relSlash, "/_tests/") {
 				return nil
 			}
@@ -1448,9 +1476,19 @@ func evaluateRehearseStatus(
 	}
 
 	reportRows := map[string][]rehearseScenarioReport{}
+	var badRowPaths []string
 	if report != nil {
 		for _, sr := range report.Scenarios {
-			key := filepath.ToSlash(sr.File)
+			// A row with no evidence fields of its own inherits a report-level
+			// model/unknown class so the report can never launder it into code.
+			if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" && (reportKind == evidenceModel || reportKind == evidenceUnknown) {
+				sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal = report.EvidenceClass, report.EvidenceAuthority, report.Formal
+			}
+			key, ok := canonicalRehearsePath(projectRoot, sr.File)
+			if !ok {
+				badRowPaths = append(badRowPaths, sr.File)
+				continue
+			}
 			reportRows[key] = append(reportRows[key], sr)
 		}
 	}
@@ -1524,6 +1562,9 @@ func evaluateRehearseStatus(
 				item.Verifies = sr.Verifies
 			}
 			kind := rowKind(sr)
+			if rowIsModel(sr, rowKind) {
+				item.ModelEvidence = true
+			}
 			hasModelRow, hasCodeRow := false, false
 			for _, row := range rows {
 				if rowIsModel(row, rowKind) {
@@ -1584,6 +1625,12 @@ func evaluateRehearseStatus(
 		} else {
 			codeCount++
 		}
+	}
+	if len(badRowPaths) > 0 {
+		// A report row whose path cannot be resolved inside the repository is
+		// unknown evidence: fail closed.
+		anyMissingScenario = true
+		staleness = append(staleness, fmt.Sprintf("report_row_path_unresolvable (%s)", strings.Join(badRowPaths, ", ")))
 	}
 	if len(summary.ModelEvidenceFiles) > 0 && codeCount == 0 {
 		// Every matched scenario is model-only: no code evidence at all.
