@@ -118,6 +118,9 @@ type RehearseScenarioStatus struct {
 	EvidenceAuthority string   `json:"evidenceAuthority,omitempty"`
 	// Formal is the scenario's reported formal kind ("model" or "conformance"), if any.
 	Formal string `json:"formal,omitempty"`
+	// Case is the nested "### When" case label; (File, Case) is the identity of
+	// a reported row. Empty for a flat scenario.
+	Case string `json:"case,omitempty"`
 	// ModelEvidence marks a scenario that is evidence about a formal model
 	// (evidence_class model_proved or formal=model). It is listed with its
 	// reported status but never counts as code verification.
@@ -184,6 +187,7 @@ type rehearseScenarioReport struct {
 	EvidenceClass     string   `json:"evidence_class,omitempty"`
 	EvidenceAuthority string   `json:"evidence_authority,omitempty"`
 	Formal            string   `json:"formal,omitempty"`
+	Case              string   `json:"case,omitempty"`
 }
 
 type discoveredScenario struct {
@@ -1441,16 +1445,11 @@ func evaluateRehearseStatus(
 		}
 	}
 
-	reportByFile := map[string]rehearseScenarioReport{}
 	reportRows := map[string][]rehearseScenarioReport{}
 	if report != nil {
 		for _, sr := range report.Scenarios {
 			key := filepath.ToSlash(sr.File)
 			reportRows[key] = append(reportRows[key], sr)
-			if prev, dup := reportByFile[key]; dup && !rowWorse(sr, prev) {
-				continue
-			}
-			reportByFile[key] = sr
 		}
 	}
 
@@ -1472,12 +1471,41 @@ func evaluateRehearseStatus(
 	}
 
 	for _, sc := range matched {
-		item := RehearseScenarioStatus{
+		base := RehearseScenarioStatus{
 			File:      sc.File,
 			Verifies:  sc.Verifies,
 			MatchedBy: matchedByMap[sc.File],
 		}
-		if sr, ok := reportByFile[sc.File]; ok {
+		// Row identity is (file, case): one row per nested "### When" case.
+		// Only true duplicates of the same (file, case) are conflicts.
+		var caseOrder []string
+		byCase := map[string][]rehearseScenarioReport{}
+		for _, row := range reportRows[sc.File] {
+			if _, seen := byCase[row.Case]; !seen {
+				caseOrder = append(caseOrder, row.Case)
+			}
+			byCase[row.Case] = append(byCase[row.Case], row)
+		}
+		if len(caseOrder) == 0 {
+			item := base
+			anyMissingScenario = true
+			codeCount++
+			item.ReportedStatus = "missing"
+			item.EffectiveStatus = "unrun"
+			item.Stale = isReportStale
+			summary.MatchedScenarios = append(summary.MatchedScenarios, item)
+			continue
+		}
+		for _, cs := range caseOrder {
+			rows := byCase[cs]
+			sr := rows[0]
+			for _, row := range rows[1:] {
+				if rowWorse(row, sr) {
+					sr = row
+				}
+			}
+			item := base
+			item.Case = cs
 			item.ReportedStatus = sr.Status
 			item.EvidenceClass = sr.EvidenceClass
 			item.EvidenceAuthority = sr.EvidenceAuthority
@@ -1486,8 +1514,6 @@ func evaluateRehearseStatus(
 				item.Verifies = sr.Verifies
 			}
 			kind := rowKind(sr)
-			// Rows are never collapsed: every row of the file is evaluated.
-			rows := reportRows[sc.File]
 			hasModelRow, hasCodeRow := false, false
 			for _, row := range rows {
 				switch rowKind(row) {
@@ -1498,7 +1524,7 @@ func evaluateRehearseStatus(
 				}
 			}
 			if hasModelRow && hasCodeRow {
-				// Conflicting rows for one file: fail closed.
+				// Conflicting duplicate rows for one (file, case): fail closed.
 				anyMissingScenario = true
 			}
 			if !hasModelRow {
@@ -1520,39 +1546,27 @@ func evaluateRehearseStatus(
 					}
 				}
 			}
-			if kind == evidenceUnapproved {
-				anyUnapprovedScenario = true
+			switch {
+			case kind == evidenceUnapproved:
 				item.Stale = true
 				item.EffectiveStatus = "inconclusive (unapproved_ai_evidence)"
-				unapprovedAI = appendUniqueString(unapprovedAI, fmt.Sprintf("Rehearsal scenario %s uses unapproved evidence (class=%q authority=%q)", sc.File, sr.EvidenceClass, sr.EvidenceAuthority))
-			} else if kind == evidenceModel {
+			case kind == evidenceModel:
 				modelCount++
 				item.ModelEvidence = true
 				item.Stale = isReportStale
 				item.EffectiveStatus = "model evidence, not code verification"
-				summary.ModelEvidenceFiles = append(summary.ModelEvidenceFiles, sc.File)
-			} else if kind == evidenceUnknown {
-				anyMissingScenario = true
+				summary.ModelEvidenceFiles = appendUniqueString(summary.ModelEvidenceFiles, sc.File)
+			case kind == evidenceUnknown:
 				item.Stale = true
 				item.EffectiveStatus = "inconclusive (unknown_evidence_class)"
-			} else if isReportStale {
+			case isReportStale:
 				item.Stale = true
 				item.EffectiveStatus = sr.Status + " (stale)"
-			} else {
+			default:
 				item.EffectiveStatus = sr.Status
-				if sr.Status == "fail" {
-					anyFail = true
-				} else if sr.Status != "pass" {
-					anyMissingScenario = true
-				}
 			}
-		} else {
-			anyMissingScenario = true
-			item.ReportedStatus = "missing"
-			item.EffectiveStatus = "unrun"
-			item.Stale = isReportStale
+			summary.MatchedScenarios = append(summary.MatchedScenarios, item)
 		}
-		summary.MatchedScenarios = append(summary.MatchedScenarios, item)
 	}
 	if modelCount > 0 && codeCount == 0 {
 		// Every matched scenario is model-only: no code evidence at all.
@@ -1892,7 +1906,7 @@ func buildRecommendedNextSteps(
 	if len(rehearse.MatchedScenarios) > 0 {
 		var files []string
 		for _, ms := range rehearse.MatchedScenarios {
-			files = append(files, ms.File)
+			files = appendUniqueString(files, ms.File)
 		}
 		steps = append(steps, fmt.Sprintf("specscore rehearse run --compare %s..%s %s", baseRef, headRef, strings.Join(files, " ")))
 	}
@@ -2044,8 +2058,12 @@ func FormatReviewPacketMarkdown(p *ReviewPacket) string {
 	}
 	fmt.Fprintf(&b, "- **Discovered Scenarios:** %d | **Matched Scenarios:** %d\n", len(p.Rehearse.DiscoveredFiles), len(p.Rehearse.MatchedScenarios))
 	for _, ms := range p.Rehearse.MatchedScenarios {
+		label := ms.File
+		if ms.Case != "" {
+			label += " [case: " + ms.Case + "]"
+		}
 		fmt.Fprintf(&b, "  - `%s`: reported=`%s`, effective=`%s` (matchedBy=%s)\n",
-			ms.File, ms.ReportedStatus, ms.EffectiveStatus, strings.Join(ms.MatchedBy, ","))
+			label, ms.ReportedStatus, ms.EffectiveStatus, strings.Join(ms.MatchedBy, ","))
 		if ms.ModelEvidence {
 			b.WriteString("    - model evidence about a formal model; not verification of the code\n")
 		}

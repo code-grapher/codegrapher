@@ -309,3 +309,45 @@ func TestFormalDuplicateModelPassAndCodeFailNeverFresh(t *testing.T) {
 		t.Fatalf("model + code pass rows: %+v", sum)
 	}
 }
+
+func TestFormalNestedCasesAreSeparateRows(t *testing.T) {
+	modelCase := scen(fPlain, "pass", map[string]any{"case": "model holds", "evidence_class": "model_proved", "formal": "model"})
+	codeCase := scen(fPlain, "pass", map[string]any{"case": "impl agrees", "evidence_class": "verification_evidence", "evidence_authority": "deterministically_verified"})
+	codeFail := scen(fPlain, "fail", map[string]any{"case": "impl agrees"})
+
+	// One model case + one code case in the same file, both pass: fresh on the
+	// code case's evidence; the model case is still listed as model evidence.
+	for _, rows := range [][]any{{modelCase, codeCase}, {codeCase, modelCase}} {
+		sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain)
+		if sum.OverallStatus != "fresh" || len(sum.MatchedScenarios) != 2 || len(sum.ModelEvidenceFiles) != 1 {
+			t.Fatalf("want fresh with two rows: %+v", sum)
+		}
+		for _, ms := range sum.MatchedScenarios {
+			if (ms.Case == "model holds") != ms.ModelEvidence || (ms.Case == "impl agrees" && ms.EffectiveStatus != "pass") {
+				t.Fatalf("row misclassified: %+v", ms)
+			}
+		}
+		md := FormatReviewPacketMarkdown(&ReviewPacket{Node: &IntelligenceNode{}, Rehearse: sum})
+		raw, _ := json.Marshal(sum)
+		for _, want := range []string{"model holds", "impl agrees"} {
+			if !strings.Contains(md, want) || !strings.Contains(string(raw), `"case":"`+want+`"`) {
+				t.Fatalf("case %q missing from markdown/JSON:\n%s\n%s", want, md, raw)
+			}
+		}
+	}
+
+	// A failing code case is never hidden behind a model pass, and is listed.
+	for _, rows := range [][]any{{modelCase, codeFail}, {codeFail, modelCase}} {
+		sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain)
+		if sum.OverallStatus != "failing" || len(sum.MatchedScenarios) != 2 {
+			t.Fatalf("want failing with both rows listed: %+v", sum)
+		}
+	}
+
+	// True duplicates of the same (file, case) still conflict.
+	dup := scen(fPlain, "pass", map[string]any{"case": "impl agrees"})
+	model2 := scen(fPlain, "pass", map[string]any{"case": "impl agrees", "formal": "model"})
+	if sum := evalFormal(t, map[string]any{"scenarios": []any{dup, model2}}, fPlain); sum.OverallStatus != "inconclusive" {
+		t.Fatalf("same-case model+code duplicates must conflict: %+v", sum)
+	}
+}
