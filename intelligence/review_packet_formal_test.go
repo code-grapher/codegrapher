@@ -614,13 +614,39 @@ func TestFormalCaseSensitiveDistinctFilesStaySeparate(t *testing.T) {
 	if sum.OverallStatus == "fresh" || sum.MatchedScenarios[0].EffectiveStatus != "unrun" {
 		t.Fatalf("proof.md credited Proof.md: %+v", sum)
 	}
-	// And a model row on proof.md does not taint Proof.md's own code pass.
+	// With both files discovered, the model row on proof.md leaves proof.md
+	// without code credit, but does not taint Proof.md's own code pass. (A model
+	// row on a file that is not discovered fails closed, by design.)
+	raw, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": []any{
+		scen(lower, "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"}),
+		scen(upper, "pass", nil),
+	}})
+	abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+	if err := os.WriteFile(abs, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum, _ = evalFormalDisk(root, formalHead, formalHead, false,
+		[]discoveredScenario{{File: lower, Verifies: []string{"billing-core#ac:x"}}, {File: upper, Verifies: []string{"billing-core#ac:x"}}},
+		nil, []string{"billing-core"}, nil, nil)
+	if sum.OverallStatus != "fresh" || !slices.Equal(sum.ModelEvidenceFiles, []string{lower}) {
+		t.Fatalf("distinct files were merged: %+v", sum)
+	}
+	for _, ms := range sum.MatchedScenarios {
+		if ms.File == lower && (ms.MatchedBy != nil || ms.Note != noChangedFileCreditNote) {
+			t.Fatalf("model file earned credit: %+v", ms)
+		}
+		if ms.File == upper && ms.ModelEvidence {
+			t.Fatalf("model flag leaked to the distinct file: %+v", ms)
+		}
+	}
+	// A model row on a file that is not discovered still fails closed.
 	sum = evalIn(t, root, upper, []any{
 		scen(lower, "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"}),
 		scen(upper, "pass", nil),
 	})
-	if sum.OverallStatus != "fresh" || len(sum.ModelEvidenceFiles) != 0 {
-		t.Fatalf("distinct files were merged: %+v", sum)
+	if sum.OverallStatus != "inconclusive" {
+		t.Fatalf("undiscovered model row must fail closed: %+v", sum)
 	}
 }
 
