@@ -254,12 +254,17 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	}
 	cacheKey := reviewPacketCacheKey(c.projectRoot, baseSHA, headSHA, currentHEAD, isDirty, fedFP, opts.Depth, opts.Target)
 	obs := c.beginObservation(true)
-	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
-		var pkt ReviewPacket
-		if err := json.Unmarshal(cached.Payload, &pkt); err == nil {
-			pkt.Node = cached.Node
-			c.finishObservation(&obs, cacheKey, cached, true)
-			return &pkt, nil
+	// A report with any model-marked row is never cached: the verdict depends on
+	// on-disk file identity (aliases, symlinks) that the cache key cannot see.
+	skipCache := rehearseReportHasModelRow(c.projectRoot)
+	if !skipCache {
+		if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
+			var pkt ReviewPacket
+			if err := json.Unmarshal(cached.Payload, &pkt); err == nil {
+				pkt.Node = cached.Node
+				c.finishObservation(&obs, cacheKey, cached, true)
+				return &pkt, nil
+			}
 		}
 	}
 
@@ -882,7 +887,7 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	finalizeNodeSize(node, pkt)
 	entry := c.buildCachedEntry(cacheKey, "GetReviewPacket", node, pkt)
 	cachedPut := false
-	if !indexStale && !hasUnverifiedPins(pinVerifications) && entry != nil {
+	if !indexStale && !hasUnverifiedPins(pinVerifications) && entry != nil && !skipCache {
 		_ = c.cache.Put(cacheKey, entry)
 		cachedPut = true
 	}
@@ -890,15 +895,47 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	return pkt, nil
 }
 
+// rehearseReportHasModelRow reads the rehearse report and reports whether any
+// row (after inheriting report-level evidence fields) is model-marked.
+func rehearseReportHasModelRow(projectRoot string) bool {
+	data, err := os.ReadFile(filepath.Join(projectRoot, filepath.FromSlash(defaultReviewPacketReportPath)))
+	if err != nil {
+		return false
+	}
+	var rep rehearseLatestReport
+	if json.Unmarshal(data, &rep) != nil {
+		return false
+	}
+	if isModelMarker(rep.EvidenceClass, rep.EvidenceAuthority, rep.Formal, false) {
+		return true
+	}
+	for _, sr := range rep.Scenarios {
+		if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" && !hasModelEvidenceRecord(sr) {
+			sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal = rep.EvidenceClass, rep.EvidenceAuthority, rep.Formal
+		}
+		if rowIsModel(sr) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveRepoRoot is the one root resolution used by the cache key and the
+// report evaluator: absolute, symlinks followed.
+func resolveRepoRoot(projectRoot string) (string, error) {
+	abs, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
 // repoRootID identifies the absolute, symlink-resolved repository root: the
 // report-path validation depends on it, so cached verdicts are per root.
 func repoRootID(projectRoot string) string {
-	root := projectRoot
-	if abs, err := filepath.Abs(root); err == nil {
-		root = abs
-	}
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
-		root = resolved
+	root, err := resolveRepoRoot(projectRoot)
+	if err != nil {
+		root = projectRoot
 	}
 	sum := sha256.Sum256([]byte(root))
 	return hex.EncodeToString(sum[:8])
@@ -912,7 +949,7 @@ func reviewPacketCacheKey(projectRoot, baseSHA, headSHA, currentHEAD string, dir
 	if fedFP == "" {
 		fedFP = "none"
 	}
-	return fmt.Sprintf("review-packet:v4:%s:%s:cur-%s:root-%s:%s:%s:%d:%s", baseSHA, headSHA, currentHEAD, repoRootID(projectRoot), dirtyTag, fedFP, depth, strings.TrimSpace(target))
+	return fmt.Sprintf("review-packet:v5:%s:%s:cur-%s:root-%s:%s:%s:%d:%s", baseSHA, headSHA, currentHEAD, repoRootID(projectRoot), dirtyTag, fedFP, depth, strings.TrimSpace(target))
 }
 
 func (c *Compiler) reviewPacketNeighborhoodDigest(cacheKey string) string {
@@ -1534,13 +1571,7 @@ func evaluateRehearseStatus(
 	var badRowPaths []string
 	var unmatchedModelRows []string
 	// Resolve the root once: absolute, symlinks followed.
-	rootReal, rootErr := func() (string, error) {
-		abs, err := filepath.Abs(projectRoot)
-		if err != nil {
-			return "", err
-		}
-		return filepath.EvalSymlinks(abs)
-	}()
+	rootReal, rootErr := resolveRepoRoot(projectRoot)
 	var discoveredInfos []os.FileInfo
 	for _, sc := range discovered {
 		if info, err := os.Stat(filepath.Join(rootReal, filepath.FromSlash(sc.File))); err == nil {
@@ -1596,15 +1627,7 @@ func evaluateRehearseStatus(
 	anyMissingScenario := false
 	anyUnapprovedScenario := false
 
-	// A scenario with no evidence fields of its own inherits a report-level
-	// model/unknown class so the report can never launder it into code evidence.
-	rowKind := func(sr rehearseScenarioReport) evidenceKind {
-		effClass, effAuth, effFormal := sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal
-		if effClass == "" && effAuth == "" && effFormal == "" && (reportKind == evidenceModel || reportKind == evidenceUnknown) {
-			effClass, effAuth, effFormal = report.EvidenceClass, report.EvidenceAuthority, report.Formal
-		}
-		return classifyEvidence(effClass, effAuth, effFormal)
-	}
+	rowKind := rowKindOf
 
 	for _, sc := range matched {
 		base := RehearseScenarioStatus{
@@ -1621,6 +1644,14 @@ func evaluateRehearseStatus(
 				caseOrder = append(caseOrder, row.Case)
 			}
 			byCase[row.Case] = append(byCase[row.Case], row)
+		}
+		// Groups with no model row keep origin/main's semantics exactly: the last
+		// row wins. Worst-row and conflict logic applies only to groups that
+		// contain a model row.
+		for cs, rows := range byCase {
+			if !fileHasModelRow(rows) {
+				byCase[cs] = rows[len(rows)-1:]
+			}
 		}
 		if len(caseOrder) == 0 {
 			item := base
@@ -1759,6 +1790,8 @@ func evaluateRehearseStatus(
 		}
 	case anyUnapprovedScenario:
 		summary.OverallStatus = "inconclusive"
+	case len(unmatchedModelRows) > 0:
+		summary.OverallStatus = "inconclusive"
 	case len(matched) == 0:
 		staleness = append(staleness, "no_matched_rehearse_scenarios")
 		summary.OverallStatus = "missing"
@@ -1822,6 +1855,9 @@ func classifyEvidenceField(value string, code map[string]bool, unapproved ...str
 // means model. Model evidence is about a formal model, never the
 // implementation; unknown values fail closed.
 func classifyEvidence(evidenceClass, evidenceAuthority, formal string) evidenceKind {
+	if isModelMarker(evidenceClass, evidenceAuthority, formal, false) {
+		return evidenceModel
+	}
 	return worstEvidence(
 		classifyEvidenceField(evidenceClass, codeEvidenceClasses, "ai_inferred"),
 		classifyEvidenceField(evidenceAuthority, codeEvidenceAuthorities, "discovered_candidate", "proposed_unapproved"),
@@ -1835,8 +1871,8 @@ func classifyEvidence(evidenceClass, evidenceAuthority, formal string) evidenceK
 // several rows for one file: the worst classification wins, then the worst
 // status (anything other than pass beats pass). Rows never erase each other.
 func rowWorse(a, b rehearseScenarioReport) bool {
-	ka := classifyEvidence(a.EvidenceClass, a.EvidenceAuthority, a.Formal)
-	kb := classifyEvidence(b.EvidenceClass, b.EvidenceAuthority, b.Formal)
+	ka := rowKindOf(a)
+	kb := rowKindOf(b)
 	if ka != kb {
 		return worstEvidence(ka, kb) == ka
 	}
@@ -1858,14 +1894,26 @@ func hasModelEvidenceRecord(r rehearseScenarioReport) bool {
 	return m != "" && m != "null"
 }
 
-// rowIsModel is true if any raw marker on the row (report-level fields are
-// already inherited onto rows with none of their own) says model: formal=model,
-// a model_evidence record, or a class or authority of model_proved.
-// proposed_unapproved alone is NOT model (ordinary unapproved proposals carry it).
-// It never uses the combined classification.
+// isModelMarker is THE model predicate: formal=model, a model_evidence record,
+// or a class or authority of model_proved. proposed_unapproved alone is not
+// model. Every classifier goes through it.
+func isModelMarker(class, authority, formal string, record bool) bool {
+	return formal == "model" || record || class == "model_proved" || authority == "model_proved"
+}
+
+// rowIsModel applies the model predicate to a report row (report-level fields
+// are already inherited onto rows with none of their own).
 func rowIsModel(r rehearseScenarioReport) bool {
-	return r.Formal == "model" || hasModelEvidenceRecord(r) ||
-		r.EvidenceClass == "model_proved" || r.EvidenceAuthority == "model_proved"
+	return isModelMarker(r.EvidenceClass, r.EvidenceAuthority, r.Formal, hasModelEvidenceRecord(r))
+}
+
+// rowKindOf classifies one row. A model row is always evidenceModel: it never
+// contributes a code pass, a code fail or a missing verdict.
+func rowKindOf(r rehearseScenarioReport) evidenceKind {
+	if rowIsModel(r) {
+		return evidenceModel
+	}
+	return classifyEvidence(r.EvidenceClass, r.EvidenceAuthority, r.Formal)
 }
 
 // noChangedFileCreditNote is shown on every entry of a scenario file that has

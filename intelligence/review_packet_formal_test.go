@@ -205,19 +205,26 @@ func TestFormalDuplicateRowsFailClosed(t *testing.T) {
 	untagged := scen(fPlain, "pass", nil)
 	fail := scen(fPlain, "fail", nil)
 	for name, rows := range map[string][]any{
-		"model then untagged":   {model, untagged},
-		"untagged then model":   {untagged, model},
-		"unknown then untagged": {unknown, untagged},
-		"untagged then unknown": {untagged, unknown},
+		"model then untagged": {model, untagged},
+		"untagged then model": {untagged, model},
 	} {
 		sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain)
 		if sum.OverallStatus != "inconclusive" || sum.MatchedScenarios[0].EffectiveStatus == "pass" {
 			t.Fatalf("%s: duplicate row erased non-code evidence: %+v", name, sum)
 		}
 	}
-	for _, rows := range [][]any{{untagged, fail}, {fail, untagged}} {
-		if sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain); sum.OverallStatus != "failing" {
-			t.Fatalf("pass/fail duplicates must fail: %+v", sum)
+	// Groups with no model row keep origin/main semantics: the last row wins.
+	for name, tc := range map[string]struct {
+		rows []any
+		want string
+	}{
+		"pass then fail":        {[]any{untagged, fail}, "failing"},
+		"fail then pass":        {[]any{fail, untagged}, "fresh"},
+		"unknown then untagged": {[]any{unknown, untagged}, "fresh"},
+		"untagged then unknown": {[]any{untagged, unknown}, "inconclusive"},
+	} {
+		if sum := evalFormal(t, map[string]any{"scenarios": tc.rows}, fPlain); sum.OverallStatus != tc.want {
+			t.Fatalf("%s: last row must win: want %s, got %+v", name, tc.want, sum)
 		}
 	}
 }
@@ -254,7 +261,7 @@ func TestFormalClassifyEvidence(t *testing.T) {
 		{"verification_evidence", "deterministically_verified", "conformance", evidenceCode},
 		{"deterministically_verified", "", "", evidenceUnknown}, // CCI token in the class field
 		{"", "verification_evidence", "", evidenceUnknown},      // class token in the authority field
-		{"model_proved", "bogus", "", evidenceUnknown},
+		{"model_proved", "bogus", "", evidenceModel},
 		{"ai_inferred", "bogus", "", evidenceUnapproved},
 		{"observed_runtime", "runtime_observed", "", evidenceCode},
 		{"ai_inferred", "", "", evidenceUnapproved},
@@ -791,5 +798,55 @@ func TestFormalProposedUnapprovedAloneIsNotModel(t *testing.T) {
 	}}, fPlain)
 	if !slices.Contains(sum.ModelEvidenceFiles, fPlain) || sum.OverallStatus == "fresh" {
 		t.Fatalf("model_evidence record not treated as model: %+v", sum)
+	}
+}
+
+func TestFormalModelRecordFailNeverFailsCodeVerdict(t *testing.T) {
+	root := t.TempDir()
+	touchScenario(t, root, fModel)
+	touchScenario(t, root, fPlain)
+	rows := []any{
+		scen(fModel, "fail", map[string]any{"model_evidence": map[string]any{"provider": "lean"}}),
+		scen(fPlain, "pass", nil),
+	}
+	raw, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": rows})
+	abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+	if err := os.WriteFile(abs, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	disc := []discoveredScenario{{File: fModel, Verifies: []string{"billing-core#ac:x"}}, {File: fPlain, Verifies: []string{"billing-core#ac:x"}}}
+	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false, disc, nil, []string{"billing-core"}, nil, nil)
+	if sum.OverallStatus != "fresh" {
+		t.Fatalf("model_evidence fail must not fail the code verdict: %+v", sum)
+	}
+	if !slices.Contains(sum.ModelEvidenceFiles, fModel) {
+		t.Fatalf("model file not listed: %+v", sum)
+	}
+}
+
+func TestFormalLegacyDuplicateLastRowWins(t *testing.T) {
+	rows := []any{scen(fPlain, "fail", nil), scen(fPlain, "pass", nil)}
+	if sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain); sum.OverallStatus != "fresh" {
+		t.Fatalf("fail then pass must be fresh, as on main: %+v", sum)
+	}
+}
+
+func TestFormalUnmatchedModelRowWithNoMatchedScenarioIsInconclusive(t *testing.T) {
+	root := t.TempDir()
+	touchScenario(t, root, fPlain)
+	// No impacted slug: nothing matches, yet a model row points nowhere.
+	raw, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": []any{
+		scen("gone.md", "pass", map[string]any{"formal": "model"}),
+	}})
+	abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+	if err := os.WriteFile(abs, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false,
+		[]discoveredScenario{{File: fPlain}}, nil, []string{"nothing-matches"}, nil, nil)
+	if sum.OverallStatus != "inconclusive" {
+		t.Fatalf("want inconclusive before the early missing return: %+v", sum)
 	}
 }
