@@ -83,7 +83,9 @@ func ParseClaudeOutput(raw []byte) (ClaudeRunMetrics, error) {
 		}
 		typ, _ := obj["type"].(string)
 		if typ == "assistant" {
-			metrics.ToolCalls += countToolUseBlocks(obj)
+			tc, mc := countToolUseBlocks(obj)
+			metrics.ToolCalls += tc
+			metrics.MCPToolCalls += mc
 			continue
 		}
 		if typ == "result" || (typ == "" && (obj["usage"] != nil || obj["total_cost_usd"] != nil || obj["subtype"] != nil)) {
@@ -100,22 +102,113 @@ func ParseClaudeOutput(raw []byte) (ClaudeRunMetrics, error) {
 	return metrics, nil
 }
 
-func countToolUseBlocks(obj map[string]any) int {
+func countToolUseBlocks(obj map[string]any) (int, int) {
 	msg, _ := obj["message"].(map[string]any)
 	if msg == nil {
-		return 0
+		return 0, 0
 	}
 	content, _ := msg["content"].([]any)
 	count := 0
+	mcpCount := 0
 	for _, item := range content {
 		block, _ := item.(map[string]any)
 		if block != nil {
 			if bt, _ := block["type"].(string); bt == "tool_use" {
 				count++
+				if name, _ := block["name"].(string); strings.HasPrefix(name, "mcp__codegraph") {
+					mcpCount++
+				}
 			}
 		}
 	}
-	return count
+	return count, mcpCount
+}
+
+// ParseAgyOutput parses NDJSON output from `agy --output-format stream-json` or `json`,
+// preserving separated token buckets and counting completed tool and MCP calls.
+func ParseAgyOutput(raw []byte) (ClaudeRunMetrics, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ClaudeRunMetrics{IsError: true}, fmt.Errorf("empty agy output")
+	}
+
+	var metrics ClaudeRunMetrics
+	var sawResult bool
+
+	scanner := bufio.NewScanner(bytes.NewReader(trimmed))
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 || line[0] != '{' {
+			continue
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(line, &obj); err != nil {
+			continue
+		}
+		eventName, _ := obj["event"].(string)
+		switch eventName {
+		case "step_update":
+			su, _ := obj["step_update"].(map[string]any)
+			if su == nil {
+				continue
+			}
+			state, _ := su["state"].(string)
+			stepType, _ := su["step_type"].(string)
+			if state == "DONE" && stepType == "tool" {
+				metrics.ToolCalls++
+				toolName, _ := su["tool_name"].(string)
+				if toolName == "call_mcp_tool" || strings.HasPrefix(toolName, "codegraph_") {
+					metrics.MCPToolCalls++
+				}
+			}
+		case "result":
+			if res, ok := obj["result"].(map[string]any); ok {
+				sawResult = true
+				populateMetricsFromAgyResult(res, &metrics)
+			}
+		default:
+			if eventName == "" && obj["status"] != nil && obj["usage"] != nil {
+				sawResult = true
+				populateMetricsFromAgyResult(obj, &metrics)
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return metrics, err
+	}
+	if !sawResult {
+		return metrics, fmt.Errorf("no result JSON object found in agy output")
+	}
+	return metrics, nil
+}
+
+func populateMetricsFromAgyResult(res map[string]any, m *ClaudeRunMetrics) {
+	status, _ := res["status"].(string)
+	if v, ok := res["response"].(string); ok {
+		m.ResultSummary = v
+	}
+	if v, ok := res["error"].(string); ok && strings.TrimSpace(v) != "" {
+		m.APIError = strings.TrimSpace(v)
+	}
+	if v, ok := res["duration_seconds"].(float64); ok && v > 0 {
+		m.ElapsedMS = int64(v * 1000)
+	}
+	if v, ok := res["num_turns"].(float64); ok {
+		m.NumTurns = int(v)
+	}
+	m.Subtype = status
+	m.IsError = status != "" && status != "SUCCESS"
+	if status == "TIMEOUT" || strings.Contains(strings.ToLower(m.APIError), "timeout") {
+		m.Subtype = "timeout"
+	}
+	if usage, ok := res["usage"].(map[string]any); ok {
+		m.Usage.InputTokens = int64FromMap(usage, "input_tokens")
+		m.Usage.CacheReadInputTokens = int64FromMap(usage, "cache_read_tokens")
+		m.Usage.CacheCreationInputTokens = int64FromMap(usage, "cache_creation_input_tokens")
+		m.Usage.OutputTokens = int64FromMap(usage, "output_tokens")
+		m.Usage.ThinkingTokens = int64FromMap(usage, "thinking_tokens")
+	}
 }
 
 func populateMetricsFromResultMap(obj map[string]any, m *ClaudeRunMetrics) {
@@ -223,8 +316,10 @@ func AggregateArmMetrics(trials []TrialResult, arms []Arm) []ArmAggregate {
 		agg.TotalCacheReadInputTokens += tr.CacheReadInputTokens
 		agg.TotalCacheCreationInputTokens += tr.CacheCreationInputTokens
 		agg.TotalOutputTokens += tr.OutputTokens
+		agg.TotalThinkingTokens += tr.ThinkingTokens
 		agg.TotalCostUSD += tr.TotalCostUSD
 		agg.TotalToolCalls += tr.ToolCalls
+		agg.TotalMCPToolCalls += tr.MCPToolCalls
 		elapsedSum[tr.Arm] += tr.ElapsedMS
 	}
 
@@ -243,6 +338,10 @@ func AggregateArmMetrics(trials []TrialResult, arms []Arm) []ArmAggregate {
 // RunConfig configures RunBenchmark.
 type RunConfig struct {
 	Seed           int64
+	Runner         Runner
+	AgyBin         string
+	Model          string
+	PrintTimeout   string
 	Arms           []Arm
 	Tasks          []TaskSpec
 	Repos          map[string]RepoPin
@@ -258,6 +357,15 @@ type RunConfig struct {
 
 // RunBenchmark executes the full scheduled A/B benchmark (or dry-run verification).
 func RunBenchmark(cfg RunConfig) (*BenchmarkReport, error) {
+	if cfg.Runner == "" {
+		cfg.Runner = RunnerClaude
+	}
+	if cfg.Runner != RunnerClaude && cfg.Runner != RunnerAgy {
+		return nil, fmt.Errorf("unsupported runner %q", cfg.Runner)
+	}
+	if cfg.Runner == RunnerAgy && strings.TrimSpace(cfg.PrintTimeout) == "" {
+		cfg.PrintTimeout = "300s"
+	}
 	if len(cfg.Arms) == 0 {
 		cfg.Arms = AllArms()
 	}
@@ -265,7 +373,7 @@ func RunBenchmark(cfg RunConfig) (*BenchmarkReport, error) {
 		cfg.Tasks = DefaultTasks()
 	}
 	if cfg.MaxBudgetUSD <= 0 {
-		cfg.MaxBudgetUSD = 0.50
+		cfg.MaxBudgetUSD = 1.00
 	}
 
 	taskMap := make(map[string]TaskSpec, len(cfg.Tasks))
@@ -296,6 +404,7 @@ func RunBenchmark(cfg RunConfig) (*BenchmarkReport, error) {
 		task := taskMap[item.TaskID]
 		trialEnv, err := PrepareTrialEnv(PrepareTrialOptions{
 			Sequence:          item.Sequence,
+			Runner:            cfg.Runner,
 			Task:              task,
 			Arm:               item.Arm,
 			Repos:             cfg.Repos,
@@ -310,13 +419,20 @@ func RunBenchmark(cfg RunConfig) (*BenchmarkReport, error) {
 			return nil, fmt.Errorf("prepare trial %d (%s/%s): %w", item.Sequence, item.TaskID, item.Arm, err)
 		}
 
-		cmd := BuildClaudeCommand(cfg.ClaudeBin, trialEnv, task.Prompt, cfg.MaxBudgetUSD)
+		var cmd *exec.Cmd
+		if cfg.Runner == RunnerAgy {
+			cmd = BuildAgyCommand(cfg.AgyBin, cfg.Model, trialEnv, task.Prompt, cfg.PrintTimeout)
+		} else {
+			cmd = BuildClaudeCommandWithModel(cfg.ClaudeBin, cfg.Model, trialEnv, task.Prompt, cfg.MaxBudgetUSD)
+		}
 		tr := TrialResult{
 			Sequence:       item.Sequence,
 			TaskID:         task.ID,
 			Repo:           task.Repo,
 			Category:       task.Category,
 			Arm:            item.Arm,
+			Runner:         cfg.Runner,
+			Model:          cfg.Model,
 			Seed:           cfg.Seed,
 			DryRun:         cfg.DryRun,
 			CommandPreview: append([]string{cmd.Path}, cmd.Args[1:]...),
@@ -343,17 +459,27 @@ func RunBenchmark(cfg RunConfig) (*BenchmarkReport, error) {
 			out, runErr := cmd.CombinedOutput()
 			elapsed := time.Since(start).Milliseconds()
 
-			parsed, perr := ParseClaudeOutput(out)
+			var (
+				parsed ClaudeRunMetrics
+				perr   error
+			)
+			if cfg.Runner == RunnerAgy {
+				parsed, perr = ParseAgyOutput(out)
+			} else {
+				parsed, perr = ParseClaudeOutput(out)
+			}
 			tr.InputTokens = parsed.Usage.InputTokens
 			tr.CacheReadInputTokens = parsed.Usage.CacheReadInputTokens
 			tr.CacheCreationInputTokens = parsed.Usage.CacheCreationInputTokens
 			tr.OutputTokens = parsed.Usage.OutputTokens
+			tr.ThinkingTokens = parsed.Usage.ThinkingTokens
 			tr.TotalCostUSD = parsed.TotalCostUSD
 			tr.ElapsedMS = parsed.ElapsedMS
 			if tr.ElapsedMS <= 0 {
 				tr.ElapsedMS = elapsed
 			}
 			tr.ToolCalls = parsed.ToolCalls
+			tr.MCPToolCalls = parsed.MCPToolCalls
 			tr.BudgetCutOff = parsed.BudgetCutOff
 			tr.APIError = parsed.APIError
 
@@ -395,13 +521,18 @@ func RunBenchmark(cfg RunConfig) (*BenchmarkReport, error) {
 	}
 
 	authNote := "Each trial uses a fresh per-trial HOME and CLAUDE_CONFIG_DIR with only minimal auth files (if present) and --setting-sources \"\" --strict-mcp-config."
-	if cfg.UseHostAuth {
+	if cfg.Runner == RunnerAgy {
+		authNote = "agy runner isolates MCP per-trial via .agents/mcp_config.json (git-excluded) and --settings permission deny rules (baseline-grep denies call_mcp_tool/list_resources/read_resource; all arms disable slash commands and subagents/web/browser tools), while preserving host Antigravity credentials."
+	} else if cfg.UseHostAuth {
 		authNote = "Opt-in --use-host-auth preserved host HOME for macOS Keychain OAuth while enforcing --setting-sources \"\" --strict-mcp-config --no-session-persistence, throwaway benchmarks-excluded WorkDir, and fresh per-trial WB_CCI_DIR / CODEGRAPH_INTELLIGENCE_CACHE_DIR."
 	}
 
 	return &BenchmarkReport{
 		ScopeNotice:    "Pilot Calibration Run — NOT BLK-06 30-day multi-principal proof",
 		GeneratedAtUTC: time.Now().UTC().Format(time.RFC3339),
+		Runner:         cfg.Runner,
+		Model:          cfg.Model,
+		PrintTimeout:   cfg.PrintTimeout,
 		Seed:           cfg.Seed,
 		DryRun:         cfg.DryRun,
 		MaxBudgetUSD:   cfg.MaxBudgetUSD,
