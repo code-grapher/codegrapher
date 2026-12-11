@@ -14,7 +14,7 @@ import (
 // legacyFunctionsSHA256 pins the text of the verbatim copies in
 // review_packet_legacy.go (from origin/main 2b89039d6a643fde23aed066619f5c7d69d1f61d,
 // renamed with a Legacy suffix and gofmt'ed). Change it only by re-copying from main.
-const legacyFunctionsSHA256 = "6c3423e9672027fbe203a526838d373dad78d6af84b57216fc2a0084be0bd916"
+const legacyFunctionsSHA256 = "c8d7adf79bf77a965a32f2e9d2aa14d9d415b5331dd58da5ada67c29713d4ea7"
 
 func TestLegacyFunctionsUnchanged(t *testing.T) {
 	raw, err := os.ReadFile("review_packet_legacy.go")
@@ -22,7 +22,7 @@ func TestLegacyFunctionsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(raw)
-	i := strings.Index(body, "\ntype rehearseLatestReportLegacy struct {")
+	i := strings.Index(body, "\ntype rehearseLatestReport struct {")
 	if i < 0 {
 		t.Fatal("legacy section missing")
 	}
@@ -37,24 +37,32 @@ func TestReportIsFormalAware(t *testing.T) {
 		report string
 		want   bool
 	}{
-		"plain":                 {`{"scenarios":[{"file":"a.md","status":"pass"}]}`, false},
-		"verification evidence": {`{"evidence_class":"verification_evidence","evidence_authority":"deterministically_verified","scenarios":[{"file":"a.md","status":"pass"}]}`, false},
-		"unknown class":         {`{"scenarios":[{"file":"a.md","status":"pass","evidence_class":"quantum_proved"}]}`, false},
-		"case labels":           {`{"scenarios":[{"file":"a.md","status":"pass","case":"x"}]}`, false},
-		"report formal Model":   {`{"formal":"Model","scenarios":[]}`, true},
-		"row formal conf":       {`{"scenarios":[{"file":"a.md","status":"pass","formal":"conformance"}]}`, true},
-		"row formal Model":      {`{"scenarios":[{"file":"a.md","status":"pass","formal":"Model"}]}`, true},
-		"row model_evidence":    {`{"scenarios":[{"file":"a.md","status":"pass","model_evidence":{"provider":"lean"}}]}`, true},
-		"null model_evidence":   {`{"scenarios":[{"file":"a.md","status":"pass","model_evidence":null}]}`, false},
-		"report model_proved":   {`{"evidence_class":"model_proved","scenarios":[]}`, true},
-		"row authority":         {`{"scenarios":[{"file":"a.md","status":"pass","evidence_authority":"model_proved"}]}`, true},
-		"invalid json":          {`{`, false},
-		"report formal bool":    {`{"formal":true,"scenarios":[]}`, true},
-		"row formal number":     {`{"scenarios":[{"file":"a.md","status":"pass","formal":1}]}`, true},
-		"formal null":           {`{"formal":null,"scenarios":[{"file":"a.md","status":"pass","formal":null}]}`, false},
-		"empty formal present":  {`{"scenarios":[{"file":"a.md","status":"pass","formal":""}]}`, true},
-		"typed error elsewhere": {`{"formal":true,"scenarios":[{"file":"a.md","status":"pass","case":1,"evidence_class":"model_proved"}]}`, true},
-		"report model_evidence": {`{"model_evidence":{"p":1},"scenarios":[]}`, true},
+		"plain":                     {`{"scenarios":[{"file":"a.md","status":"pass"}]}`, false},
+		"verification evidence":     {`{"evidence_class":"verification_evidence","evidence_authority":"deterministically_verified","scenarios":[{"file":"a.md","status":"pass"}]}`, false},
+		"unknown class":             {`{"scenarios":[{"file":"a.md","status":"pass","evidence_class":"quantum_proved"}]}`, false},
+		"case labels":               {`{"scenarios":[{"file":"a.md","status":"pass","case":"x"}]}`, false},
+		"report formal Model":       {`{"formal":"Model","scenarios":[]}`, true},
+		"row formal conf":           {`{"scenarios":[{"file":"a.md","status":"pass","formal":"conformance"}]}`, true},
+		"row formal Model":          {`{"scenarios":[{"file":"a.md","status":"pass","formal":"Model"}]}`, true},
+		"row model_evidence":        {`{"scenarios":[{"file":"a.md","status":"pass","model_evidence":{"provider":"lean"}}]}`, true},
+		"null model_evidence":       {`{"scenarios":[{"file":"a.md","status":"pass","model_evidence":null}]}`, false},
+		"report model_proved":       {`{"evidence_class":"model_proved","scenarios":[]}`, true},
+		"row authority":             {`{"scenarios":[{"file":"a.md","status":"pass","evidence_authority":"model_proved"}]}`, true},
+		"invalid json":              {`{`, false},
+		"report formal bool":        {`{"formal":true,"scenarios":[]}`, true},
+		"row formal number":         {`{"scenarios":[{"file":"a.md","status":"pass","formal":1}]}`, true},
+		"formal null":               {`{"formal":null,"scenarios":[{"file":"a.md","status":"pass","formal":null}]}`, false},
+		"typed error elsewhere":     {`{"formal":true,"scenarios":[{"file":"a.md","status":"pass","case":1,"evidence_class":"model_proved"}]}`, true},
+		"report model_evidence":     {`{"model_evidence":{"p":1},"scenarios":[]}`, true},
+		"huge number record":        {`{"model_evidence":{"score":1e1000},"scenarios":[{"file":"a.md","status":"pass"}]}`, true},
+		"huge number elsewhere":     {`{"scenarios":[{"file":"a.md","status":"pass","n":1e1000}]}`, false},
+		"upper-case FORMAL":         {`{"scenarios":[{"file":"a.md","status":"pass","FORMAL":"model"}]}`, true},
+		"mixed-case Model_Evidence": {`{"scenarios":[{"file":"a.md","status":"pass","Model_Evidence":{"p":1}}]}`, true},
+		"case-only duplicate keys":  {`{"scenarios":[{"file":"a.md","status":"pass","formal":"","Formal":""}]}`, true},
+		"upper-case SCENARIOS":      {`{"SCENARIOS":[{"file":"a.md","status":"pass","formal":"model"}]}`, true},
+		"empty formal":              {`{"scenarios":[{"file":"a.md","status":"pass","formal":""}]}`, false},
+		"top-level array":           {`[]`, false},
+		"trailing garbage":          {`{"scenarios":[]} x`, false},
 	}
 	for name, tc := range cases {
 		root := t.TempDir()
@@ -96,6 +104,7 @@ func TestOrdinaryReportsMatchLegacyEvaluator(t *testing.T) {
 		"deleted-file row ignored":                {rows: []any{row("gone.md", "pass", nil), row(s1, "pass", nil), row(s2, "pass", nil)}, want: "fresh"},
 		"dot-slash spelling is a different key":   {rows: []any{row("./"+s1, "pass", nil), row(s2, "pass", nil)}, want: "inconclusive"},
 		"numeric case label (main ignores case)":  {rows: []any{row(s1, "pass", map[string]any{"case": 1}), row(s2, "pass", nil)}, want: "fresh"},
+		"empty formal string (no dispatch)":       {rows: []any{row(s1, "fail", map[string]any{"case": "first", "formal": ""}), row(s1, "pass", map[string]any{"case": "second"}), row(s2, "pass", nil)}, want: "fresh"},
 		"ai_inferred scenario":                    {rows: []any{row(s1, "pass", map[string]any{"evidence_class": "ai_inferred"}), row(s2, "pass", nil)}, want: "inconclusive"},
 		"not-run":                                 {rows: []any{row(s1, "not-run", nil), row(s2, "pass", nil)}, want: "inconclusive"},
 		"verification evidence pair":              {rows: []any{row(s1, "pass", map[string]any{"evidence_class": "verification_evidence", "evidence_authority": "deterministically_verified"}), row(s2, "pass", nil)}, want: "fresh"},
@@ -185,5 +194,41 @@ func TestEntryUsesGivenBytesNotTheDisk(t *testing.T) {
 	sum, _ = evaluateRehearseStatusEntry(root, swapped, nil, formalHead, formalHead, false, disc, nil, []string{"billing-core"}, nil, nil)
 	if sum.OverallStatus == "fresh" {
 		t.Fatalf("model bytes counted as code: %+v", sum)
+	}
+}
+
+// Decode diagnostics on the legacy path are origin/main's, byte for byte: the
+// report structs keep main's type names.
+func TestLegacyDiagnosticsMatchMain(t *testing.T) {
+	const s = "spec/features/billing-core/_tests/s.md"
+	root := t.TempDir()
+	abs := filepath.Join(root, filepath.FromSlash(s))
+	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+	_ = os.WriteFile(abs, []byte("scenario\n"), 0o644)
+	rep := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+	_ = os.MkdirAll(filepath.Dir(rep), 0o755)
+	_ = os.WriteFile(rep, []byte(`{"git_sha":"x","scenarios":[{"file":"s.md","status":1}]}`), 0o644)
+	sum, _ := evalEntryDisk(root, formalHead, formalHead, false, []discoveredScenario{{File: s}}, nil, []string{"billing-core"}, nil, nil)
+	// origin/main's own struct shapes (same names), decoded independently.
+	type rehearseScenarioReport struct {
+		File              string   `json:"file"`
+		Status            string   `json:"status"`
+		Verifies          []string `json:"verifies"`
+		EvidenceClass     string   `json:"evidence_class,omitempty"`
+		EvidenceAuthority string   `json:"evidence_authority,omitempty"`
+	}
+	type rehearseLatestReport struct {
+		GitSHA            string                   `json:"git_sha"`
+		GitDirty          bool                     `json:"git_dirty"`
+		EvidenceClass     string                   `json:"evidence_class,omitempty"`
+		EvidenceAuthority string                   `json:"evidence_authority,omitempty"`
+		StartedAt         string                   `json:"started_at"`
+		Scenarios         []rehearseScenarioReport `json:"scenarios"`
+	}
+	var probe rehearseLatestReport
+	uerr := json.Unmarshal([]byte(`{"git_sha":"x","scenarios":[{"file":"s.md","status":1}]}`), &probe)
+	want := "invalid_report_json (" + uerr.Error() + ")"
+	if len(sum.StalenessReasons) == 0 || sum.StalenessReasons[0] != want {
+		t.Fatalf("diagnostic differs from origin/main:\n got %v\nwant %s", sum.StalenessReasons, want)
 	}
 }

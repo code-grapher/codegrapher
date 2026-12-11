@@ -1,11 +1,13 @@
 package intelligence
 
 // This file holds the review-packet code path for reports that carry no formal
-// (model) evidence. Everything from "type rehearseLatestReportLegacy" down is
+// (model) evidence. Everything from "type rehearseLatestReport" down is
 // copied from origin/main at commit 2b89039d6a643fde23aed066619f5c7d69d1f61d
 // (intelligence/review_packet.go: rehearseLatestReport, rehearseScenarioReport,
 // evaluateRehearseStatus, isUnapprovedEvidence, reviewPacketCacheKey), gofmt'ed,
-// with exactly these changes: every identifier gained a "Legacy" suffix, and
+// with exactly these changes: the functions gained a "Legacy" suffix (the two
+// report structs keep main's names, so decode diagnostics are identical, and the
+// formal path's structs are named rehearseFormal*), and
 // evaluateRehearseStatusLegacy receives the report bytes and read error
 // (reportData, reportErr) instead of calling os.ReadFile itself, so dispatch,
 // cache choice and evaluation all use the one read; the two reportAbs/ReadFile
@@ -25,16 +27,16 @@ import (
 	"strings"
 )
 
-type rehearseLatestReportLegacy struct {
-	GitSHA            string                         `json:"git_sha"`
-	GitDirty          bool                           `json:"git_dirty"`
-	EvidenceClass     string                         `json:"evidence_class,omitempty"`
-	EvidenceAuthority string                         `json:"evidence_authority,omitempty"`
-	StartedAt         string                         `json:"started_at"`
-	Scenarios         []rehearseScenarioReportLegacy `json:"scenarios"`
+type rehearseLatestReport struct {
+	GitSHA            string                   `json:"git_sha"`
+	GitDirty          bool                     `json:"git_dirty"`
+	EvidenceClass     string                   `json:"evidence_class,omitempty"`
+	EvidenceAuthority string                   `json:"evidence_authority,omitempty"`
+	StartedAt         string                   `json:"started_at"`
+	Scenarios         []rehearseScenarioReport `json:"scenarios"`
 }
 
-type rehearseScenarioReportLegacy struct {
+type rehearseScenarioReport struct {
 	File              string   `json:"file"`
 	Status            string   `json:"status"`
 	Verifies          []string `json:"verifies"`
@@ -99,7 +101,7 @@ func evaluateRehearseStatusLegacy(
 	}
 
 	data, err := reportData, reportErr
-	var report *rehearseLatestReportLegacy
+	var report *rehearseLatestReport
 	var staleness []string
 	var unapprovedAI []string
 
@@ -112,7 +114,7 @@ func evaluateRehearseStatusLegacy(
 		}
 	} else {
 		summary.ReportPath = defaultReviewPacketReportPath
-		var rep rehearseLatestReportLegacy
+		var rep rehearseLatestReport
 		if uerr := json.Unmarshal(data, &rep); uerr != nil {
 			summary.OverallStatus = "inconclusive"
 			staleness = append(staleness, fmt.Sprintf("invalid_report_json (%v)", uerr))
@@ -146,7 +148,7 @@ func evaluateRehearseStatusLegacy(
 		}
 	}
 
-	reportByFile := map[string]rehearseScenarioReportLegacy{}
+	reportByFile := map[string]rehearseScenarioReport{}
 	if report != nil {
 		for _, sr := range report.Scenarios {
 			reportByFile[filepath.ToSlash(sr.File)] = sr

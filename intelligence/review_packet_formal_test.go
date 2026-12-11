@@ -859,3 +859,20 @@ func TestFormalMalformedFormalMarkerNeverDroppedByDuplicates(t *testing.T) {
 		t.Fatalf("ordinary duplicates: %+v", sum)
 	}
 }
+
+func TestFormalUnresolvedRowWithMalformedMarkerFailsClosed(t *testing.T) {
+	for _, extra := range []map[string]any{
+		{"formal": "Model"},
+		{"formal": "conformance"},
+		{"model_evidence": map[string]any{"p": 1}},
+		{"evidence_authority": "model_proved"},
+	} {
+		sum := evalFormal(t, map[string]any{"scenarios": []any{
+			scen(fPlain, "pass", nil),
+			scen("gone.md", "pass", extra),
+		}}, fPlain)
+		if sum.OverallStatus == "fresh" {
+			t.Fatalf("%v: unresolved row with a formal marker was ignored: %+v", extra, sum)
+		}
+	}
+}
