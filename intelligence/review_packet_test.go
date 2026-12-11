@@ -443,7 +443,7 @@ concepts:
 	writeLatestReport(map[string]any{
 		"git_sha":        headSHA,
 		"git_dirty":      false,
-		"evidence_class": "verification_evidence",
+		"evidence_class": "deterministically_verified",
 		"started_at":     "2026-12-10T21:06:00Z",
 		"scenarios": []map[string]any{
 			{

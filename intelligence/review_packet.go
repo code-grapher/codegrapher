@@ -116,7 +116,13 @@ type RehearseScenarioStatus struct {
 	EffectiveStatus   string   `json:"effectiveStatus"`
 	EvidenceClass     string   `json:"evidenceClass,omitempty"`
 	EvidenceAuthority string   `json:"evidenceAuthority,omitempty"`
-	Stale             bool     `json:"stale"`
+	// Formal is the scenario's reported formal kind ("model" or "conformance"), if any.
+	Formal string `json:"formal,omitempty"`
+	// ModelEvidence marks a scenario that is evidence about a formal model
+	// (evidence_class model_proved or formal=model). It is listed with its
+	// reported status but never counts as code verification.
+	ModelEvidence bool `json:"modelEvidence,omitempty"`
+	Stale         bool `json:"stale"`
 }
 
 // ReviewRehearseSummary is Part 3 of the DEC-08 review packet: Rehearse scenario
@@ -130,6 +136,9 @@ type ReviewRehearseSummary struct {
 	StalenessReasons []string                 `json:"stalenessReasons,omitempty"`
 	DiscoveredFiles  []string                 `json:"discoveredFiles,omitempty"`
 	MatchedScenarios []RehearseScenarioStatus `json:"matchedScenarios,omitempty"`
+	// ModelEvidenceFiles names matched scenarios that are model evidence, kept
+	// separate from code verification.
+	ModelEvidenceFiles []string `json:"modelEvidenceFiles,omitempty"`
 }
 
 // ReviewGapsSummary is Part 4 of the DEC-08 review packet: explicit unknowns,
@@ -163,6 +172,7 @@ type rehearseLatestReport struct {
 	GitDirty          bool                     `json:"git_dirty"`
 	EvidenceClass     string                   `json:"evidence_class,omitempty"`
 	EvidenceAuthority string                   `json:"evidence_authority,omitempty"`
+	Formal            string                   `json:"formal,omitempty"`
 	StartedAt         string                   `json:"started_at"`
 	Scenarios         []rehearseScenarioReport `json:"scenarios"`
 }
@@ -173,6 +183,7 @@ type rehearseScenarioReport struct {
 	Verifies          []string `json:"verifies"`
 	EvidenceClass     string   `json:"evidence_class,omitempty"`
 	EvidenceAuthority string   `json:"evidence_authority,omitempty"`
+	Formal            string   `json:"formal,omitempty"`
 }
 
 type discoveredScenario struct {
@@ -1381,6 +1392,7 @@ func evaluateRehearseStatus(
 	var report *rehearseLatestReport
 	var staleness []string
 	var unapprovedAI []string
+	reportKind := evidenceCode
 
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1422,6 +1434,10 @@ func evaluateRehearseStatus(
 				unapprovedAI = append(unapprovedAI, msg)
 				staleness = append(staleness, "unapproved_ai_inferred_evidence")
 			}
+			reportKind = classifyEvidence(rep.EvidenceClass, rep.EvidenceAuthority, rep.Formal)
+			if reportKind == evidenceModel || reportKind == evidenceUnknown {
+				staleness = append(staleness, fmt.Sprintf("report_evidence_not_code_verification (class=%q authority=%q formal=%q)", rep.EvidenceClass, rep.EvidenceAuthority, rep.Formal))
+			}
 		}
 	}
 
@@ -1436,6 +1452,8 @@ func evaluateRehearseStatus(
 	anyFail := false
 	anyMissingScenario := false
 	anyUnapprovedScenario := false
+	modelCount := 0
+	codeCount := 0 // matched scenarios that are not model evidence (incl. unrun)
 
 	for _, sc := range matched {
 		item := RehearseScenarioStatus{
@@ -1447,14 +1465,35 @@ func evaluateRehearseStatus(
 			item.ReportedStatus = sr.Status
 			item.EvidenceClass = sr.EvidenceClass
 			item.EvidenceAuthority = sr.EvidenceAuthority
+			item.Formal = sr.Formal
 			if len(item.Verifies) == 0 && len(sr.Verifies) > 0 {
 				item.Verifies = sr.Verifies
 			}
-			if isUnapprovedEvidence(sr.EvidenceClass, sr.EvidenceAuthority) {
+			// A scenario with no evidence fields of its own inherits a report-level
+			// model/unknown class so the report can never launder it into code evidence.
+			effClass, effAuth, effFormal := sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal
+			if effClass == "" && effAuth == "" && effFormal == "" && (reportKind == evidenceModel || reportKind == evidenceUnknown) {
+				effClass, effAuth, effFormal = report.EvidenceClass, report.EvidenceAuthority, report.Formal
+			}
+			kind := classifyEvidence(effClass, effAuth, effFormal)
+			if kind != evidenceModel {
+				codeCount++
+			}
+			if kind == evidenceUnapproved {
 				anyUnapprovedScenario = true
 				item.Stale = true
 				item.EffectiveStatus = "inconclusive (unapproved_ai_evidence)"
 				unapprovedAI = appendUniqueString(unapprovedAI, fmt.Sprintf("Rehearsal scenario %s uses unapproved evidence (class=%q authority=%q)", sc.File, sr.EvidenceClass, sr.EvidenceAuthority))
+			} else if kind == evidenceModel {
+				modelCount++
+				item.ModelEvidence = true
+				item.Stale = isReportStale
+				item.EffectiveStatus = "model evidence, not code verification"
+				summary.ModelEvidenceFiles = append(summary.ModelEvidenceFiles, sc.File)
+			} else if kind == evidenceUnknown {
+				anyMissingScenario = true
+				item.Stale = true
+				item.EffectiveStatus = "inconclusive (unknown_evidence_class)"
 			} else if isReportStale {
 				item.Stale = true
 				item.EffectiveStatus = sr.Status + " (stale)"
@@ -1474,6 +1513,11 @@ func evaluateRehearseStatus(
 		}
 		summary.MatchedScenarios = append(summary.MatchedScenarios, item)
 	}
+	if modelCount > 0 && codeCount == 0 {
+		// Every matched scenario is model-only: no code evidence at all.
+		anyMissingScenario = true
+		staleness = append(staleness, "model_evidence_only_no_code_verification")
+	}
 
 	switch {
 	case report == nil:
@@ -1484,7 +1528,7 @@ func evaluateRehearseStatus(
 		summary.OverallStatus = "failing"
 	case isReportStale:
 		// Distinguish dirty/advanced SHA staleness vs unapproved/missing SHA inconclusiveness.
-		if slices.Contains(staleness, "missing_report_git_sha") || slices.Contains(staleness, "unknown_current_head") || slices.Contains(staleness, "unapproved_ai_inferred_evidence") {
+		if slices.Contains(staleness, "missing_report_git_sha") || slices.Contains(staleness, "unknown_current_head") || slices.Contains(staleness, "unapproved_ai_inferred_evidence") || reportKind == evidenceModel || reportKind == evidenceUnknown {
 			summary.OverallStatus = "inconclusive"
 		} else {
 			summary.OverallStatus = "stale"
@@ -1514,8 +1558,43 @@ func hasUnverifiedPins(pins []federation.PinStatus) bool {
 	return false
 }
 
+type evidenceKind int
+
+const (
+	evidenceCode evidenceKind = iota
+	evidenceUnapproved
+	evidenceModel
+	evidenceUnknown
+)
+
+// codeEvidenceClasses is the closed set of evidence classes that may count as
+// code verification (rehearse-differential evidence-class-taxonomy). The empty
+// class is legacy and counts as ordinary evidence. Any other class, including
+// future ones, is not code verification.
+var codeEvidenceClasses = map[string]bool{
+	"":                           true,
+	"deterministically_verified": true,
+	"empirically_attested":       true,
+	"runtime_observed":           true,
+}
+
+// classifyEvidence decides what a class/authority/formal triple may establish.
+// Model evidence (model_proved or formal=model) is about a formal model, never
+// the implementation; unknown classes fail closed.
+func classifyEvidence(evidenceClass, evidenceAuthority, formal string) evidenceKind {
+	switch {
+	case isUnapprovedEvidence(evidenceClass, evidenceAuthority):
+		return evidenceUnapproved
+	case evidenceClass == "model_proved" || evidenceAuthority == "model_proved" || formal == "model":
+		return evidenceModel
+	case !codeEvidenceClasses[evidenceClass]:
+		return evidenceUnknown
+	}
+	return evidenceCode
+}
+
 func isUnapprovedEvidence(evidenceClass, evidenceAuthority string) bool {
-	if evidenceClass == "ai_inferred" {
+	if evidenceClass == "ai_inferred" || evidenceClass == "discovered_candidate" || evidenceClass == "proposed_unapproved" {
 		return true
 	}
 	return evidenceAuthority == "discovered_candidate" || evidenceAuthority == "proposed_unapproved"
@@ -1879,6 +1958,9 @@ func FormatReviewPacketMarkdown(p *ReviewPacket) string {
 	for _, ms := range p.Rehearse.MatchedScenarios {
 		fmt.Fprintf(&b, "  - `%s`: reported=`%s`, effective=`%s` (matchedBy=%s)\n",
 			ms.File, ms.ReportedStatus, ms.EffectiveStatus, strings.Join(ms.MatchedBy, ","))
+		if ms.ModelEvidence {
+			b.WriteString("    - model evidence about a formal model; not verification of the code\n")
+		}
 	}
 	b.WriteString("\n")
 

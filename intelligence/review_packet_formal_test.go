@@ -1,0 +1,194 @@
+package intelligence
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const formalHead = "abcdef0123456789abcdef0123456789abcdef01"
+
+func formalScenarios(files ...string) []discoveredScenario {
+	out := make([]discoveredScenario, 0, len(files))
+	for _, f := range files {
+		out = append(out, discoveredScenario{File: f, Verifies: []string{"billing-core#ac:compute-charge"}})
+	}
+	return out
+}
+
+// evalFormal writes a latest.json (report map) and evaluates the status for
+// the given discovered scenarios, all matched through the billing-core slug.
+func evalFormal(t *testing.T, report map[string]any, files ...string) ReviewRehearseSummary {
+	t.Helper()
+	root := t.TempDir()
+	if report != nil {
+		report["git_sha"] = formalHead
+		report["git_dirty"] = false
+		raw, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false,
+		formalScenarios(files...), nil, []string{"billing-core"}, nil, nil)
+	return sum
+}
+
+func scen(file, status string, extra map[string]any) map[string]any {
+	m := map[string]any{"file": file, "status": status}
+	for k, v := range extra {
+		m[k] = v
+	}
+	return m
+}
+
+const (
+	fModel = "spec/features/billing-core/_tests/model.md"
+	fConf  = "spec/features/billing-core/_tests/conformance.md"
+	fPlain = "spec/features/billing-core/_tests/plain.md"
+)
+
+func TestFormalOrdinaryPassStillFresh(t *testing.T) {
+	sum := evalFormal(t, map[string]any{"scenarios": []any{scen(fPlain, "pass", nil)}}, fPlain)
+	if sum.OverallStatus != "fresh" || sum.MatchedScenarios[0].EffectiveStatus != "pass" || len(sum.ModelEvidenceFiles) != 0 {
+		t.Fatalf("ordinary pass changed: %+v", sum)
+	}
+	sum = evalFormal(t, map[string]any{"evidence_class": "deterministically_verified",
+		"scenarios": []any{scen(fPlain, "pass", map[string]any{"evidence_class": "runtime_observed"})}}, fPlain)
+	if sum.OverallStatus != "fresh" {
+		t.Fatalf("known code classes must stay fresh: %+v", sum)
+	}
+}
+
+func TestFormalModelProvedPassIsNotCodeVerification(t *testing.T) {
+	sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fModel, "pass", map[string]any{"evidence_class": "model_proved", "evidence_authority": "model_proved", "formal": "model"}),
+	}}, fModel)
+	t.Logf("overall=%s reasons=%v scenario=%+v", sum.OverallStatus, sum.StalenessReasons, sum.MatchedScenarios[0])
+	ms := sum.MatchedScenarios[0]
+	if sum.OverallStatus == "fresh" || ms.EffectiveStatus == "pass" || !ms.ModelEvidence || ms.ReportedStatus != "pass" {
+		t.Fatalf("model_proved pass counted as code verification: %+v", sum)
+	}
+	if sum.OverallStatus != "inconclusive" || len(sum.ModelEvidenceFiles) != 1 {
+		t.Fatalf("want inconclusive + model file listed, got %+v", sum)
+	}
+	if !strings.Contains(strings.Join(sum.StalenessReasons, ","), "model_evidence_only_no_code_verification") {
+		t.Fatalf("missing reason: %v", sum.StalenessReasons)
+	}
+	md := FormatReviewPacketMarkdown(&ReviewPacket{Node: &IntelligenceNode{}, Rehearse: sum})
+	if !strings.Contains(md, "not verification of the code") {
+		t.Fatalf("markdown does not flag model evidence:\n%s", md)
+	}
+}
+
+func TestFormalModelByFormalFieldOnly(t *testing.T) {
+	sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fModel, "pass", map[string]any{"formal": "model"}),
+	}}, fModel)
+	if sum.OverallStatus == "fresh" || !sum.MatchedScenarios[0].ModelEvidence {
+		t.Fatalf("formal=model must be model evidence: %+v", sum)
+	}
+}
+
+func TestFormalMixedModelAndConformance(t *testing.T) {
+	sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fModel, "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"}),
+		scen(fConf, "pass", map[string]any{"evidence_class": "deterministically_verified", "formal": "conformance"}),
+	}}, fModel, fConf)
+	if sum.OverallStatus != "fresh" {
+		t.Fatalf("conformance pass is testing evidence, want fresh: %+v", sum)
+	}
+	for _, ms := range sum.MatchedScenarios {
+		if ms.File == fModel && (ms.EffectiveStatus == "pass" || !ms.ModelEvidence) {
+			t.Fatalf("model scenario must not be pass: %+v", ms)
+		}
+		if ms.File == fConf && (ms.EffectiveStatus != "pass" || ms.ModelEvidence || ms.Formal != "conformance") {
+			t.Fatalf("conformance must count: %+v", ms)
+		}
+	}
+	// Conformance that fails still fails the packet.
+	sum = evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fModel, "pass", map[string]any{"evidence_class": "model_proved"}),
+		scen(fConf, "fail", map[string]any{"formal": "conformance"}),
+	}}, fModel, fConf)
+	if sum.OverallStatus != "failing" {
+		t.Fatalf("want failing: %+v", sum)
+	}
+}
+
+func TestFormalReportLevelModelProvedNeverCodeEvidence(t *testing.T) {
+	// Scenarios carry no class of their own and inherit the report-level one.
+	sum := evalFormal(t, map[string]any{"evidence_class": "model_proved", "evidence_authority": "model_proved",
+		"scenarios": []any{scen(fPlain, "pass", nil)}}, fPlain)
+	if sum.OverallStatus == "fresh" || sum.MatchedScenarios[0].EffectiveStatus == "pass" || !sum.MatchedScenarios[0].ModelEvidence {
+		t.Fatalf("report-level model_proved made the report code evidence: %+v", sum)
+	}
+	// Even a scenario with its own code class cannot make such a report fresh.
+	sum = evalFormal(t, map[string]any{"evidence_class": "model_proved",
+		"scenarios": []any{scen(fPlain, "pass", map[string]any{"evidence_class": "deterministically_verified"})}}, fPlain)
+	if sum.OverallStatus != "inconclusive" {
+		t.Fatalf("want inconclusive: %+v", sum)
+	}
+}
+
+func TestFormalNotRunIsMissingNeverPass(t *testing.T) {
+	sum := evalFormal(t, map[string]any{"scenarios": []any{scen(fPlain, "not-run", nil)}}, fPlain)
+	if sum.OverallStatus != "inconclusive" || sum.MatchedScenarios[0].EffectiveStatus == "pass" {
+		t.Fatalf("not-run must not pass: %+v", sum)
+	}
+}
+
+func TestFormalUnknownClassIsNotCodeVerification(t *testing.T) {
+	sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fPlain, "pass", map[string]any{"evidence_class": "quantum_proved"}),
+	}}, fPlain)
+	ms := sum.MatchedScenarios[0]
+	if sum.OverallStatus != "inconclusive" || ms.EffectiveStatus != "inconclusive (unknown_evidence_class)" {
+		t.Fatalf("unknown class counted: %+v", sum)
+	}
+	// Report-level unknown class.
+	sum = evalFormal(t, map[string]any{"evidence_class": "future_class",
+		"scenarios": []any{scen(fPlain, "pass", nil)}}, fPlain)
+	if sum.OverallStatus != "inconclusive" || sum.MatchedScenarios[0].EffectiveStatus == "pass" {
+		t.Fatalf("report-level unknown class counted: %+v", sum)
+	}
+}
+
+func TestFormalClassifyEvidence(t *testing.T) {
+	for _, c := range []struct {
+		class, auth, formal string
+		want                evidenceKind
+	}{
+		{"", "", "", evidenceCode},
+		{"deterministically_verified", "", "conformance", evidenceCode},
+		{"ai_inferred", "", "", evidenceUnapproved},
+		{"proposed_unapproved", "", "", evidenceUnapproved},
+		{"", "discovered_candidate", "", evidenceUnapproved},
+		{"model_proved", "", "", evidenceModel},
+		{"", "model_proved", "", evidenceModel},
+		{"", "", "model", evidenceModel},
+		{"something_new", "", "", evidenceUnknown},
+	} {
+		if got := classifyEvidence(c.class, c.auth, c.formal); got != c.want {
+			t.Errorf("classifyEvidence(%q,%q,%q)=%v want %v", c.class, c.auth, c.formal, got, c.want)
+		}
+	}
+}
+
+func TestFormalScenarioLevelUnapprovedStillInconclusive(t *testing.T) {
+	sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fPlain, "pass", map[string]any{"evidence_class": "proposed_unapproved"}),
+	}}, fPlain)
+	if sum.OverallStatus != "inconclusive" || sum.MatchedScenarios[0].EffectiveStatus != "inconclusive (unapproved_ai_evidence)" {
+		t.Fatalf("unapproved scenario counted: %+v", sum)
+	}
+}
