@@ -14,7 +14,7 @@ import (
 // legacyFunctionsSHA256 pins the text of the verbatim copies in
 // review_packet_legacy.go (from origin/main 2b89039d6a643fde23aed066619f5c7d69d1f61d,
 // renamed with a Legacy suffix and gofmt'ed). Change it only by re-copying from main.
-const legacyFunctionsSHA256 = "f623ca17f03ffc66a711e045103644aed09f1ab7acb6a215e172e042065d1825"
+const legacyFunctionsSHA256 = "6c3423e9672027fbe203a526838d373dad78d6af84b57216fc2a0084be0bd916"
 
 func TestLegacyFunctionsUnchanged(t *testing.T) {
 	raw, err := os.ReadFile("review_packet_legacy.go")
@@ -22,11 +22,11 @@ func TestLegacyFunctionsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(raw)
-	i := strings.Index(body, "func evaluateRehearseStatusLegacy(")
+	i := strings.Index(body, "\ntype rehearseLatestReportLegacy struct {")
 	if i < 0 {
-		t.Fatal("legacy evaluator missing")
+		t.Fatal("legacy section missing")
 	}
-	sum := sha256.Sum256([]byte(body[i:]))
+	sum := sha256.Sum256([]byte(body[i+1:]))
 	if got := hex.EncodeToString(sum[:]); got != legacyFunctionsSHA256 {
 		t.Fatalf("legacy functions changed (copy of origin/main 2b89039d); got %s", got)
 	}
@@ -49,17 +49,23 @@ func TestReportIsFormalAware(t *testing.T) {
 		"report model_proved":   {`{"evidence_class":"model_proved","scenarios":[]}`, true},
 		"row authority":         {`{"scenarios":[{"file":"a.md","status":"pass","evidence_authority":"model_proved"}]}`, true},
 		"invalid json":          {`{`, false},
+		"report formal bool":    {`{"formal":true,"scenarios":[]}`, true},
+		"row formal number":     {`{"scenarios":[{"file":"a.md","status":"pass","formal":1}]}`, true},
+		"formal null":           {`{"formal":null,"scenarios":[{"file":"a.md","status":"pass","formal":null}]}`, false},
+		"empty formal present":  {`{"scenarios":[{"file":"a.md","status":"pass","formal":""}]}`, true},
+		"typed error elsewhere": {`{"formal":true,"scenarios":[{"file":"a.md","status":"pass","case":1,"evidence_class":"model_proved"}]}`, true},
+		"report model_evidence": {`{"model_evidence":{"p":1},"scenarios":[]}`, true},
 	}
 	for name, tc := range cases {
 		root := t.TempDir()
 		abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
 		_ = os.MkdirAll(filepath.Dir(abs), 0o755)
 		_ = os.WriteFile(abs, []byte(tc.report), 0o644)
-		if got := reportIsFormalAware(root); got != tc.want {
+		if got := reportIsFormalAwareDisk(root); got != tc.want {
 			t.Errorf("%s: reportIsFormalAware=%v want %v", name, got, tc.want)
 		}
 	}
-	if reportIsFormalAware(t.TempDir()) {
+	if reportIsFormalAwareDisk(t.TempDir()) {
 		t.Error("missing report must be legacy")
 	}
 }
@@ -89,6 +95,7 @@ func TestOrdinaryReportsMatchLegacyEvaluator(t *testing.T) {
 		"dup pass then fail":                      {rows: []any{row(s1, "pass", nil), row(s1, "fail", nil), row(s2, "pass", nil)}, want: "failing"},
 		"deleted-file row ignored":                {rows: []any{row("gone.md", "pass", nil), row(s1, "pass", nil), row(s2, "pass", nil)}, want: "fresh"},
 		"dot-slash spelling is a different key":   {rows: []any{row("./"+s1, "pass", nil), row(s2, "pass", nil)}, want: "inconclusive"},
+		"numeric case label (main ignores case)":  {rows: []any{row(s1, "pass", map[string]any{"case": 1}), row(s2, "pass", nil)}, want: "fresh"},
 		"ai_inferred scenario":                    {rows: []any{row(s1, "pass", map[string]any{"evidence_class": "ai_inferred"}), row(s2, "pass", nil)}, want: "inconclusive"},
 		"not-run":                                 {rows: []any{row(s1, "not-run", nil), row(s2, "pass", nil)}, want: "inconclusive"},
 		"verification evidence pair":              {rows: []any{row(s1, "pass", map[string]any{"evidence_class": "verification_evidence", "evidence_authority": "deterministically_verified"}), row(s2, "pass", nil)}, want: "fresh"},
@@ -115,16 +122,68 @@ func TestOrdinaryReportsMatchLegacyEvaluator(t *testing.T) {
 		args := func() (string, string, string, bool, []discoveredScenario, []ChangedFileDiff, []string, []string, []string) {
 			return root, formalHead, formalHead, false, disc, nil, []string{"billing-core"}, nil, nil
 		}
-		if reportIsFormalAware(root) {
+		if reportIsFormalAwareDisk(root) {
 			t.Fatalf("%s: ordinary report classified formal-aware", name)
 		}
-		gotSum, gotUn := evaluateRehearseStatusEntry(args())
-		wantSum, wantUn := evaluateRehearseStatusLegacy(args())
+		gotSum, gotUn := evalEntryDisk(args())
+		wantSum, wantUn := evalLegacyDisk(args())
 		if !reflect.DeepEqual(gotSum, wantSum) || !reflect.DeepEqual(gotUn, wantUn) {
 			t.Errorf("%s: entry != legacy\nentry : %+v\nlegacy: %+v", name, gotSum, wantSum)
 		}
 		if wantSum.OverallStatus != c.want {
 			t.Errorf("%s: legacy verdict %q, expected %q (origin/main behaviour)", name, wantSum.OverallStatus, c.want)
 		}
+	}
+}
+
+// Disk-reading adapters: production reads latest.json exactly once per request
+// and passes the bytes down; tests that write a report to a temp root use these.
+func reportIsFormalAwareDisk(root string) bool {
+	data, err := readRehearseReport(root)
+	return reportBytesFormalAware(data, err)
+}
+
+func evalFormalDisk(root, head, cur string, dirty bool, d []discoveredScenario, c []ChangedFileDiff, sl, ac, fl []string) (ReviewRehearseSummary, []string) {
+	data, err := readRehearseReport(root)
+	return evaluateRehearseStatus(root, data, err, head, cur, dirty, d, c, sl, ac, fl)
+}
+
+func evalLegacyDisk(root, head, cur string, dirty bool, d []discoveredScenario, c []ChangedFileDiff, sl, ac, fl []string) (ReviewRehearseSummary, []string) {
+	data, err := readRehearseReport(root)
+	return evaluateRehearseStatusLegacy(root, data, err, head, cur, dirty, d, c, sl, ac, fl)
+}
+
+func evalEntryDisk(root, head, cur string, dirty bool, d []discoveredScenario, c []ChangedFileDiff, sl, ac, fl []string) (ReviewRehearseSummary, []string) {
+	data, err := readRehearseReport(root)
+	return evaluateRehearseStatusEntry(root, data, err, head, cur, dirty, d, c, sl, ac, fl)
+}
+
+// Dispatch, cache choice and evaluation use one read of latest.json: the bytes
+// handed to the entry point decide, never a second look at the disk.
+func TestEntryUsesGivenBytesNotTheDisk(t *testing.T) {
+	const s = "spec/features/billing-core/_tests/s.md"
+	root := t.TempDir()
+	abs := filepath.Join(root, filepath.FromSlash(s))
+	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+	_ = os.WriteFile(abs, []byte("scenario\n"), 0o644)
+	ordinary, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false,
+		"scenarios": []any{map[string]any{"file": s, "status": "pass"}}})
+	swapped, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false,
+		"scenarios": []any{map[string]any{"file": s, "status": "pass", "formal": "model"}}})
+	rep := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+	_ = os.MkdirAll(filepath.Dir(rep), 0o755)
+	// The disk already holds the swapped (model) report; the request read the ordinary one.
+	_ = os.WriteFile(rep, swapped, 0o644)
+	disc := []discoveredScenario{{File: s, Verifies: []string{"billing-core#ac:x"}}}
+	if reportBytesFormalAware(ordinary, nil) {
+		t.Fatal("ordinary bytes classified formal-aware")
+	}
+	sum, _ := evaluateRehearseStatusEntry(root, ordinary, nil, formalHead, formalHead, false, disc, nil, []string{"billing-core"}, nil, nil)
+	if sum.OverallStatus != "fresh" {
+		t.Fatalf("entry re-read the disk instead of using the request's bytes: %+v", sum)
+	}
+	sum, _ = evaluateRehearseStatusEntry(root, swapped, nil, formalHead, formalHead, false, disc, nil, []string{"billing-core"}, nil, nil)
+	if sum.OverallStatus == "fresh" {
+		t.Fatalf("model bytes counted as code: %+v", sum)
 	}
 }

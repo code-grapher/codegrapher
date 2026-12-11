@@ -181,6 +181,7 @@ type rehearseLatestReport struct {
 	EvidenceClass     string                   `json:"evidence_class,omitempty"`
 	EvidenceAuthority string                   `json:"evidence_authority,omitempty"`
 	Formal            string                   `json:"formal,omitempty"`
+	ModelEvidence     json.RawMessage          `json:"model_evidence,omitempty"`
 	StartedAt         string                   `json:"started_at"`
 	Scenarios         []rehearseScenarioReport `json:"scenarios"`
 }
@@ -255,7 +256,8 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	// cache code verbatim (v2 key); a formal-aware report uses file identity, one
 	// model predicate and no cache (its verdict depends on on-disk identity that
 	// no cache key can see).
-	formalAware := reportIsFormalAware(c.projectRoot)
+	reportData, reportErr := readRehearseReport(c.projectRoot)
+	formalAware := reportBytesFormalAware(reportData, reportErr)
 	var cacheKey string
 	if formalAware {
 		cacheKey = reviewPacketCacheKey(c.projectRoot, baseSHA, headSHA, currentHEAD, isDirty, fedFP, opts.Depth, opts.Target)
@@ -768,6 +770,7 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 
 	rehearseSummary, rehearseUnapproved := evaluateRehearseStatusEntry(
 		c.projectRoot,
+		reportData, reportErr,
 		headSHA,
 		currentHEAD,
 		isDirty,
@@ -902,43 +905,46 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	return pkt, nil
 }
 
-// formalProbe is the minimal shape reportIsFormalAware needs.
-type formalProbe struct {
-	EvidenceClass     string          `json:"evidence_class"`
-	EvidenceAuthority string          `json:"evidence_authority"`
-	Formal            string          `json:"formal"`
-	ModelEvidence     json.RawMessage `json:"model_evidence"`
-	Scenarios         []struct {
-		EvidenceClass     string          `json:"evidence_class"`
-		EvidenceAuthority string          `json:"evidence_authority"`
-		Formal            string          `json:"formal"`
-		ModelEvidence     json.RawMessage `json:"model_evidence"`
-	} `json:"scenarios"`
+// readRehearseReport reads latest.json exactly once per request; dispatch,
+// cache choice and evaluation all use these bytes.
+func readRehearseReport(projectRoot string) ([]byte, error) {
+	return os.ReadFile(filepath.Join(projectRoot, filepath.FromSlash(defaultReviewPacketReportPath)))
 }
 
-func (f formalProbe) marked(class, authority, formal string, rec json.RawMessage) bool {
-	r := strings.TrimSpace(string(rec))
-	return formal != "" || (r != "" && r != "null") || class == modelProvedToken || authority == modelProvedToken
-}
-
-// reportIsFormalAware is the dispatch predicate: true if the report level, or
-// any row, has a non-empty formal field (any value, so a malformed one still
-// lands on the fail-closed path), a model_evidence record, or a class or
-// authority of model_proved. Anything else runs origin/main's code verbatim.
-func reportIsFormalAware(projectRoot string) bool {
-	data, err := os.ReadFile(filepath.Join(projectRoot, filepath.FromSlash(defaultReviewPacketReportPath)))
-	if err != nil {
+// reportBytesFormalAware is the dispatch predicate. It decodes leniently
+// (map/any only) so a type error can never flip a report to the legacy path.
+// True if, at report level or in any row, a "formal" key is present and
+// non-null (whatever its type), a "model_evidence" key is present and non-null,
+// or evidence_class / evidence_authority equals model_proved. Invalid JSON (or
+// no report) is legacy, as on origin/main.
+func reportBytesFormalAware(data []byte, readErr error) bool {
+	if readErr != nil {
 		return false
 	}
-	var f formalProbe
-	if json.Unmarshal(data, &f) != nil {
+	var top map[string]any
+	if json.Unmarshal(data, &top) != nil {
 		return false
 	}
-	if f.marked(f.EvidenceClass, f.EvidenceAuthority, f.Formal, f.ModelEvidence) {
+	marked := func(m map[string]any) bool {
+		if v, ok := m["formal"]; ok && v != nil {
+			return true
+		}
+		if v, ok := m["model_evidence"]; ok && v != nil {
+			return true
+		}
+		for _, k := range []string{"evidence_class", "evidence_authority"} {
+			if str, ok := m[k].(string); ok && str == modelProvedToken {
+				return true
+			}
+		}
+		return false
+	}
+	if marked(top) {
 		return true
 	}
-	for _, r := range f.Scenarios {
-		if f.marked(r.EvidenceClass, r.EvidenceAuthority, r.Formal, r.ModelEvidence) {
+	rows, _ := top["scenarios"].([]any)
+	for _, r := range rows {
+		if m, ok := r.(map[string]any); ok && marked(m) {
 			return true
 		}
 	}
@@ -947,16 +953,18 @@ func reportIsFormalAware(projectRoot string) bool {
 
 // evaluateRehearseStatusEntry is the single entry point used by GetReviewPacket.
 func evaluateRehearseStatusEntry(
-	projectRoot, headSHA, currentHEAD string,
+	projectRoot string,
+	reportData []byte, reportErr error,
+	headSHA, currentHEAD string,
 	worktreeDirty bool,
 	discovered []discoveredScenario,
 	changedFiles []ChangedFileDiff,
 	impactedSlugs, impactedACRefs, impactedFlowIDs []string,
 ) (ReviewRehearseSummary, []string) {
-	if reportIsFormalAware(projectRoot) {
-		return evaluateRehearseStatus(projectRoot, headSHA, currentHEAD, worktreeDirty, discovered, changedFiles, impactedSlugs, impactedACRefs, impactedFlowIDs)
+	if reportBytesFormalAware(reportData, reportErr) {
+		return evaluateRehearseStatus(projectRoot, reportData, reportErr, headSHA, currentHEAD, worktreeDirty, discovered, changedFiles, impactedSlugs, impactedACRefs, impactedFlowIDs)
 	}
-	return evaluateRehearseStatusLegacy(projectRoot, headSHA, currentHEAD, worktreeDirty, discovered, changedFiles, impactedSlugs, impactedACRefs, impactedFlowIDs)
+	return evaluateRehearseStatusLegacy(projectRoot, reportData, reportErr, headSHA, currentHEAD, worktreeDirty, discovered, changedFiles, impactedSlugs, impactedACRefs, impactedFlowIDs)
 }
 
 // resolveRepoRoot is the one root resolution used by the cache key and the
@@ -1464,7 +1472,9 @@ func parseScenarioVerifies(body string) []string {
 }
 
 func evaluateRehearseStatus(
-	projectRoot, headSHA, currentHEAD string,
+	projectRoot string,
+	reportData []byte, reportErr error,
+	headSHA, currentHEAD string,
 	worktreeDirty bool,
 	discovered []discoveredScenario,
 	changedFiles []ChangedFileDiff,
@@ -1517,8 +1527,7 @@ func evaluateRehearseStatus(
 		}
 	}
 
-	reportAbs := filepath.Join(projectRoot, filepath.FromSlash(defaultReviewPacketReportPath))
-	data, err := os.ReadFile(reportAbs)
+	data, err := reportData, reportErr
 	var report *rehearseLatestReport
 	var staleness []string
 	var unapprovedAI []string
@@ -1565,6 +1574,9 @@ func evaluateRehearseStatus(
 				staleness = append(staleness, "unapproved_ai_inferred_evidence")
 			}
 			reportKind = classifyEvidence(rep.EvidenceClass, rep.EvidenceAuthority, rep.Formal)
+			if hasModelRecord(rep.ModelEvidence) {
+				reportKind = evidenceModel
+			}
 			if reportKind == evidenceModel || reportKind == evidenceUnknown {
 				staleness = append(staleness, fmt.Sprintf("report_evidence_not_code_verification (class=%q authority=%q formal=%q)", rep.EvidenceClass, rep.EvidenceAuthority, rep.Formal))
 			}
@@ -1595,7 +1607,7 @@ func evaluateRehearseStatus(
 			// A row with no evidence fields of its own inherits the report-level
 			// fields so the report can never launder it into code evidence.
 			if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" && !hasModelEvidenceRecord(sr) {
-				sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal = report.EvidenceClass, report.EvidenceAuthority, report.Formal
+				sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal, sr.ModelEvidence = report.EvidenceClass, report.EvidenceAuthority, report.Formal, report.ModelEvidence
 			}
 			info, ok := statInsideRoot(rootReal, rootErr, sr.File)
 			if !ok {
@@ -1661,7 +1673,14 @@ func evaluateRehearseStatus(
 		// row wins. Worst-row and conflict logic applies only to groups that
 		// contain a model row.
 		for cs, rows := range byCase {
-			if !fileHasModelRow(rows) {
+			allOrdinary := true
+			for _, r := range rows {
+				if rowKindOf(r) != evidenceCode {
+					allOrdinary = false
+					break
+				}
+			}
+			if allOrdinary {
 				byCase[cs] = rows[len(rows)-1:]
 			}
 		}
@@ -1901,8 +1920,10 @@ func fileHasModelRow(rows []rehearseScenarioReport) bool {
 }
 
 // hasModelEvidenceRecord reports whether the row carries a model_evidence record.
-func hasModelEvidenceRecord(r rehearseScenarioReport) bool {
-	m := strings.TrimSpace(string(r.ModelEvidence))
+func hasModelEvidenceRecord(r rehearseScenarioReport) bool { return hasModelRecord(r.ModelEvidence) }
+
+func hasModelRecord(raw json.RawMessage) bool {
+	m := strings.TrimSpace(string(raw))
 	return m != "" && m != "null"
 }
 

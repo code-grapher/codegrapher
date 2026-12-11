@@ -53,7 +53,7 @@ func evalFormal(t *testing.T, report map[string]any, files ...string) ReviewRehe
 			t.Fatal(err)
 		}
 	}
-	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false,
+	sum, _ := evalFormalDisk(root, formalHead, formalHead, false,
 		formalScenarios(files...), nil, []string{"billing-core"}, nil, nil)
 	return sum
 }
@@ -213,14 +213,14 @@ func TestFormalDuplicateRowsFailClosed(t *testing.T) {
 			t.Fatalf("%s: duplicate row erased non-code evidence: %+v", name, sum)
 		}
 	}
-	// Groups with no model row keep origin/main semantics: the last row wins.
+	// On the formal path last-row-wins applies only when every row of the group is ordinary.
 	for name, tc := range map[string]struct {
 		rows []any
 		want string
 	}{
 		"pass then fail":        {[]any{untagged, fail}, "failing"},
 		"fail then pass":        {[]any{fail, untagged}, "fresh"},
-		"unknown then untagged": {[]any{unknown, untagged}, "fresh"},
+		"unknown then untagged": {[]any{unknown, untagged}, "inconclusive"}, // formal path: an unknown row is never dropped
 		"untagged then unknown": {[]any{untagged, unknown}, "inconclusive"},
 	} {
 		if sum := evalFormal(t, map[string]any{"scenarios": tc.rows}, fPlain); sum.OverallStatus != tc.want {
@@ -388,7 +388,7 @@ func evalBody(t *testing.T, body string, rows []any) ReviewRehearseSummary {
 		t.Fatal(err)
 	}
 	disc := []discoveredScenario{{File: fPlain, Verifies: []string{"billing-core#ac:x"}, Body: body}}
-	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false, disc,
+	sum, _ := evalFormalDisk(root, formalHead, formalHead, false, disc,
 		[]ChangedFileDiff{{Path: "pkg/foo.go"}}, []string{"billing-core"}, nil, nil)
 	return sum
 }
@@ -490,7 +490,7 @@ func TestFormalModelFileGetsNoCreditOfAnyKind(t *testing.T) {
 	}
 	// The flow id is mentioned only in the model case; no slug/AC reference.
 	disc := []discoveredScenario{{File: fModel, Body: "### When model\nflow-x\n### When code\nunrelated\n"}}
-	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false, disc, nil, nil, nil, []string{"flow-x"})
+	sum, _ := evalFormalDisk(root, formalHead, formalHead, false, disc, nil, nil, nil, []string{"flow-x"})
 	if sum.OverallStatus == "fresh" || len(sum.MatchedScenarios) != 2 {
 		t.Fatalf("flow match through a model file made the packet fresh: %+v", sum)
 	}
@@ -503,7 +503,7 @@ func TestFormalModelFileGetsNoCreditOfAnyKind(t *testing.T) {
 	rows[1] = scen(fModel, "fail", map[string]any{"case": "code"})
 	raw, _ = json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": rows})
 	_ = os.WriteFile(abs, raw, 0o644)
-	sum, _ = evaluateRehearseStatus(root, formalHead, formalHead, false, disc, nil, nil, nil, []string{"flow-x"})
+	sum, _ = evalFormalDisk(root, formalHead, formalHead, false, disc, nil, nil, nil, []string{"flow-x"})
 	if sum.OverallStatus != "failing" {
 		t.Fatalf("want failing: %+v", sum)
 	}
@@ -574,7 +574,7 @@ func evalIn(t *testing.T, root, discovered string, rows []any) ReviewRehearseSum
 	if err := os.WriteFile(abs, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false,
+	sum, _ := evalFormalDisk(root, formalHead, formalHead, false,
 		[]discoveredScenario{{File: discovered, Verifies: []string{"billing-core#ac:x"}}}, nil, []string{"billing-core"}, nil, nil)
 	return sum
 }
@@ -693,7 +693,7 @@ func evalRoot(t *testing.T, rootArg, root, discovered string, rows []any) Review
 	if err := os.WriteFile(abs, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sum, _ := evaluateRehearseStatus(rootArg, formalHead, formalHead, false,
+	sum, _ := evalFormalDisk(rootArg, formalHead, formalHead, false,
 		[]discoveredScenario{{File: discovered, Verifies: []string{"billing-core#ac:x"}}}, nil, []string{"billing-core"}, nil, nil)
 	return sum
 }
@@ -802,7 +802,7 @@ func TestFormalModelRecordFailNeverFailsCodeVerdict(t *testing.T) {
 		t.Fatal(err)
 	}
 	disc := []discoveredScenario{{File: fModel, Verifies: []string{"billing-core#ac:x"}}, {File: fPlain, Verifies: []string{"billing-core#ac:x"}}}
-	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false, disc, nil, []string{"billing-core"}, nil, nil)
+	sum, _ := evalFormalDisk(root, formalHead, formalHead, false, disc, nil, []string{"billing-core"}, nil, nil)
 	if sum.OverallStatus != "fresh" {
 		t.Fatalf("model_evidence fail must not fail the code verdict: %+v", sum)
 	}
@@ -830,9 +830,32 @@ func TestFormalUnmatchedModelRowWithNoMatchedScenarioIsInconclusive(t *testing.T
 	if err := os.WriteFile(abs, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false,
+	sum, _ := evalFormalDisk(root, formalHead, formalHead, false,
 		[]discoveredScenario{{File: fPlain}}, nil, []string{"nothing-matches"}, nil, nil)
 	if sum.OverallStatus != "inconclusive" {
 		t.Fatalf("want inconclusive before the early missing return: %+v", sum)
+	}
+}
+
+func TestFormalReportLevelModelEvidenceRecordNeverFresh(t *testing.T) {
+	sum := evalFormal(t, map[string]any{"model_evidence": map[string]any{"provider": "lean"},
+		"scenarios": []any{scen(fPlain, "pass", nil)}}, fPlain)
+	if sum.OverallStatus == "fresh" || !slices.Contains(sum.ModelEvidenceFiles, fPlain) {
+		t.Fatalf("report-level model_evidence laundered into a code pass: %+v", sum)
+	}
+}
+
+func TestFormalMalformedFormalMarkerNeverDroppedByDuplicates(t *testing.T) {
+	bad := scen(fPlain, "pass", map[string]any{"formal": "Model"})
+	ok := scen(fPlain, "pass", nil)
+	for _, rows := range [][]any{{bad, ok}, {ok, bad}} {
+		sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain)
+		if sum.OverallStatus == "fresh" {
+			t.Fatalf("duplicate reduction erased a malformed formal marker: %+v", sum)
+		}
+	}
+	// All-ordinary duplicates still follow last-row-wins.
+	if sum := evalFormal(t, map[string]any{"scenarios": []any{scen(fPlain, "fail", nil), ok}}, fPlain); sum.OverallStatus != "fresh" {
+		t.Fatalf("ordinary duplicates: %+v", sum)
 	}
 }
