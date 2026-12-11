@@ -253,6 +253,7 @@ type RunConfig struct {
 	SkipIndexing   bool
 	KeepTrialDirs  bool
 	RealHomeDir    string
+	UseHostAuth    bool
 }
 
 // RunBenchmark executes the full scheduled A/B benchmark (or dry-run verification).
@@ -302,6 +303,7 @@ func RunBenchmark(cfg RunConfig) (*BenchmarkReport, error) {
 			WarmCCIDir:        warmCCIDir,
 			WarmIntelCacheDir: warmIntelDir,
 			RealHomeDir:       cfg.RealHomeDir,
+			UseHostAuth:       cfg.UseHostAuth,
 			SkipIndexing:      cfg.SkipIndexing,
 		})
 		if err != nil {
@@ -329,6 +331,7 @@ func RunBenchmark(cfg RunConfig) (*BenchmarkReport, error) {
 				BenchmarksExcluded: true,
 				IndexedFileCount:   len(trialEnv.IndexedFiles),
 				AuthFilesCopied:    trialEnv.AuthFilesCopied,
+				HostAuthUsed:       trialEnv.HostAuthUsed,
 			},
 		}
 
@@ -391,6 +394,11 @@ func RunBenchmark(cfg RunConfig) (*BenchmarkReport, error) {
 		repoPins = append(repoPins, pin)
 	}
 
+	authNote := "Each trial uses a fresh per-trial HOME and CLAUDE_CONFIG_DIR with only minimal auth files (if present) and --setting-sources \"\" --strict-mcp-config."
+	if cfg.UseHostAuth {
+		authNote = "Opt-in --use-host-auth preserved host HOME for macOS Keychain OAuth while enforcing --setting-sources \"\" --strict-mcp-config --no-session-persistence, throwaway benchmarks-excluded WorkDir, and fresh per-trial WB_CCI_DIR / CODEGRAPH_INTELLIGENCE_CACHE_DIR."
+	}
+
 	return &BenchmarkReport{
 		ScopeNotice:    "Pilot Calibration Run — NOT BLK-06 30-day multi-principal proof",
 		GeneratedAtUTC: time.Now().UTC().Format(time.RFC3339),
@@ -402,7 +410,7 @@ func RunBenchmark(cfg RunConfig) (*BenchmarkReport, error) {
 		Trials:         results,
 		ArmSummaries:   AggregateArmMetrics(results, cfg.Arms),
 		MethodologyNotes: []string{
-			"Each trial uses a fresh per-trial HOME and CLAUDE_CONFIG_DIR with only minimal auth files (if present) and --setting-sources \"\" --strict-mcp-config.",
+			authNote,
 			"Throwaway git checkouts are pinned to base commits with benchmarks/ removed and excluded prior to indexing; indexed files are verified benchmark-free.",
 			"Hidden test patches/files are applied strictly AFTER the agent completes and are absent from the trial workspace during execution.",
 			"Budget cut-offs (--max-budget-usd) are recorded as passed=false (failure_reason=budget_exceeded) and remain in the pass-rate denominator.",

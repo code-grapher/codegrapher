@@ -352,3 +352,34 @@ func TestHiddenTestEvaluatorAndDryRunEndToEnd(t *testing.T) {
 		t.Fatalf("report missing explicit scope notice:\n%s", md)
 	}
 }
+
+func TestUseHostAuthPreservesHomeAndIsolationFlags(t *testing.T) {
+	repos, tasks := createFixtureRepos(t)
+	hostHome := t.TempDir()
+	env, err := agentab.PrepareTrialEnv(agentab.PrepareTrialOptions{
+		Sequence:     1,
+		Task:         tasks[0],
+		Arm:          agentab.ArmCodeGraphIntelCold,
+		Repos:        repos,
+		RealHomeDir:  hostHome,
+		UseHostAuth:  true,
+		SkipIndexing: true,
+	})
+	if err != nil {
+		t.Fatalf("PrepareTrialEnv: %v", err)
+	}
+	defer env.Cleanup()
+
+	if !env.HostAuthUsed {
+		t.Fatal("expected HostAuthUsed=true")
+	}
+	cmd := agentab.BuildClaudeCommand("claude", env, tasks[0].Prompt, 0.50)
+	if !slices.Contains(cmd.Env, "HOME="+hostHome) {
+		t.Fatalf("expected HOME=%s in env, got %v", hostHome, cmd.Env)
+	}
+	for _, wantArg := range []string{"--strict-mcp-config", "--setting-sources", "--no-session-persistence"} {
+		if !slices.Contains(cmd.Args, wantArg) {
+			t.Fatalf("missing isolation arg %q in %v", wantArg, cmd.Args)
+		}
+	}
+}
