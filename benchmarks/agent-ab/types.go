@@ -71,6 +71,7 @@ type IsolationAudit struct {
 	BenchmarksExcluded bool     `json:"benchmarksExcluded"`
 	IndexedFileCount   int      `json:"indexedFileCount"`
 	AuthFilesCopied    []string `json:"authFilesCopied,omitempty"`
+	HostAuthUsed       bool     `json:"hostAuthUsed,omitempty"`
 }
 
 // TokenUsage keeps each Claude API token bucket strictly separated.

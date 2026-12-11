@@ -24,6 +24,7 @@ func main() {
 		codegrapherBin  string
 		claudeBin       string
 		outDir          string
+		useHostAuth     bool
 	)
 
 	flag.Int64Var(&seed, "seed", 20261210, "Deterministic RNG seed for interleaved arm schedule")
@@ -31,6 +32,7 @@ func main() {
 	flag.IntVar(&maxTasks, "max-tasks", 0, "Maximum number of curated tasks to run (0 = all)")
 	flag.Float64Var(&maxBudgetUSD, "max-budget-usd", 0.50, "Maximum USD budget per trial")
 	flag.BoolVar(&dryRun, "dry-run", true, "If true, validate isolation/schedule/configs without calling live claude CLI")
+	flag.BoolVar(&useHostAuth, "use-host-auth", false, "Preserve host HOME for macOS Keychain OAuth while keeping --setting-sources \"\", --strict-mcp-config, and --no-session-persistence")
 	flag.StringVar(&codegrapherRepo, "codegrapher-repo", "", "Path to local code-grapher/codegrapher git repo (default: current repo root)")
 	flag.StringVar(&specscoreRepo, "specscore-repo", "/Users/alex/projects/specscore/specscore-cli", "Path to local specscore/specscore-cli git repo")
 	flag.StringVar(&codegrapherBin, "codegrapher-bin", "", "Path to compiled codegrapher binary (built automatically if empty)")
@@ -110,6 +112,7 @@ func main() {
 		ClaudeBin:      claudeBin,
 		MaxBudgetUSD:   maxBudgetUSD,
 		DryRun:         dryRun,
+		UseHostAuth:    useHostAuth,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "agentab: %v\n", err)

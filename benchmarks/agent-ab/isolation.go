@@ -25,6 +25,7 @@ type TrialEnv struct {
 	CCIDir          string
 	IntelCacheDir   string
 	AuthFilesCopied []string
+	HostAuthUsed    bool
 	IndexedFiles    []string
 	Cleanups        []func()
 }
@@ -49,6 +50,7 @@ type PrepareTrialOptions struct {
 	WarmCCIDir        string
 	WarmIntelCacheDir string
 	RealHomeDir       string // defaults to os.UserHomeDir()
+	UseHostAuth       bool   // opt-in: preserve RealHomeDir as HOME for macOS Keychain OAuth
 	SkipIndexing      bool   // for fast unit tests that test isolation structure without running indexer
 }
 
@@ -99,7 +101,18 @@ func PrepareTrialEnv(opts PrepareTrialOptions) (*TrialEnv, error) {
 	if realHome == "" {
 		realHome, _ = os.UserHomeDir()
 	}
-	env.AuthFilesCopied = copyMinimalClaudeAuth(realHome, env.HomeDir, env.ClaudeConfigDir)
+	if opts.UseHostAuth {
+		env.HostAuthUsed = true
+		env.HomeDir = realHome
+		if cfgDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); cfgDir != "" {
+			env.ClaudeConfigDir = cfgDir
+		} else if realHome != "" {
+			env.ClaudeConfigDir = filepath.Join(realHome, ".claude")
+		}
+		env.AuthFilesCopied = []string{"host-keychain-oauth(--use-host-auth)"}
+	} else {
+		env.AuthFilesCopied = copyMinimalClaudeAuth(realHome, env.HomeDir, env.ClaudeConfigDir)
+	}
 
 	// Checkout pinned base commit into throwaway clone and strip benchmarks/.
 	if err := checkoutPinnedRepo(pin.SourceDir, env.WorkDir, baseCommit); err != nil {
@@ -386,9 +399,24 @@ func BuildClaudeCommand(claudeBin string, env *TrialEnv, prompt string, maxBudge
 }
 
 func buildIsolatedProcessEnv(env *TrialEnv) []string {
-	out := []string{
-		"HOME=" + env.HomeDir,
-		"CLAUDE_CONFIG_DIR=" + env.ClaudeConfigDir,
+	var out []string
+	if env.HostAuthUsed {
+		if env.HomeDir != "" {
+			out = append(out, "HOME="+env.HomeDir)
+		}
+		if cfgDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); cfgDir != "" {
+			out = append(out, "CLAUDE_CONFIG_DIR="+cfgDir)
+		}
+		for _, k := range []string{"USER", "LOGNAME"} {
+			if v, ok := os.LookupEnv(k); ok && v != "" {
+				out = append(out, k+"="+v)
+			}
+		}
+	} else {
+		out = append(out,
+			"HOME="+env.HomeDir,
+			"CLAUDE_CONFIG_DIR="+env.ClaudeConfigDir,
+		)
 	}
 	passthrough := []string{
 		"PATH", "TMPDIR", "GOPATH", "GOMODCACHE", "GOCACHE",
