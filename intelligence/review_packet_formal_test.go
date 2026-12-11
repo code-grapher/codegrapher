@@ -531,13 +531,13 @@ func TestFormalEquivalentPathSpellingsShareOneBucket(t *testing.T) {
 			t.Fatalf("%v: spelling bypassed the model-file rule: %+v", spellings, sum)
 		}
 	}
-	// Rows whose path escapes the repository fail closed.
+	// Rows whose path escapes the repository are ignored (and noted).
 	sum := evalFormal(t, map[string]any{"scenarios": []any{
 		scen(fPlain, "pass", nil),
 		scen("../outside.md", "pass", nil),
 	}}, fPlain)
-	if sum.OverallStatus == "fresh" || !strings.Contains(strings.Join(sum.StalenessReasons, ","), "report_row_path_unresolvable") {
-		t.Fatalf("escaping row must fail closed: %+v", sum)
+	if sum.OverallStatus != "fresh" || !slices.Contains(sum.IgnoredReportRows, "../outside.md") {
+		t.Fatalf("escaping row must be ignored and noted, not taint a fresh packet: %+v", sum)
 	}
 }
 
@@ -655,8 +655,8 @@ func TestFormalSymlinkAliasSharesModelBucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum = evalIn(t, root, real, []any{scen(real, "pass", nil), scen("spec/features/billing-core/_tests/out.md", "pass", nil)})
-	if sum.OverallStatus == "fresh" || !strings.Contains(strings.Join(sum.StalenessReasons, ","), "report_row_path_unresolvable") {
-		t.Fatalf("outside symlink must fail closed: %+v", sum)
+	if sum.OverallStatus != "fresh" || len(sum.IgnoredReportRows) != 1 {
+		t.Fatalf("outside symlink row must be ignored and noted: %+v", sum)
 	}
 }
 
@@ -673,5 +673,21 @@ func TestFormalAnyRawMarkerIsModel(t *testing.T) {
 	}}, fPlain)
 	if !slices.Contains(sum.ModelEvidenceFiles, fPlain) || !sum.MatchedScenarios[0].ModelEvidence || sum.OverallStatus == "fresh" {
 		t.Fatalf("model_proved class with unknown authority lost its flag: %+v", sum)
+	}
+}
+
+func TestFormalRowForDeletedScenarioIsIgnored(t *testing.T) {
+	// A passing row for a deleted file next to a normal fresh scenario: stays
+	// fresh, exactly as on origin/main, with a non-blocking note.
+	sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen("spec/features/billing-core/_tests/deleted.md", "pass", nil),
+		scen(fPlain, "pass", nil),
+	}}, fPlain)
+	if sum.OverallStatus != "fresh" || len(sum.StalenessReasons) != 0 || len(sum.IgnoredReportRows) != 1 {
+		t.Fatalf("deleted-file row must not change the verdict: %+v", sum)
+	}
+	md := FormatReviewPacketMarkdown(&ReviewPacket{Node: &IntelligenceNode{}, Rehearse: sum})
+	if !strings.Contains(md, "Ignored report rows") {
+		t.Fatalf("note missing:\n%s", md)
 	}
 }

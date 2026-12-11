@@ -145,6 +145,9 @@ type ReviewRehearseSummary struct {
 	// ModelEvidenceFiles names matched scenarios that are model evidence, kept
 	// separate from code verification.
 	ModelEvidenceFiles []string `json:"modelEvidenceFiles,omitempty"`
+	// IgnoredReportRows lists report rows whose path did not resolve to a file
+	// inside the repository. They match no scenario and affect no verdict.
+	IgnoredReportRows []string `json:"ignoredReportRows,omitempty"`
 }
 
 // ReviewGapsSummary is Part 4 of the DEC-08 review packet: explicit unknowns,
@@ -1689,10 +1692,10 @@ func evaluateRehearseStatus(
 		}
 	}
 	if len(badRowPaths) > 0 {
-		// A report row whose path cannot be resolved inside the repository is
-		// unknown evidence: fail closed.
-		anyMissingScenario = true
-		staleness = append(staleness, fmt.Sprintf("report_row_path_unresolvable (%s)", strings.Join(badRowPaths, ", ")))
+		// A row that cannot be resolved inside the repository can never be the
+		// same file as a discovered scenario, so it cannot credit or taint
+		// anything. It is ignored (as before) and only noted, non-blocking.
+		summary.IgnoredReportRows = badRowPaths
 	}
 	if len(summary.ModelEvidenceFiles) > 0 && codeCount == 0 {
 		// Every matched scenario is model-only: no code evidence at all.
@@ -2239,6 +2242,9 @@ func FormatReviewPacketMarkdown(p *ReviewPacket) string {
 		if ms.ModelEvidence {
 			b.WriteString("    - model evidence about a formal model; not verification of the code\n")
 		}
+	}
+	if len(p.Rehearse.IgnoredReportRows) > 0 {
+		fmt.Fprintf(&b, "- Ignored report rows (path not resolvable inside the repository; no effect on the verdict): %d\n", len(p.Rehearse.IgnoredReportRows))
 	}
 	b.WriteString("\n")
 
