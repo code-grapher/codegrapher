@@ -886,7 +886,7 @@ func reviewPacketCacheKey(baseSHA, headSHA string, dirty bool, fedFP string, dep
 	if fedFP == "" {
 		fedFP = "none"
 	}
-	return fmt.Sprintf("review-packet:v2:%s:%s:%s:%s:%d:%s", baseSHA, headSHA, dirtyTag, fedFP, depth, strings.TrimSpace(target))
+	return fmt.Sprintf("review-packet:v3:%s:%s:%s:%s:%d:%s", baseSHA, headSHA, dirtyTag, fedFP, depth, strings.TrimSpace(target))
 }
 
 func (c *Compiler) reviewPacketNeighborhoodDigest(cacheKey string) string {
@@ -1444,7 +1444,11 @@ func evaluateRehearseStatus(
 	reportByFile := map[string]rehearseScenarioReport{}
 	if report != nil {
 		for _, sr := range report.Scenarios {
-			reportByFile[filepath.ToSlash(sr.File)] = sr
+			key := filepath.ToSlash(sr.File)
+			if prev, dup := reportByFile[key]; dup && !rowWorse(sr, prev) {
+				continue
+			}
+			reportByFile[key] = sr
 		}
 	}
 
@@ -1605,11 +1609,28 @@ func classifyEvidence(evidenceClass, evidenceAuthority, formal string) evidenceK
 	)
 }
 
-func formalKind(formal string) evidenceKind {
-	if formal == "model" {
-		return evidenceModel
+// formalKind accepts only empty, "model" and "conformance"; any other value
+// fails closed.
+// rowWorse reports whether scenario row a must win over b when a report holds
+// several rows for one file: the worst classification wins, then the worst
+// status (anything other than pass beats pass). Rows never erase each other.
+func rowWorse(a, b rehearseScenarioReport) bool {
+	ka := classifyEvidence(a.EvidenceClass, a.EvidenceAuthority, a.Formal)
+	kb := classifyEvidence(b.EvidenceClass, b.EvidenceAuthority, b.Formal)
+	if ka != kb {
+		return worstEvidence(ka, kb) == ka
 	}
-	return evidenceCode
+	return a.Status != "pass" && b.Status == "pass"
+}
+
+func formalKind(formal string) evidenceKind {
+	switch formal {
+	case "model":
+		return evidenceModel
+	case "", "conformance":
+		return evidenceCode
+	}
+	return evidenceUnknown
 }
 
 func worstEvidence(kinds ...evidenceKind) evidenceKind {

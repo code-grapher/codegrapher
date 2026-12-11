@@ -134,9 +134,76 @@ func TestFormalReportLevelModelProvedNeverCodeEvidence(t *testing.T) {
 	}
 	// Even a scenario with its own code class cannot make such a report fresh.
 	sum = evalFormal(t, map[string]any{"evidence_class": "model_proved",
-		"scenarios": []any{scen(fPlain, "pass", map[string]any{"evidence_class": "deterministically_verified"})}}, fPlain)
-	if sum.OverallStatus != "inconclusive" {
-		t.Fatalf("want inconclusive: %+v", sum)
+		"scenarios": []any{scen(fPlain, "pass", map[string]any{"evidence_class": "verification_evidence", "evidence_authority": "deterministically_verified"})}}, fPlain)
+	if sum.OverallStatus != "inconclusive" || !strings.Contains(strings.Join(sum.StalenessReasons, ","), "report_evidence_not_code_verification") {
+		t.Fatalf("want inconclusive via report-level reason: %+v", sum)
+	}
+	if got := sum.MatchedScenarios[0].EffectiveStatus; got != "pass (stale)" {
+		t.Fatalf("effective status = %q, want pass (stale): never plain pass", got)
+	}
+	raw, err := json.Marshal(sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"overallStatus":"inconclusive"`) || strings.Contains(string(raw), `"effectiveStatus":"pass"`) {
+		t.Fatalf("serialized report: %s", raw)
+	}
+}
+
+func TestFormalModelJSONAdditiveAndLegacyUnchanged(t *testing.T) {
+	model := evalFormal(t, map[string]any{"scenarios": []any{scen(fModel, "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"})}}, fModel)
+	raw, _ := json.Marshal(model)
+	for _, want := range []string{`"modelEvidence":true`, `"formal":"model"`, `"modelEvidenceFiles":["` + fModel + `"]`, `"effectiveStatus":"model evidence, not code verification"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("model JSON missing %s: %s", want, raw)
+		}
+	}
+	legacy := evalFormal(t, map[string]any{"scenarios": []any{scen(fPlain, "pass", nil)}}, fPlain)
+	raw, _ = json.Marshal(legacy)
+	for _, bad := range []string{"modelEvidence", `"formal"`} {
+		if strings.Contains(string(raw), bad) {
+			t.Errorf("legacy JSON gained %s: %s", bad, raw)
+		}
+	}
+}
+
+func TestFormalUnrecognisedFormalFailsClosed(t *testing.T) {
+	for _, v := range []string{"Model", "proof", "model "} {
+		sum := evalFormal(t, map[string]any{"scenarios": []any{scen(fPlain, "pass", map[string]any{"formal": v})}}, fPlain)
+		if sum.OverallStatus != "inconclusive" || sum.MatchedScenarios[0].EffectiveStatus == "pass" {
+			t.Fatalf("scenario formal=%q counted: %+v", v, sum)
+		}
+		sum = evalFormal(t, map[string]any{"formal": v, "scenarios": []any{scen(fPlain, "pass", nil)}}, fPlain)
+		if sum.OverallStatus != "inconclusive" || sum.MatchedScenarios[0].EffectiveStatus == "pass" {
+			t.Fatalf("report formal=%q counted: %+v", v, sum)
+		}
+	}
+	sum := evalFormal(t, map[string]any{"scenarios": []any{scen(fPlain, "pass", map[string]any{"formal": "conformance"})}}, fPlain)
+	if sum.OverallStatus != "fresh" {
+		t.Fatalf("conformance must stay code evidence: %+v", sum)
+	}
+}
+
+func TestFormalDuplicateRowsFailClosed(t *testing.T) {
+	model := scen(fPlain, "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"})
+	unknown := scen(fPlain, "pass", map[string]any{"evidence_authority": "quantum_attested"})
+	untagged := scen(fPlain, "pass", nil)
+	fail := scen(fPlain, "fail", nil)
+	for name, rows := range map[string][]any{
+		"model then untagged":   {model, untagged},
+		"untagged then model":   {untagged, model},
+		"unknown then untagged": {unknown, untagged},
+		"untagged then unknown": {untagged, unknown},
+	} {
+		sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain)
+		if sum.OverallStatus != "inconclusive" || sum.MatchedScenarios[0].EffectiveStatus == "pass" {
+			t.Fatalf("%s: duplicate row erased non-code evidence: %+v", name, sum)
+		}
+	}
+	for _, rows := range [][]any{{untagged, fail}, {fail, untagged}} {
+		if sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain); sum.OverallStatus != "failing" {
+			t.Fatalf("pass/fail duplicates must fail: %+v", sum)
+		}
 	}
 }
 
