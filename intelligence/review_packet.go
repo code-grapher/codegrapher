@@ -1567,34 +1567,64 @@ const (
 	evidenceUnknown
 )
 
-// codeEvidenceClasses is the closed set of evidence classes that may count as
-// code verification (rehearse-differential evidence-class-taxonomy). The empty
-// class is legacy and counts as ordinary evidence. Any other class, including
-// future ones, is not code verification.
-var codeEvidenceClasses = map[string]bool{
-	"":                           true,
-	"deterministically_verified": true,
-	"empirically_attested":       true,
-	"runtime_observed":           true,
-}
+// The CLI emits two vocabularies. evidence_class holds epistemic classes;
+// evidence_authority holds CCI classes. Each field is checked against its own
+// closed set. The empty value is legacy and counts as ordinary evidence.
+var (
+	codeEvidenceClasses = map[string]bool{
+		"": true, "verification_evidence": true, "deterministic_fact": true,
+		"observed_runtime": true, "authoritative_spec": true,
+	}
+	codeEvidenceAuthorities = map[string]bool{
+		"": true, "deterministically_verified": true, "empirically_attested": true,
+		"runtime_observed": true,
+	}
+)
 
-// classifyEvidence decides what a class/authority/formal triple may establish.
-// Model evidence (model_proved or formal=model) is about a formal model, never
-// the implementation; unknown classes fail closed.
-func classifyEvidence(evidenceClass, evidenceAuthority, formal string) evidenceKind {
+func classifyEvidenceField(value string, code map[string]bool, unapproved ...string) evidenceKind {
 	switch {
-	case isUnapprovedEvidence(evidenceClass, evidenceAuthority):
+	case slices.Contains(unapproved, value):
 		return evidenceUnapproved
-	case evidenceClass == "model_proved" || evidenceAuthority == "model_proved" || formal == "model":
+	case value == "model_proved":
 		return evidenceModel
-	case !codeEvidenceClasses[evidenceClass]:
+	case !code[value]:
 		return evidenceUnknown
 	}
 	return evidenceCode
 }
 
+// classifyEvidence takes the worst of the class and authority verdicts
+// (unapproved, then unknown, then model, then code); formal=model alone also
+// means model. Model evidence is about a formal model, never the
+// implementation; unknown values fail closed.
+func classifyEvidence(evidenceClass, evidenceAuthority, formal string) evidenceKind {
+	return worstEvidence(
+		classifyEvidenceField(evidenceClass, codeEvidenceClasses, "ai_inferred"),
+		classifyEvidenceField(evidenceAuthority, codeEvidenceAuthorities, "discovered_candidate", "proposed_unapproved"),
+		formalKind(formal),
+	)
+}
+
+func formalKind(formal string) evidenceKind {
+	if formal == "model" {
+		return evidenceModel
+	}
+	return evidenceCode
+}
+
+func worstEvidence(kinds ...evidenceKind) evidenceKind {
+	rank := map[evidenceKind]int{evidenceCode: 0, evidenceModel: 1, evidenceUnknown: 2, evidenceUnapproved: 3}
+	worst := evidenceCode
+	for _, k := range kinds {
+		if rank[k] > rank[worst] {
+			worst = k
+		}
+	}
+	return worst
+}
+
 func isUnapprovedEvidence(evidenceClass, evidenceAuthority string) bool {
-	if evidenceClass == "ai_inferred" || evidenceClass == "discovered_candidate" || evidenceClass == "proposed_unapproved" {
+	if evidenceClass == "ai_inferred" {
 		return true
 	}
 	return evidenceAuthority == "discovered_candidate" || evidenceAuthority == "proposed_unapproved"

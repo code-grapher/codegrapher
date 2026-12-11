@@ -62,8 +62,8 @@ func TestFormalOrdinaryPassStillFresh(t *testing.T) {
 	if sum.OverallStatus != "fresh" || sum.MatchedScenarios[0].EffectiveStatus != "pass" || len(sum.ModelEvidenceFiles) != 0 {
 		t.Fatalf("ordinary pass changed: %+v", sum)
 	}
-	sum = evalFormal(t, map[string]any{"evidence_class": "deterministically_verified",
-		"scenarios": []any{scen(fPlain, "pass", map[string]any{"evidence_class": "runtime_observed"})}}, fPlain)
+	sum = evalFormal(t, map[string]any{"evidence_class": "verification_evidence", "evidence_authority": "deterministically_verified",
+		"scenarios": []any{scen(fPlain, "pass", map[string]any{"evidence_class": "verification_evidence", "evidence_authority": "deterministically_verified"})}}, fPlain)
 	if sum.OverallStatus != "fresh" {
 		t.Fatalf("known code classes must stay fresh: %+v", sum)
 	}
@@ -102,7 +102,7 @@ func TestFormalModelByFormalFieldOnly(t *testing.T) {
 func TestFormalMixedModelAndConformance(t *testing.T) {
 	sum := evalFormal(t, map[string]any{"scenarios": []any{
 		scen(fModel, "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"}),
-		scen(fConf, "pass", map[string]any{"evidence_class": "deterministically_verified", "formal": "conformance"}),
+		scen(fConf, "pass", map[string]any{"evidence_class": "verification_evidence", "evidence_authority": "deterministically_verified", "formal": "conformance"}),
 	}}, fModel, fConf)
 	if sum.OverallStatus != "fresh" {
 		t.Fatalf("conformance pass is testing evidence, want fresh: %+v", sum)
@@ -169,9 +169,14 @@ func TestFormalClassifyEvidence(t *testing.T) {
 		want                evidenceKind
 	}{
 		{"", "", "", evidenceCode},
-		{"deterministically_verified", "", "conformance", evidenceCode},
+		{"verification_evidence", "deterministically_verified", "conformance", evidenceCode},
+		{"deterministically_verified", "", "", evidenceUnknown}, // CCI token in the class field
+		{"", "verification_evidence", "", evidenceUnknown},      // class token in the authority field
+		{"model_proved", "bogus", "", evidenceUnknown},
+		{"ai_inferred", "bogus", "", evidenceUnapproved},
+		{"observed_runtime", "runtime_observed", "", evidenceCode},
 		{"ai_inferred", "", "", evidenceUnapproved},
-		{"proposed_unapproved", "", "", evidenceUnapproved},
+		{"", "proposed_unapproved", "", evidenceUnapproved},
 		{"", "discovered_candidate", "", evidenceUnapproved},
 		{"model_proved", "", "", evidenceModel},
 		{"", "model_proved", "", evidenceModel},
@@ -186,9 +191,31 @@ func TestFormalClassifyEvidence(t *testing.T) {
 
 func TestFormalScenarioLevelUnapprovedStillInconclusive(t *testing.T) {
 	sum := evalFormal(t, map[string]any{"scenarios": []any{
-		scen(fPlain, "pass", map[string]any{"evidence_class": "proposed_unapproved"}),
+		scen(fPlain, "pass", map[string]any{"evidence_authority": "proposed_unapproved"}),
 	}}, fPlain)
 	if sum.OverallStatus != "inconclusive" || sum.MatchedScenarios[0].EffectiveStatus != "inconclusive (unapproved_ai_evidence)" {
 		t.Fatalf("unapproved scenario counted: %+v", sum)
+	}
+}
+
+func TestFormalRealReportShapeIsFresh(t *testing.T) {
+	sum := evalFormal(t, map[string]any{"evidence_class": "verification_evidence", "evidence_authority": "deterministically_verified",
+		"scenarios": []any{scen(fPlain, "pass", map[string]any{"evidence_class": "verification_evidence", "evidence_authority": "deterministically_verified"})}}, fPlain)
+	if sum.OverallStatus != "fresh" {
+		t.Fatalf("real report shape must be fresh: %+v", sum)
+	}
+}
+
+func TestFormalUnknownTokenPerVocabulary(t *testing.T) {
+	for _, extra := range []map[string]any{
+		{"evidence_class": "quantum_proved"},
+		{"evidence_class": "deterministically_verified"}, // CCI token in class field
+		{"evidence_authority": "verification_evidence"},  // class token in authority field
+		{"evidence_authority": "quantum_attested"},
+	} {
+		sum := evalFormal(t, map[string]any{"scenarios": []any{scen(fPlain, "pass", extra)}}, fPlain)
+		if sum.OverallStatus != "inconclusive" || sum.MatchedScenarios[0].EffectiveStatus == "pass" {
+			t.Fatalf("%v counted as code verification: %+v", extra, sum)
+		}
 	}
 }
