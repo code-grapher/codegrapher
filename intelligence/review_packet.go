@@ -116,7 +116,18 @@ type RehearseScenarioStatus struct {
 	EffectiveStatus   string   `json:"effectiveStatus"`
 	EvidenceClass     string   `json:"evidenceClass,omitempty"`
 	EvidenceAuthority string   `json:"evidenceAuthority,omitempty"`
-	Stale             bool     `json:"stale"`
+	// Formal is the scenario's reported formal kind ("model" or "conformance"), if any.
+	Formal string `json:"formal,omitempty"`
+	// Case is the nested "### When" case label; (File, Case) is the identity of
+	// a reported row. Empty for a flat scenario.
+	Case string `json:"case,omitempty"`
+	// Note explains a rule applied to this entry (e.g. no changed-file credit).
+	Note string `json:"note,omitempty"`
+	// ModelEvidence marks a scenario that is evidence about a formal model
+	// (evidence_class model_proved or formal=model). It is listed with its
+	// reported status but never counts as code verification.
+	ModelEvidence bool `json:"modelEvidence,omitempty"`
+	Stale         bool `json:"stale"`
 }
 
 // ReviewRehearseSummary is Part 3 of the DEC-08 review packet: Rehearse scenario
@@ -130,6 +141,12 @@ type ReviewRehearseSummary struct {
 	StalenessReasons []string                 `json:"stalenessReasons,omitempty"`
 	DiscoveredFiles  []string                 `json:"discoveredFiles,omitempty"`
 	MatchedScenarios []RehearseScenarioStatus `json:"matchedScenarios,omitempty"`
+	// ModelEvidenceFiles names matched scenarios that are model evidence, kept
+	// separate from code verification.
+	ModelEvidenceFiles []string `json:"modelEvidenceFiles,omitempty"`
+	// IgnoredReportRows lists report rows whose path did not resolve to a file
+	// inside the repository. They match no scenario and affect no verdict.
+	IgnoredReportRows []string `json:"ignoredReportRows,omitempty"`
 }
 
 // ReviewGapsSummary is Part 4 of the DEC-08 review packet: explicit unknowns,
@@ -158,21 +175,31 @@ type ReviewPacket struct {
 	UnknownsAndGaps ReviewGapsSummary     `json:"unknownsAndGaps"`
 }
 
-type rehearseLatestReport struct {
-	GitSHA            string                   `json:"git_sha"`
-	GitDirty          bool                     `json:"git_dirty"`
-	EvidenceClass     string                   `json:"evidence_class,omitempty"`
-	EvidenceAuthority string                   `json:"evidence_authority,omitempty"`
-	StartedAt         string                   `json:"started_at"`
-	Scenarios         []rehearseScenarioReport `json:"scenarios"`
+type rehearseFormalReport struct {
+	GitSHA            string              `json:"git_sha"`
+	GitDirty          bool                `json:"git_dirty"`
+	EvidenceClass     string              `json:"evidence_class,omitempty"`
+	EvidenceAuthority string              `json:"evidence_authority,omitempty"`
+	Formal            string              `json:"formal,omitempty"`
+	ModelEvidence     json.RawMessage     `json:"model_evidence,omitempty"`
+	StartedAt         string              `json:"started_at"`
+	Scenarios         []rehearseFormalRow `json:"scenarios"`
 }
 
-type rehearseScenarioReport struct {
+type rehearseFormalRow struct {
 	File              string   `json:"file"`
 	Status            string   `json:"status"`
 	Verifies          []string `json:"verifies"`
 	EvidenceClass     string   `json:"evidence_class,omitempty"`
 	EvidenceAuthority string   `json:"evidence_authority,omitempty"`
+	Formal            string   `json:"formal,omitempty"`
+	Case              string   `json:"case,omitempty"`
+	// ModelEvidence is the model evidence record of a formal model scenario.
+	ModelEvidence json.RawMessage `json:"model_evidence,omitempty"`
+	// ConformanceEvidence carries the commit a conformance check ran against.
+	ConformanceEvidence *struct {
+		Commit string `json:"commit"`
+	} `json:"conformance_evidence,omitempty"`
 }
 
 type discoveredScenario struct {
@@ -229,14 +256,28 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	if c.federation != nil {
 		fedFP = c.federation.Fingerprint()
 	}
-	cacheKey := reviewPacketCacheKey(baseSHA, headSHA, isDirty, fedFP, opts.Depth, opts.Target)
+	// Dispatch: a report with no formal evidence runs origin/main's evaluator and
+	// cache code verbatim (v2 key); a formal-aware report uses file identity, one
+	// model predicate and no cache (its verdict depends on on-disk identity that
+	// no cache key can see).
+	reportData, reportErr := readRehearseReport(c.projectRoot)
+	formalAware := reportBytesFormalAware(reportData, reportErr)
+	var cacheKey string
+	if formalAware {
+		cacheKey = reviewPacketCacheKey(c.projectRoot, baseSHA, headSHA, currentHEAD, isDirty, fedFP, opts.Depth, opts.Target)
+	} else {
+		cacheKey = reviewPacketCacheKeyLegacy(baseSHA, headSHA, isDirty, fedFP, opts.Depth, opts.Target)
+	}
 	obs := c.beginObservation(true)
-	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
-		var pkt ReviewPacket
-		if err := json.Unmarshal(cached.Payload, &pkt); err == nil {
-			pkt.Node = cached.Node
-			c.finishObservation(&obs, cacheKey, cached, true)
-			return &pkt, nil
+	skipCache := formalAware
+	if !skipCache {
+		if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
+			var pkt ReviewPacket
+			if err := json.Unmarshal(cached.Payload, &pkt); err == nil {
+				pkt.Node = cached.Node
+				c.finishObservation(&obs, cacheKey, cached, true)
+				return &pkt, nil
+			}
 		}
 	}
 
@@ -731,8 +772,9 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	}
 	depFiles[defaultReviewPacketReportPath] = struct{}{}
 
-	rehearseSummary, rehearseUnapproved := evaluateRehearseStatus(
+	rehearseSummary, rehearseUnapproved := evaluateRehearseStatusEntry(
 		c.projectRoot,
+		reportData, reportErr,
 		headSHA,
 		currentHEAD,
 		isDirty,
@@ -777,7 +819,12 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	sortNodeRefs(unverifiedSymbols)
 	affectedFiles := sortedKeys(affectedFileSet)
 
-	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
+	// The report's dependency hash and staleness describe the bytes this
+	// verdict was computed from, never a second read of the file; the format
+	// (disk/store suffix, IndexStale) is main's.
+	depHashes, depList, indexStale := c.resolveDependencyHashesCaptured(depFiles, map[string]*capturedDisk{
+		defaultReviewPacketReportPath: {data: reportData, err: reportErr},
+	})
 	if indexStale {
 		coverageBoundaries = appendUniqueString(coverageBoundaries, "Disk content differs from CodeGraph index for one or more dependency files; run `codegrapher sync` before relying on static graph edges.")
 	}
@@ -859,7 +906,7 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	finalizeNodeSize(node, pkt)
 	entry := c.buildCachedEntry(cacheKey, "GetReviewPacket", node, pkt)
 	cachedPut := false
-	if !indexStale && !hasUnverifiedPins(pinVerifications) && entry != nil {
+	if !indexStale && !hasUnverifiedPins(pinVerifications) && entry != nil && !skipCache {
 		_ = c.cache.Put(cacheKey, entry)
 		cachedPut = true
 	}
@@ -867,7 +914,193 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	return pkt, nil
 }
 
-func reviewPacketCacheKey(baseSHA, headSHA string, dirty bool, fedFP string, depth int, target string) string {
+// readRehearseReport reads latest.json exactly once per request; dispatch,
+// cache choice and evaluation all use these bytes.
+func readRehearseReport(projectRoot string) ([]byte, error) {
+	return os.ReadFile(filepath.Join(projectRoot, filepath.FromSlash(defaultReviewPacketReportPath)))
+}
+
+// reportBytesFormalAware is the dispatch predicate. Only JSON that is invalid
+// at the syntax level (or not an object) goes to legacy, as on origin/main; any
+// other decode problem fails closed to the formal path. Numbers are kept as
+// json.Number so a valid number can never fail the probe, and keys match
+// case-insensitively exactly as Go's struct decoder does; two keys that differ
+// only in case make the report formal-aware.
+//
+// True if, at report level or in any row: a "formal" key is present and neither
+// null nor the empty string, a "model_evidence" key is present and non-null, or
+// evidence_class / evidence_authority equals model_proved.
+func reportBytesFormalAware(data []byte, readErr error) bool {
+	if readErr != nil || !json.Valid(data) {
+		return false
+	}
+	if reportHasDuplicateKeys(data) {
+		return true
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var any0 any
+	if dec.Decode(&any0) != nil {
+		return true // valid JSON the probe cannot read: fail closed
+	}
+	top, ok := any0.(map[string]any)
+	if !ok {
+		return false
+	}
+	// lookup returns the values of every key that equals name case-insensitively.
+	lookup := func(m map[string]any, name string) []any {
+		var out []any
+		for k, v := range m {
+			if strings.EqualFold(k, name) {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	marked := func(m map[string]any) bool {
+		for _, name := range []string{"formal", "model_evidence", "evidence_class", "evidence_authority", "scenarios"} {
+			if len(lookup(m, name)) > 1 {
+				return true // case-only duplicates: fail closed
+			}
+		}
+		for _, v := range lookup(m, "formal") {
+			if v != nil && v != "" {
+				return true
+			}
+		}
+		for _, v := range lookup(m, "model_evidence") {
+			if v != nil {
+				return true
+			}
+		}
+		for _, name := range []string{"evidence_class", "evidence_authority"} {
+			for _, v := range lookup(m, name) {
+				if str, ok := v.(string); ok && str == modelProvedToken {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if marked(top) {
+		return true
+	}
+	for _, v := range lookup(top, "scenarios") {
+		rows, _ := v.([]any)
+		for _, r := range rows {
+			if m, ok := r.(map[string]any); ok && marked(m) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reportHasDuplicateKeys reports whether the report object or any scenario row
+// repeats a key, compared case-insensitively as Go's struct decoder does (the
+// last spelling silently wins there, which can erase a model marker). Only the
+// report object and its rows are checked; nested values are skipped.
+func reportHasDuplicateKeys(data []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	dup := false
+	// The input is valid JSON (checked by the caller), so token errors cannot
+	// occur; any that did would simply end the walk.
+	next := func() json.Token {
+		t, _ := dec.Token()
+		return t
+	}
+	// skip consumes the rest of a value whose first token t is already read.
+	var skip func(t json.Token)
+	skip = func(t json.Token) {
+		d, ok := t.(json.Delim)
+		if !ok {
+			return
+		}
+		for dec.More() {
+			if d == '{' {
+				next() // key
+			}
+			skip(next())
+		}
+		next() // closing delimiter
+	}
+	// object walks one object whose '{' is read; onValue consumes each value.
+	object := func(onValue func(key string, first json.Token)) {
+		// Pairwise EqualFold applies the same simple folding (long s, Kelvin
+		// sign) as encoding/json's field matching.
+		var seen []string
+		for dec.More() {
+			key, _ := next().(string)
+			for _, k := range seen {
+				if strings.EqualFold(k, key) {
+					dup = true
+				}
+			}
+			seen = append(seen, key)
+			onValue(key, next())
+		}
+		next() // closing }
+	}
+	if next() != json.Delim('{') {
+		return false
+	}
+	object(func(key string, v json.Token) {
+		if !strings.EqualFold(key, "scenarios") || v != json.Delim('[') {
+			skip(v)
+			return
+		}
+		for dec.More() {
+			rt := next()
+			if rt != json.Delim('{') {
+				skip(rt)
+				continue
+			}
+			object(func(_ string, first json.Token) { skip(first) })
+		}
+		next() // closing ]
+	})
+	return dup
+}
+
+// evaluateRehearseStatusEntry is the single entry point used by GetReviewPacket.
+func evaluateRehearseStatusEntry(
+	projectRoot string,
+	reportData []byte, reportErr error,
+	headSHA, currentHEAD string,
+	worktreeDirty bool,
+	discovered []discoveredScenario,
+	changedFiles []ChangedFileDiff,
+	impactedSlugs, impactedACRefs, impactedFlowIDs []string,
+) (ReviewRehearseSummary, []string) {
+	if reportBytesFormalAware(reportData, reportErr) {
+		return evaluateRehearseStatus(projectRoot, reportData, reportErr, headSHA, currentHEAD, worktreeDirty, discovered, changedFiles, impactedSlugs, impactedACRefs, impactedFlowIDs)
+	}
+	return evaluateRehearseStatusLegacy(projectRoot, reportData, reportErr, headSHA, currentHEAD, worktreeDirty, discovered, changedFiles, impactedSlugs, impactedACRefs, impactedFlowIDs)
+}
+
+// resolveRepoRoot is the one root resolution used by the cache key and the
+// report evaluator: absolute, symlinks followed.
+func resolveRepoRoot(projectRoot string) (string, error) {
+	abs, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// repoRootID identifies the absolute, symlink-resolved repository root: the
+// report-path validation depends on it, so cached verdicts are per root.
+func repoRootID(projectRoot string) string {
+	root, err := resolveRepoRoot(projectRoot)
+	if err != nil {
+		root = projectRoot
+	}
+	sum := sha256.Sum256([]byte(root))
+	return hex.EncodeToString(sum[:8])
+}
+
+func reviewPacketCacheKey(projectRoot, baseSHA, headSHA, currentHEAD string, dirty bool, fedFP string, depth int, target string) string {
 	dirtyTag := "clean"
 	if dirty {
 		dirtyTag = "dirty"
@@ -875,7 +1108,7 @@ func reviewPacketCacheKey(baseSHA, headSHA string, dirty bool, fedFP string, dep
 	if fedFP == "" {
 		fedFP = "none"
 	}
-	return fmt.Sprintf("review-packet:v2:%s:%s:%s:%s:%d:%s", baseSHA, headSHA, dirtyTag, fedFP, depth, strings.TrimSpace(target))
+	return fmt.Sprintf("review-packet:v5:%s:%s:cur-%s:root-%s:%s:%s:%d:%s", baseSHA, headSHA, currentHEAD, repoRootID(projectRoot), dirtyTag, fedFP, depth, strings.TrimSpace(target))
 }
 
 func (c *Compiler) reviewPacketNeighborhoodDigest(cacheKey string) string {
@@ -1235,6 +1468,34 @@ func extractModelSpecEntityDigests(data []byte, ok bool) map[string]string {
 	return out
 }
 
+// statInsideRoot resolves a report row's path against the repository root,
+// follows symlinks, and returns its file info only when the resolved real path
+// lies inside the symlink-resolved root. Anything unresolvable or outside fails.
+func statInsideRoot(rootReal string, rootErr error, file string) (os.FileInfo, bool) {
+	if rootErr != nil || file == "" {
+		return nil, false
+	}
+	p := filepath.FromSlash(file)
+	if !filepath.IsAbs(p) {
+		// Raw concatenation, no Clean/Join: ".." must apply after symlinks, as
+		// the OS does.
+		p = rootReal + string(filepath.Separator) + p
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return nil, false
+	}
+	rel, err := filepath.Rel(rootReal, real)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, false
+	}
+	info, err := os.Stat(real)
+	if err != nil {
+		return nil, false
+	}
+	return info, true
+}
+
 func discoverRehearseScenarios(projectRoot string) []discoveredScenario {
 	if projectRoot == "" {
 		return nil
@@ -1323,7 +1584,9 @@ func parseScenarioVerifies(body string) []string {
 }
 
 func evaluateRehearseStatus(
-	projectRoot, headSHA, currentHEAD string,
+	projectRoot string,
+	reportData []byte, reportErr error,
+	headSHA, currentHEAD string,
 	worktreeDirty bool,
 	discovered []discoveredScenario,
 	changedFiles []ChangedFileDiff,
@@ -1376,11 +1639,11 @@ func evaluateRehearseStatus(
 		}
 	}
 
-	reportAbs := filepath.Join(projectRoot, filepath.FromSlash(defaultReviewPacketReportPath))
-	data, err := os.ReadFile(reportAbs)
-	var report *rehearseLatestReport
+	data, err := reportData, reportErr
+	var report *rehearseFormalReport
 	var staleness []string
 	var unapprovedAI []string
+	reportKind := evidenceCode
 
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1391,8 +1654,14 @@ func evaluateRehearseStatus(
 		}
 	} else {
 		summary.ReportPath = defaultReviewPacketReportPath
-		var rep rehearseLatestReport
-		if uerr := json.Unmarshal(data, &rep); uerr != nil {
+		var rep rehearseFormalReport
+		if reportHasDuplicateKeys(data) {
+			// Deliberate difference from origin/main for hand-edited reports:
+			// Go's decoder keeps the last of repeated (case-insensitive) keys,
+			// which can erase a model marker, so such a report fails closed.
+			summary.OverallStatus = "inconclusive"
+			staleness = append(staleness, "duplicate_report_keys (a key repeats in the report or a scenario row)")
+		} else if uerr := json.Unmarshal(data, &rep); uerr != nil {
 			summary.OverallStatus = "inconclusive"
 			staleness = append(staleness, fmt.Sprintf("invalid_report_json (%v)", uerr))
 		} else {
@@ -1422,14 +1691,85 @@ func evaluateRehearseStatus(
 				unapprovedAI = append(unapprovedAI, msg)
 				staleness = append(staleness, "unapproved_ai_inferred_evidence")
 			}
+			reportKind = classifyEvidence(rep.EvidenceClass, rep.EvidenceAuthority, rep.Formal)
+			if hasModelRecord(rep.ModelEvidence) {
+				reportKind = evidenceModel
+			}
+			if reportKind == evidenceModel || reportKind == evidenceUnknown {
+				staleness = append(staleness, fmt.Sprintf("report_evidence_not_code_verification (class=%q authority=%q formal=%q)", rep.EvidenceClass, rep.EvidenceAuthority, rep.Formal))
+			}
 		}
 	}
 
-	reportByFile := map[string]rehearseScenarioReport{}
+	// Rows and discovered scenarios are matched by on-disk file identity
+	// (os.SameFile after symlink resolution), never by path string: this covers
+	// case aliases, symlinks, "./", ".." and root spellings, and keeps distinct
+	// files distinct on case-sensitive filesystems.
+	type identifiedRow struct {
+		info os.FileInfo
+		row  rehearseFormalRow
+	}
+	var identified []identifiedRow
+	var badRowPaths []string
+	var unmatchedModelRows []string
+	var unplacedFailRows []string // failing rows that cannot be placed in the root
+	var staleCommitRows []string  // conformance rows recorded at another commit
+	// Resolve the root once: absolute, symlinks followed.
+	rootReal, rootErr := resolveRepoRoot(projectRoot)
+	var discoveredInfos []os.FileInfo
+	for _, sc := range discovered {
+		if info, err := os.Stat(filepath.Join(rootReal, filepath.FromSlash(sc.File))); err == nil {
+			discoveredInfos = append(discoveredInfos, info)
+		}
+	}
 	if report != nil {
 		for _, sr := range report.Scenarios {
-			reportByFile[filepath.ToSlash(sr.File)] = sr
+			// A row with no evidence fields of its own inherits the report-level
+			// fields so the report can never launder it into code evidence.
+			if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" && !hasModelEvidenceRecord(sr) {
+				sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal, sr.ModelEvidence = report.EvidenceClass, report.EvidenceAuthority, report.Formal, report.ModelEvidence
+			}
+			if ce := sr.ConformanceEvidence; ce != nil && ce.Commit != "" && report.GitSHA != "" && ce.Commit != report.GitSHA {
+				staleCommitRows = append(staleCommitRows, fmt.Sprintf("%s@%s", sr.File, shortSHA(ce.Commit)))
+			}
+			info, ok := statInsideRoot(rootReal, rootErr, sr.File)
+			if !ok {
+				badRowPaths = append(badRowPaths, sr.File)
+				if sr.Status == "fail" {
+					unplacedFailRows = append(unplacedFailRows, sr.File)
+				}
+				if rowHasFormalMarker(sr) {
+					unmatchedModelRows = append(unmatchedModelRows, sr.File)
+				}
+				continue
+			}
+			identified = append(identified, identifiedRow{info: info, row: sr})
+			if rowHasFormalMarker(sr) {
+				found := false
+				for _, di := range discoveredInfos {
+					if os.SameFile(di, info) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					unmatchedModelRows = append(unmatchedModelRows, sr.File)
+				}
+			}
 		}
+	}
+	rowsFor := func(sc discoveredScenario) []rehearseFormalRow {
+		scInfo, err := os.Stat(filepath.Join(rootReal, filepath.FromSlash(sc.File)))
+		if err != nil {
+			return nil
+		}
+		var out []rehearseFormalRow
+		for _, ir := range identified {
+			if os.SameFile(scInfo, ir.info) {
+				out = append(out, ir.row)
+			}
+		}
+		return out
 	}
 
 	isReportStale := len(staleness) > 0
@@ -1437,42 +1777,155 @@ func evaluateRehearseStatus(
 	anyMissingScenario := false
 	anyUnapprovedScenario := false
 
+	rowKind := rowKindOf
+
 	for _, sc := range matched {
-		item := RehearseScenarioStatus{
+		base := RehearseScenarioStatus{
 			File:      sc.File,
 			Verifies:  sc.Verifies,
 			MatchedBy: matchedByMap[sc.File],
 		}
-		if sr, ok := reportByFile[sc.File]; ok {
-			item.ReportedStatus = sr.Status
-			item.EvidenceClass = sr.EvidenceClass
-			item.EvidenceAuthority = sr.EvidenceAuthority
-			if len(item.Verifies) == 0 && len(sr.Verifies) > 0 {
-				item.Verifies = sr.Verifies
+		// Row identity is (file, case): one row per nested "### When" case.
+		// Only true duplicates of the same (file, case) are conflicts.
+		var caseOrder []string
+		byCase := map[string][]rehearseFormalRow{}
+		for _, row := range rowsFor(sc) {
+			if _, seen := byCase[row.Case]; !seen {
+				caseOrder = append(caseOrder, row.Case)
 			}
-			if isUnapprovedEvidence(sr.EvidenceClass, sr.EvidenceAuthority) {
-				anyUnapprovedScenario = true
-				item.Stale = true
-				item.EffectiveStatus = "inconclusive (unapproved_ai_evidence)"
-				unapprovedAI = appendUniqueString(unapprovedAI, fmt.Sprintf("Rehearsal scenario %s uses unapproved evidence (class=%q authority=%q)", sc.File, sr.EvidenceClass, sr.EvidenceAuthority))
-			} else if isReportStale {
-				item.Stale = true
-				item.EffectiveStatus = sr.Status + " (stale)"
-			} else {
-				item.EffectiveStatus = sr.Status
-				if sr.Status == "fail" {
-					anyFail = true
-				} else if sr.Status != "pass" {
-					anyMissingScenario = true
-				}
-			}
-		} else {
+			byCase[row.Case] = append(byCase[row.Case], row)
+		}
+		// Rows are never reduced on the formal path: every row is a distinct
+		// execution of one run, so all of them count and the worst verdict wins.
+		if len(caseOrder) == 0 {
+			item := base
 			anyMissingScenario = true
 			item.ReportedStatus = "missing"
 			item.EffectiveStatus = "unrun"
 			item.Stale = isReportStale
+			summary.MatchedScenarios = append(summary.MatchedScenarios, item)
+			continue
 		}
-		summary.MatchedScenarios = append(summary.MatchedScenarios, item)
+		fileModel := fileHasModelRow(rowsFor(sc))
+		if fileModel {
+			summary.ModelEvidenceFiles = appendUniqueString(summary.ModelEvidenceFiles, sc.File)
+		}
+		for _, cs := range caseOrder {
+			rows := byCase[cs]
+			sr := rows[0]
+			for _, row := range rows[1:] {
+				if rowWorse(row, sr) {
+					sr = row
+				}
+			}
+			// The code verdict must show the failing code row whenever one exists.
+			for _, row := range rows {
+				if rowKind(row) == evidenceCode && row.Status == "fail" {
+					sr = row
+					break
+				}
+			}
+			item := base
+			item.Case = cs
+			item.ReportedStatus = sr.Status
+			item.EvidenceClass = sr.EvidenceClass
+			item.EvidenceAuthority = sr.EvidenceAuthority
+			item.Formal = sr.Formal
+			if len(item.Verifies) == 0 && len(sr.Verifies) > 0 {
+				item.Verifies = sr.Verifies
+			}
+			kind := rowKind(sr)
+			if rowIsModel(sr) {
+				item.ModelEvidence = true
+			}
+			hasModelRow, hasCodeRow := false, false
+			for _, row := range rows {
+				if rowIsModel(row) {
+					hasModelRow = true
+				} else if rowKind(row) == evidenceCode {
+					hasCodeRow = true
+				}
+			}
+			if hasModelRow && hasCodeRow {
+				// Conflicting duplicate rows for one (file, case): fail closed.
+				anyMissingScenario = true
+			}
+			for _, row := range rows {
+				rk := rowKind(row)
+				switch {
+				case rk == evidenceUnapproved:
+					anyUnapprovedScenario = true
+					unapprovedAI = appendUniqueString(unapprovedAI, fmt.Sprintf("Rehearsal scenario %s uses unapproved evidence (class=%q authority=%q)", sc.File, row.EvidenceClass, row.EvidenceAuthority))
+				case rk == evidenceUnknown:
+					anyMissingScenario = true
+				case rk == evidenceCode && !isReportStale:
+					if row.Status == "fail" {
+						anyFail = true
+					} else if row.Status != "pass" {
+						anyMissingScenario = true
+					}
+				}
+			}
+			switch {
+			case kind == evidenceUnapproved:
+				item.Stale = true
+				item.EffectiveStatus = "inconclusive (unapproved_ai_evidence)"
+			case kind == evidenceModel:
+				item.ModelEvidence = true
+				item.Stale = isReportStale
+				item.EffectiveStatus = "model evidence, not code verification"
+			case kind == evidenceUnknown:
+				item.Stale = true
+				item.EffectiveStatus = "inconclusive (unknown_evidence_class)"
+			case isReportStale:
+				item.Stale = true
+				item.EffectiveStatus = sr.Status + " (stale)"
+			default:
+				item.EffectiveStatus = sr.Status
+			}
+			summary.MatchedScenarios = append(summary.MatchedScenarios, item)
+		}
+	}
+	// One place, after matching and before the verdict: a scenario file with any
+	// model row gets no match credit of any kind (file, flow, Verifies, ...). Its
+	// code rows can still make the packet failing or missing, never fresh.
+	codeCount := 0 // entries that may earn credit
+	for i := range summary.MatchedScenarios {
+		ms := &summary.MatchedScenarios[i]
+		if slices.Contains(summary.ModelEvidenceFiles, ms.File) {
+			ms.MatchedBy = nil
+			ms.Note = noChangedFileCreditNote
+		} else {
+			codeCount++
+		}
+	}
+	if len(unmatchedModelRows) > 0 {
+		// A model-marked row that matches no discovered scenario by file identity
+		// cannot be ignored: the model evidence it carries may belong to a file
+		// we cannot see. Fail closed. Ordinary unmatched rows stay ignored.
+		anyMissingScenario = true
+		staleness = append(staleness, fmt.Sprintf("model_row_matches_no_discovered_scenario (%s)", strings.Join(unmatchedModelRows, ", ")))
+	}
+	if len(unplacedFailRows) > 0 {
+		// A failing row that cannot be placed or resolved can never be ignored.
+		anyMissingScenario = true
+		staleness = append(staleness, fmt.Sprintf("failing_row_not_placed_in_repository (%s)", strings.Join(unplacedFailRows, ", ")))
+	}
+	if len(staleCommitRows) > 0 {
+		// A conformance result recorded at another commit says nothing about this one.
+		anyMissingScenario = true
+		staleness = append(staleness, fmt.Sprintf("conformance_commit_differs_from_report (%s)", strings.Join(staleCommitRows, ", ")))
+	}
+	if len(badRowPaths) > 0 {
+		// A row that cannot be resolved inside the repository can never be the
+		// same file as a discovered scenario, so it cannot credit or taint
+		// anything. It is ignored (as before) and only noted, non-blocking.
+		summary.IgnoredReportRows = badRowPaths
+	}
+	if len(summary.ModelEvidenceFiles) > 0 && codeCount == 0 {
+		// Every matched scenario is model-only: no code evidence at all.
+		anyMissingScenario = true
+		staleness = append(staleness, "model_evidence_only_no_code_verification")
 	}
 
 	switch {
@@ -1484,12 +1937,14 @@ func evaluateRehearseStatus(
 		summary.OverallStatus = "failing"
 	case isReportStale:
 		// Distinguish dirty/advanced SHA staleness vs unapproved/missing SHA inconclusiveness.
-		if slices.Contains(staleness, "missing_report_git_sha") || slices.Contains(staleness, "unknown_current_head") || slices.Contains(staleness, "unapproved_ai_inferred_evidence") {
+		if slices.Contains(staleness, "missing_report_git_sha") || slices.Contains(staleness, "unknown_current_head") || slices.Contains(staleness, "unapproved_ai_inferred_evidence") || reportKind == evidenceModel || reportKind == evidenceUnknown {
 			summary.OverallStatus = "inconclusive"
 		} else {
 			summary.OverallStatus = "stale"
 		}
 	case anyUnapprovedScenario:
+		summary.OverallStatus = "inconclusive"
+	case len(unmatchedModelRows) > 0, len(unplacedFailRows) > 0, len(staleCommitRows) > 0:
 		summary.OverallStatus = "inconclusive"
 	case len(matched) == 0:
 		staleness = append(staleness, "no_matched_rehearse_scenarios")
@@ -1512,6 +1967,168 @@ func hasUnverifiedPins(pins []federation.PinStatus) bool {
 		}
 	}
 	return false
+}
+
+type evidenceKind int
+
+const (
+	evidenceCode evidenceKind = iota
+	evidenceUnapproved
+	evidenceModel
+	evidenceUnknown
+)
+
+// The CLI emits two vocabularies. evidence_class holds epistemic classes;
+// evidence_authority holds CCI classes. Each field is checked against its own
+// closed set. The empty value is legacy and counts as ordinary evidence.
+var (
+	codeEvidenceClasses = map[string]bool{
+		"": true, "verification_evidence": true, "deterministic_fact": true,
+		"observed_runtime": true, "authoritative_spec": true,
+	}
+	codeEvidenceAuthorities = map[string]bool{
+		"": true, "deterministically_verified": true, "empirically_attested": true,
+		"runtime_observed": true,
+	}
+)
+
+func classifyEvidenceField(value string, code map[string]bool, unapproved ...string) evidenceKind {
+	switch {
+	case slices.Contains(unapproved, value):
+		return evidenceUnapproved
+	case isModelMarker(value, "", "", false):
+		return evidenceModel
+	case !code[value]:
+		return evidenceUnknown
+	}
+	return evidenceCode
+}
+
+// classifyEvidence takes the worst of the class and authority verdicts
+// (unapproved, then unknown, then model, then code); formal=model alone also
+// means model. Model evidence is about a formal model, never the
+// implementation; unknown values fail closed.
+func classifyEvidence(evidenceClass, evidenceAuthority, formal string) evidenceKind {
+	if isModelMarker(evidenceClass, evidenceAuthority, formal, false) {
+		return evidenceModel
+	}
+	return worstEvidence(
+		classifyEvidenceField(evidenceClass, codeEvidenceClasses, "ai_inferred"),
+		classifyEvidenceField(evidenceAuthority, codeEvidenceAuthorities, "discovered_candidate", "proposed_unapproved"),
+		formalKind(formal),
+	)
+}
+
+// formalKind accepts only empty, "model" and "conformance"; any other value
+// fails closed.
+// rowWorse reports whether scenario row a must win over b when a report holds
+// several rows for one file: the worst classification wins, then the worst
+// status (anything other than pass beats pass). Rows never erase each other.
+func rowWorse(a, b rehearseFormalRow) bool {
+	ka := rowKindOf(a)
+	kb := rowKindOf(b)
+	if ka != kb {
+		return worstEvidence(ka, kb) == ka
+	}
+	return a.Status != "pass" && b.Status == "pass"
+}
+
+func fileHasModelRow(rows []rehearseFormalRow) bool {
+	for _, r := range rows {
+		if rowIsModel(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// rowHasFormalMarker is true for any row that carries formal evidence of any
+// kind, recognised or malformed: a non-empty formal, a model_evidence record, or
+// a model_proved class or authority. An unresolved or unmatched row with such a
+// marker fails closed.
+func rowHasFormalMarker(r rehearseFormalRow) bool {
+	return r.Formal != "" || hasModelEvidenceRecord(r) || r.EvidenceClass == modelProvedToken || r.EvidenceAuthority == modelProvedToken
+}
+
+// hasModelEvidenceRecord reports whether the row carries a model_evidence record.
+func hasModelEvidenceRecord(r rehearseFormalRow) bool { return hasModelRecord(r.ModelEvidence) }
+
+func hasModelRecord(raw json.RawMessage) bool {
+	m := strings.TrimSpace(string(raw))
+	return m != "" && m != "null"
+}
+
+// isModelMarker is THE model predicate: formal=model, a model_evidence record,
+// or a class or authority of model_proved. proposed_unapproved alone is not
+// model. Every classifier goes through it.
+func isModelMarker(class, authority, formal string, record bool) bool {
+	return formal == modelFormalValue || record || class == modelProvedToken || authority == modelProvedToken
+}
+
+const (
+	modelProvedToken = "model_proved"
+	modelFormalValue = "model"
+)
+
+// rowIsModel applies the model predicate to a report row (report-level fields
+// are already inherited onto rows with none of their own).
+func rowIsModel(r rehearseFormalRow) bool {
+	return isModelMarker(r.EvidenceClass, r.EvidenceAuthority, r.Formal, hasModelEvidenceRecord(r))
+}
+
+// rowKindOf classifies one row. A model row is always evidenceModel: it never
+// contributes a code pass, a code fail or a missing verdict.
+func rowKindOf(r rehearseFormalRow) evidenceKind {
+	if rowIsModel(r) {
+		return evidenceModel
+	}
+	return classifyEvidence(r.EvidenceClass, r.EvidenceAuthority, r.Formal)
+}
+
+// noChangedFileCreditNote is shown on every entry of a scenario file that has
+// any model row: such a file earns no match credit of any kind.
+const noChangedFileCreditNote = "model case present: no match credit from this file"
+
+// mdCodeSpan renders s as a Markdown code span whose fence is longer than any
+// backtick run inside s.
+func mdCodeSpan(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	longest, run := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", longest+1)
+	pad := ""
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		pad = " "
+	}
+	return fence + pad + s + pad + fence
+}
+
+func formalKind(formal string) evidenceKind {
+	switch {
+	case isModelMarker("", "", formal, false):
+		return evidenceModel
+	case formal == "" || formal == "conformance":
+		return evidenceCode
+	}
+	return evidenceUnknown
+}
+
+func worstEvidence(kinds ...evidenceKind) evidenceKind {
+	rank := map[evidenceKind]int{evidenceCode: 0, evidenceModel: 1, evidenceUnknown: 2, evidenceUnapproved: 3}
+	worst := evidenceCode
+	for _, k := range kinds {
+		if rank[k] > rank[worst] {
+			worst = k
+		}
+	}
+	return worst
 }
 
 func isUnapprovedEvidence(evidenceClass, evidenceAuthority string) bool {
@@ -1725,7 +2342,7 @@ func buildRecommendedNextSteps(
 	if len(rehearse.MatchedScenarios) > 0 {
 		var files []string
 		for _, ms := range rehearse.MatchedScenarios {
-			files = append(files, ms.File)
+			files = appendUniqueString(files, ms.File)
 		}
 		steps = append(steps, fmt.Sprintf("specscore rehearse run --compare %s..%s %s", baseRef, headRef, strings.Join(files, " ")))
 	}
@@ -1877,8 +2494,21 @@ func FormatReviewPacketMarkdown(p *ReviewPacket) string {
 	}
 	fmt.Fprintf(&b, "- **Discovered Scenarios:** %d | **Matched Scenarios:** %d\n", len(p.Rehearse.DiscoveredFiles), len(p.Rehearse.MatchedScenarios))
 	for _, ms := range p.Rehearse.MatchedScenarios {
-		fmt.Fprintf(&b, "  - `%s`: reported=`%s`, effective=`%s` (matchedBy=%s)\n",
-			ms.File, ms.ReportedStatus, ms.EffectiveStatus, strings.Join(ms.MatchedBy, ","))
+		label := "`" + ms.File + "`"
+		if ms.Case != "" {
+			label += " [case: " + mdCodeSpan(ms.Case) + "]"
+		}
+		fmt.Fprintf(&b, "  - %s: reported=`%s`, effective=`%s` (matchedBy=%s)\n",
+			label, ms.ReportedStatus, ms.EffectiveStatus, strings.Join(ms.MatchedBy, ","))
+		if ms.Note != "" {
+			fmt.Fprintf(&b, "    - %s\n", ms.Note)
+		}
+		if ms.ModelEvidence {
+			b.WriteString("    - model evidence about a formal model; not verification of the code\n")
+		}
+	}
+	if len(p.Rehearse.IgnoredReportRows) > 0 {
+		fmt.Fprintf(&b, "- Ignored report rows (path not resolvable inside the repository; no effect on the verdict): %d\n", len(p.Rehearse.IgnoredReportRows))
 	}
 	b.WriteString("\n")
 
