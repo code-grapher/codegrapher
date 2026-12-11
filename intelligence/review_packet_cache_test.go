@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -175,5 +176,71 @@ func TestReviewPacketCacheNotSharedAcrossWorktrees(t *testing.T) {
 	}
 	if got.Node.CacheHit {
 		t.Fatalf("worktree B was served worktree A's cached packet")
+	}
+}
+
+// The verdict must not depend on how the repository root is spelled: warm the
+// cache via the real path, then request via a symlinked spelling.
+func TestReviewPacketRootSpellingDoesNotChangeVerdict(t *testing.T) {
+	t.Setenv("WB_CCI_DIR", t.TempDir())
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realRoot := filepath.Join(parent, "repo")
+	linkRoot := filepath.Join(parent, "link")
+	if err := os.Mkdir(realRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realRoot, linkRoot); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	initGitRepo(t, realRoot)
+	writeRepoFile(t, realRoot, "go.mod", "module example.com/r\n\ngo 1.24\n")
+	writeRepoFile(t, realRoot, "a.go", "package r\n\nfunc A() int { return 1 }\n")
+	runGitCmd(t, realRoot, "add", ".")
+	runGitCmd(t, realRoot, "commit", "-q", "-m", "base")
+	baseSHA := runGitCmd(t, realRoot, "rev-parse", "HEAD")
+	const scen = "spec/features/r/_tests/s.md"
+	writeRepoFile(t, realRoot, "a.go", "package r\n\nfunc A() int { return 2 }\n")
+	writeRepoFile(t, realRoot, scen, "# Scenario\nexercises a.go\n")
+	runGitCmd(t, realRoot, "add", ".")
+	runGitCmd(t, realRoot, "commit", "-q", "-m", "head")
+	headSHA := runGitCmd(t, realRoot, "rev-parse", "HEAD")
+	report, _ := json.Marshal(map[string]any{"git_sha": headSHA, "git_dirty": false, "scenarios": []any{
+		map[string]any{"file": filepath.Join(realRoot, scen), "status": "pass"}, // absolute, real spelling
+	}})
+	// The report is git-ignored so it can name the HEAD it was recorded at.
+	writeRepoFile(t, realRoot, ".git/info/exclude", ".specscore/\n.codegraph/\n")
+	writeRepoFile(t, realRoot, ".specscore/rehearse/latest.json", string(report))
+
+	idx, _, err := indexer.Init(realRoot, indexer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = idx.Close() })
+	newComp := func(root string, cache intelligence.Cache) *intelligence.Compiler {
+		return intelligence.NewMultiStoreCompiler(idx.Stores(), intelligence.WithProjectRoot(root), intelligence.WithCache(cache))
+	}
+	head := headSHA
+	shared := intelligence.NewMemoryCache()
+	pa, err := newComp(realRoot, shared).GetReviewPacket(baseSHA, head, intelligence.ReviewPacketOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pa.Rehearse.OverallStatus != "fresh" {
+		t.Fatalf("precondition: real-root packet should be fresh, got %+v", pa.Rehearse)
+	}
+	cold, err := newComp(linkRoot, intelligence.NewMemoryCache()).GetReviewPacket(baseSHA, head, intelligence.ReviewPacketOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warm, err := newComp(linkRoot, shared).GetReviewPacket(baseSHA, head, intelligence.ReviewPacketOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pa.Rehearse.OverallStatus != cold.Rehearse.OverallStatus || warm.Rehearse.OverallStatus != cold.Rehearse.OverallStatus {
+		t.Fatalf("root spelling changed the verdict: real=%s symlink-cold=%s symlink-warm=%s",
+			pa.Rehearse.OverallStatus, cold.Rehearse.OverallStatus, warm.Rehearse.OverallStatus)
 	}
 }

@@ -1267,6 +1267,32 @@ func extractModelSpecEntityDigests(data []byte, ok bool) map[string]string {
 	return out
 }
 
+// statInsideRoot resolves a report row's path against the repository root,
+// follows symlinks, and returns its file info only when the resolved real path
+// lies inside the symlink-resolved root. Anything unresolvable or outside fails.
+func statInsideRoot(rootReal string, rootErr error, projectRoot, file string) (os.FileInfo, bool) {
+	if rootErr != nil || file == "" {
+		return nil, false
+	}
+	p := filepath.FromSlash(file)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(projectRoot, p)
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return nil, false
+	}
+	rel, err := filepath.Rel(rootReal, real)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, false
+	}
+	info, err := os.Stat(real)
+	if err != nil {
+		return nil, false
+	}
+	return info, true
+}
+
 // canonicalRehearsePath is the one canonical form of a scenario path, shared by
 // discovery and report rows: slash form relative to the repository root, with
 // "./" and ".." resolved and a leading repository-root prefix stripped. A path
@@ -1489,24 +1515,44 @@ func evaluateRehearseStatus(
 		}
 	}
 
-	reportRows := map[string][]rehearseScenarioReport{}
+	// Rows and discovered scenarios are matched by on-disk file identity
+	// (os.SameFile after symlink resolution), never by path string: this covers
+	// case aliases, symlinks, "./", ".." and root spellings, and keeps distinct
+	// files distinct on case-sensitive filesystems.
+	type identifiedRow struct {
+		info os.FileInfo
+		row  rehearseScenarioReport
+	}
+	var identified []identifiedRow
 	var badRowPaths []string
 	if report != nil {
+		rootReal, rootErr := filepath.EvalSymlinks(projectRoot)
 		for _, sr := range report.Scenarios {
-			// A row with no evidence fields of its own inherits a report-level
-			// model/unknown class so the report can never launder it into code.
+			// A row with no evidence fields of its own inherits the report-level
+			// fields so the report can never launder it into code evidence.
 			if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" {
 				sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal = report.EvidenceClass, report.EvidenceAuthority, report.Formal
 			}
-			canon, ok := canonicalRehearsePath(projectRoot, sr.File)
+			info, ok := statInsideRoot(rootReal, rootErr, projectRoot, sr.File)
 			if !ok {
 				badRowPaths = append(badRowPaths, sr.File)
 				continue
 			}
-			// Case aliases share one bucket (stricter on case-sensitive filesystems).
-			key := strings.ToLower(canon)
-			reportRows[key] = append(reportRows[key], sr)
+			identified = append(identified, identifiedRow{info: info, row: sr})
 		}
+	}
+	rowsFor := func(sc discoveredScenario) []rehearseScenarioReport {
+		scInfo, err := os.Stat(filepath.Join(projectRoot, filepath.FromSlash(sc.File)))
+		if err != nil {
+			return nil
+		}
+		var out []rehearseScenarioReport
+		for _, ir := range identified {
+			if os.SameFile(scInfo, ir.info) {
+				out = append(out, ir.row)
+			}
+		}
+		return out
 	}
 
 	isReportStale := len(staleness) > 0
@@ -1534,7 +1580,7 @@ func evaluateRehearseStatus(
 		// Only true duplicates of the same (file, case) are conflicts.
 		var caseOrder []string
 		byCase := map[string][]rehearseScenarioReport{}
-		for _, row := range reportRows[strings.ToLower(sc.File)] {
+		for _, row := range rowsFor(sc) {
 			if _, seen := byCase[row.Case]; !seen {
 				caseOrder = append(caseOrder, row.Case)
 			}
@@ -1549,7 +1595,7 @@ func evaluateRehearseStatus(
 			summary.MatchedScenarios = append(summary.MatchedScenarios, item)
 			continue
 		}
-		fileModel := fileHasModelRow(reportRows[strings.ToLower(sc.File)])
+		fileModel := fileHasModelRow(rowsFor(sc))
 		if fileModel {
 			summary.ModelEvidenceFiles = appendUniqueString(summary.ModelEvidenceFiles, sc.File)
 		}

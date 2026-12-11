@@ -21,9 +21,23 @@ func formalScenarios(files ...string) []discoveredScenario {
 
 // evalFormal writes a latest.json (report map) and evaluates the status for
 // the given discovered scenarios, all matched through the billing-core slug.
+func touchScenario(t *testing.T, root, rel string) {
+	t.Helper()
+	abs := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(abs, []byte("scenario\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func evalFormal(t *testing.T, report map[string]any, files ...string) ReviewRehearseSummary {
 	t.Helper()
 	root := t.TempDir()
+	for _, f := range files {
+		touchScenario(t, root, f)
+	}
 	if report != nil {
 		report["git_sha"] = formalHead
 		report["git_dirty"] = false
@@ -357,6 +371,7 @@ func TestFormalNestedCasesAreSeparateRows(t *testing.T) {
 func evalBody(t *testing.T, body string, rows []any) ReviewRehearseSummary {
 	t.Helper()
 	root := t.TempDir()
+	touchScenario(t, root, fPlain)
 	raw, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": rows})
 	abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
@@ -455,6 +470,7 @@ func TestFormalMarkdownEscapesCaseLabel(t *testing.T) {
 
 func TestFormalModelFileGetsNoCreditOfAnyKind(t *testing.T) {
 	root := t.TempDir()
+	touchScenario(t, root, fModel)
 	rows := []any{
 		scen(fModel, "pass", map[string]any{"case": "model", "evidence_class": "model_proved", "formal": "model"}),
 		scen(fModel, "pass", map[string]any{"case": "code"}),
@@ -555,27 +571,92 @@ func TestFormalModelMarkerFlagAndReportLevelFormal(t *testing.T) {
 	}
 }
 
-func TestFormalCaseAliasSharesOneBucket(t *testing.T) {
-	root := t.TempDir()
-	rows := []any{
-		scen("spec/features/billing-core/_tests/Proof.md", "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"}),
-		scen("spec/features/billing-core/_tests/proof.md", "pass", nil),
+// evalFiles evaluates one discovered scenario against explicit report rows in a
+// root where the given files already exist.
+func evalIn(t *testing.T, root, discovered string, rows []any) ReviewRehearseSummary {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": rows})
+	abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+	if err := os.WriteFile(abs, raw, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	for _, disc := range []string{"spec/features/billing-core/_tests/proof.md", "spec/features/billing-core/_tests/Proof.md"} {
-		raw, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": rows})
-		abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
-		_ = os.MkdirAll(filepath.Dir(abs), 0o755)
-		if err := os.WriteFile(abs, raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false,
-			[]discoveredScenario{{File: disc, Verifies: []string{"billing-core#ac:x"}}}, nil, []string{"billing-core"}, nil, nil)
-		if sum.OverallStatus == "fresh" || !slices.Contains(sum.ModelEvidenceFiles, disc) {
-			t.Fatalf("discovered %s: case alias bypassed the model-file rule: %+v", disc, sum)
-		}
-		if sum.MatchedScenarios[0].File != disc {
-			t.Fatalf("display must keep discovery's spelling: %+v", sum.MatchedScenarios[0])
-		}
+	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false,
+		[]discoveredScenario{{File: discovered, Verifies: []string{"billing-core#ac:x"}}}, nil, []string{"billing-core"}, nil, nil)
+	return sum
+}
+
+func TestFormalCaseAliasOnCaseInsensitiveFSSharesBucket(t *testing.T) {
+	root := t.TempDir()
+	const lower = "spec/features/billing-core/_tests/proof.md"
+	const upper = "spec/features/billing-core/_tests/Proof.md"
+	touchScenario(t, root, lower)
+	a, errA := os.Stat(filepath.Join(root, filepath.FromSlash(lower)))
+	b, errB := os.Stat(filepath.Join(root, filepath.FromSlash(upper)))
+	if errA != nil || errB != nil || !os.SameFile(a, b) {
+		t.Skip("filesystem is case-sensitive: aliases are distinct files")
+	}
+	sum := evalIn(t, root, lower, []any{
+		scen(upper, "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"}),
+		scen(lower, "pass", nil),
+	})
+	if sum.OverallStatus == "fresh" || !slices.Contains(sum.ModelEvidenceFiles, lower) {
+		t.Fatalf("case alias bypassed the model-file rule: %+v", sum)
+	}
+}
+
+func TestFormalCaseSensitiveDistinctFilesStaySeparate(t *testing.T) {
+	root := t.TempDir()
+	const lower = "spec/features/billing-core/_tests/proof.md"
+	const upper = "spec/features/billing-core/_tests/Proof.md"
+	touchScenario(t, root, lower)
+	touchScenario(t, root, upper)
+	a, _ := os.Stat(filepath.Join(root, filepath.FromSlash(lower)))
+	b, _ := os.Stat(filepath.Join(root, filepath.FromSlash(upper)))
+	if os.SameFile(a, b) {
+		t.Skip("filesystem is case-insensitive")
+	}
+	// A pass for proof.md never credits the distinct file Proof.md.
+	sum := evalIn(t, root, upper, []any{scen(lower, "pass", nil)})
+	if sum.OverallStatus == "fresh" || sum.MatchedScenarios[0].EffectiveStatus != "unrun" {
+		t.Fatalf("proof.md credited Proof.md: %+v", sum)
+	}
+	// And a model row on proof.md does not taint Proof.md's own code pass.
+	sum = evalIn(t, root, upper, []any{
+		scen(lower, "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"}),
+		scen(upper, "pass", nil),
+	})
+	if sum.OverallStatus != "fresh" || len(sum.ModelEvidenceFiles) != 0 {
+		t.Fatalf("distinct files were merged: %+v", sum)
+	}
+}
+
+func TestFormalSymlinkAliasSharesModelBucket(t *testing.T) {
+	root := t.TempDir()
+	const real = "spec/features/billing-core/_tests/real.md"
+	const alias = "spec/features/billing-core/_tests/alias.md"
+	touchScenario(t, root, real)
+	if err := os.Symlink("real.md", filepath.Join(root, filepath.FromSlash(alias))); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	sum := evalIn(t, root, real, []any{
+		scen(real, "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"}),
+		scen(alias, "pass", nil),
+	})
+	if sum.OverallStatus == "fresh" || !slices.Contains(sum.ModelEvidenceFiles, real) {
+		t.Fatalf("symlink alias bypassed the model-file rule: %+v", sum)
+	}
+	// A symlink resolving outside the root fails closed.
+	outside := filepath.Join(t.TempDir(), "o.md")
+	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "spec/features/billing-core/_tests/out.md")); err != nil {
+		t.Fatal(err)
+	}
+	sum = evalIn(t, root, real, []any{scen(real, "pass", nil), scen("spec/features/billing-core/_tests/out.md", "pass", nil)})
+	if sum.OverallStatus == "fresh" || !strings.Contains(strings.Join(sum.StalenessReasons, ","), "report_row_path_unresolvable") {
+		t.Fatalf("outside symlink must fail closed: %+v", sum)
 	}
 }
 
