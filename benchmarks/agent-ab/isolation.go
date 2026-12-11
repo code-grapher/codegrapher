@@ -15,19 +15,22 @@ import (
 
 // TrialEnv holds the isolated filesystem layout and process settings for one trial.
 type TrialEnv struct {
-	RootDir         string
-	HomeDir         string
-	ClaudeConfigDir string
-	WorkDir         string
-	PeerRepos       map[string]string
-	MCPConfigPath   string
-	MCPServerNames  []string
-	CCIDir          string
-	IntelCacheDir   string
-	AuthFilesCopied []string
-	HostAuthUsed    bool
-	IndexedFiles    []string
-	Cleanups        []func()
+	RootDir                string
+	HomeDir                string
+	ClaudeConfigDir        string
+	WorkDir                string
+	PeerRepos              map[string]string
+	Runner                 Runner
+	Arm                    Arm
+	MCPConfigPath          string
+	WorkspaceMCPConfigPath string
+	MCPServerNames         []string
+	CCIDir                 string
+	IntelCacheDir          string
+	AuthFilesCopied        []string
+	HostAuthUsed           bool
+	IndexedFiles           []string
+	Cleanups               []func()
 }
 
 // Cleanup removes the throwaway trial directory.
@@ -43,6 +46,7 @@ func (e *TrialEnv) Cleanup() {
 // PrepareTrialOptions configures PrepareTrialEnv.
 type PrepareTrialOptions struct {
 	Sequence          int
+	Runner            Runner
 	Task              TaskSpec
 	Arm               Arm
 	Repos             map[string]RepoPin
@@ -76,12 +80,18 @@ func PrepareTrialEnv(opts PrepareTrialOptions) (*TrialEnv, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create trial root: %w", err)
 	}
+	runner := opts.Runner
+	if runner == "" {
+		runner = RunnerClaude
+	}
 	env := &TrialEnv{
 		RootDir:         rootDir,
 		HomeDir:         filepath.Join(rootDir, "home"),
 		ClaudeConfigDir: filepath.Join(rootDir, "claude-config"),
 		WorkDir:         filepath.Join(rootDir, "work"),
 		PeerRepos:       make(map[string]string),
+		Runner:          runner,
+		Arm:             opts.Arm,
 	}
 	cleanupOnErr := true
 	defer func() {
@@ -101,7 +111,7 @@ func PrepareTrialEnv(opts PrepareTrialOptions) (*TrialEnv, error) {
 	if realHome == "" {
 		realHome, _ = os.UserHomeDir()
 	}
-	if opts.UseHostAuth {
+	if opts.UseHostAuth || runner == RunnerAgy {
 		env.HostAuthUsed = true
 		env.HomeDir = realHome
 		if cfgDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); cfgDir != "" {
@@ -109,7 +119,11 @@ func PrepareTrialEnv(opts PrepareTrialOptions) (*TrialEnv, error) {
 		} else if realHome != "" {
 			env.ClaudeConfigDir = filepath.Join(realHome, ".claude")
 		}
-		env.AuthFilesCopied = []string{"host-keychain-oauth(--use-host-auth)"}
+		if runner == RunnerAgy {
+			env.AuthFilesCopied = []string{"agy-host-auth"}
+		} else {
+			env.AuthFilesCopied = []string{"host-keychain-oauth(--use-host-auth)"}
+		}
 	} else {
 		env.AuthFilesCopied = copyMinimalClaudeAuth(realHome, env.HomeDir, env.ClaudeConfigDir)
 	}
@@ -194,6 +208,20 @@ func PrepareTrialEnv(opts PrepareTrialOptions) (*TrialEnv, error) {
 	}
 	env.MCPServerNames = servers
 
+	if runner == RunnerAgy {
+		_ = ensureGitInfoExclude(env.WorkDir, ".agents/", ".codegraph/")
+		if opts.Arm != ArmBaselineGrep {
+			wsMCPPath := filepath.Join(env.WorkDir, ".agents", "mcp_config.json")
+			if err := os.MkdirAll(filepath.Dir(wsMCPPath), 0o755); err != nil {
+				return nil, fmt.Errorf("mkdir workspace .agents dir: %w", err)
+			}
+			if _, err := WriteArmMCPConfig(wsMCPPath, opts.Arm, opts.CodeGrapherBin, env.WorkDir, env.IntelCacheDir, env.CCIDir, env.PeerRepos); err != nil {
+				return nil, fmt.Errorf("write workspace agy mcp config: %w", err)
+			}
+			env.WorkspaceMCPConfigPath = wsMCPPath
+		}
+	}
+
 	cleanupOnErr = false
 	return env, nil
 }
@@ -259,19 +287,8 @@ func ExcludeBenchmarksFromCheckout(workDir string) error {
 	_ = exec.Command("git", "-C", workDir, "rm", "-rf", "--ignore-unmatch", "--quiet", "benchmarks").Run()
 	_ = os.RemoveAll(filepath.Join(workDir, "benchmarks"))
 
-	excludePath := filepath.Join(workDir, ".git", "info", "exclude")
-	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err == nil {
-		existing, _ := os.ReadFile(excludePath)
-		if !strings.Contains(string(existing), "benchmarks/") {
-			entry := string(existing)
-			if entry != "" && !strings.HasSuffix(entry, "\n") {
-				entry += "\n"
-			}
-			entry += "benchmarks/\n"
-			if werr := os.WriteFile(excludePath, []byte(entry), 0o644); werr != nil {
-				return werr
-			}
-		}
+	if err := ensureGitInfoExclude(workDir, "benchmarks/"); err != nil {
+		return err
 	}
 
 	// Commit removal in throwaway repo if tracked files changed so git status starts clean.
@@ -373,8 +390,37 @@ func formatCodegraphReposEnv(peerRepos map[string]string) string {
 	return strings.Join(parts, ",")
 }
 
+func ensureGitInfoExclude(workDir string, patterns ...string) error {
+	excludePath := filepath.Join(workDir, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
+		return err
+	}
+	existing, _ := os.ReadFile(excludePath)
+	content := string(existing)
+	updated := false
+	for _, pat := range patterns {
+		if pat == "" || strings.Contains(content, pat) {
+			continue
+		}
+		if content != "" && !strings.HasSuffix(content, "\n") {
+			content += "\n"
+		}
+		content += pat + "\n"
+		updated = true
+	}
+	if !updated {
+		return nil
+	}
+	return os.WriteFile(excludePath, []byte(content), 0o644)
+}
+
 // BuildClaudeCommand constructs the isolated `claude -p` command for a trial.
 func BuildClaudeCommand(claudeBin string, env *TrialEnv, prompt string, maxBudgetUSD float64) *exec.Cmd {
+	return BuildClaudeCommandWithModel(claudeBin, "", env, prompt, maxBudgetUSD)
+}
+
+// BuildClaudeCommandWithModel constructs an isolated `claude -p` command with an optional --model override.
+func BuildClaudeCommandWithModel(claudeBin, model string, env *TrialEnv, prompt string, maxBudgetUSD float64) *exec.Cmd {
 	if strings.TrimSpace(claudeBin) == "" {
 		claudeBin = "claude"
 	}
@@ -388,11 +434,55 @@ func BuildClaudeCommand(claudeBin string, env *TrialEnv, prompt string, maxBudge
 		"--verbose",
 		"--permission-mode", "bypassPermissions",
 	}
+	if strings.TrimSpace(model) != "" {
+		args = append(args, "--model", strings.TrimSpace(model))
+	}
 	if maxBudgetUSD > 0 {
 		args = append(args, "--max-budget-usd", strconv.FormatFloat(maxBudgetUSD, 'f', 2, 64))
 	}
 
 	cmd := exec.Command(claudeBin, args...)
+	cmd.Dir = env.WorkDir
+	cmd.Env = buildIsolatedProcessEnv(env)
+	return cmd
+}
+
+// BuildAgyCommand constructs an isolated headless `agy` command for a trial.
+func BuildAgyCommand(agyBin, model string, env *TrialEnv, prompt, printTimeout string) *exec.Cmd {
+	if strings.TrimSpace(agyBin) == "" {
+		agyBin = "agy"
+	}
+	if strings.TrimSpace(printTimeout) == "" {
+		printTimeout = "300s"
+	}
+	deny := []string{
+		"invoke_subagent", "invoke_subagent(*)",
+		"manage_subagents", "manage_subagents(*)",
+		"browser_subagent",
+		"search_web", "read_url_content", "open_browser_url",
+		"search_marketplace",
+	}
+	if env.Arm == ArmBaselineGrep || len(env.MCPServerNames) == 0 {
+		deny = append(deny, "call_mcp_tool", "call_mcp_tool(*)", "list_resources", "read_resource")
+	}
+	settingsRaw, _ := json.Marshal(map[string]any{
+		"permissions": map[string]any{"deny": deny},
+	})
+
+	var args []string
+	if strings.TrimSpace(model) != "" {
+		args = append(args, "--model", strings.TrimSpace(model))
+	}
+	args = append(args,
+		"--dangerously-skip-permissions",
+		"--disable-slash-commands",
+		"--output-format", "stream-json",
+		"--print-timeout", strings.TrimSpace(printTimeout),
+		"--settings", string(settingsRaw),
+		"-p="+prompt,
+	)
+
+	cmd := exec.Command(agyBin, args...)
 	cmd.Dir = env.WorkDir
 	cmd.Env = buildIsolatedProcessEnv(env)
 	return cmd

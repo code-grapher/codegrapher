@@ -1,0 +1,819 @@
+{
+  "scopeNotice": "Pilot Calibration Run — NOT BLK-06 30-day multi-principal proof",
+  "generatedAtUtc": "2026-12-11T18:14:34Z",
+  "runner": "agy",
+  "model": "gemini-4-neon-high",
+  "printTimeout": "300s",
+  "seed": 20261210,
+  "dryRun": false,
+  "maxBudgetUsd": 1,
+  "repos": [
+    {
+      "name": "code-grapher/codegrapher",
+      "sourceDir": "/Users/alex/projects/.worktrees/codegrapher-agentab-agy-runner/github.com/code-grapher/codegrapher",
+      "baseCommit": "908114b"
+    },
+    {
+      "name": "specscore/specscore-cli",
+      "sourceDir": "/Users/alex/projects/specscore/specscore-cli",
+      "baseCommit": "3b9a319"
+    }
+  ],
+  "schedule": [
+    {
+      "sequence": 1,
+      "taskId": "cg-unlocalized-review-packet-max-files",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-cold"
+    },
+    {
+      "sequence": 2,
+      "taskId": "specscore-unlocalized-code-deps-ignore-and-long-lines",
+      "repo": "specscore/specscore-cli",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-warm"
+    },
+    {
+      "sequence": 3,
+      "taskId": "cg-unlocalized-unverified-pin-cache-and-affected",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "baseline-grep"
+    },
+    {
+      "sequence": 4,
+      "taskId": "cg-unlocalized-review-packet-max-files",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "baseline-grep"
+    },
+    {
+      "sequence": 5,
+      "taskId": "cg-unlocalized-unverified-pin-cache-and-affected",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-core"
+    },
+    {
+      "sequence": 6,
+      "taskId": "specscore-unlocalized-code-deps-ignore-and-long-lines",
+      "repo": "specscore/specscore-cli",
+      "category": "unlocalized-cross-package",
+      "arm": "baseline-grep"
+    },
+    {
+      "sequence": 7,
+      "taskId": "cg-unlocalized-review-packet-max-files",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-core"
+    },
+    {
+      "sequence": 8,
+      "taskId": "cg-unlocalized-unverified-pin-cache-and-affected",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-cold"
+    },
+    {
+      "sequence": 9,
+      "taskId": "specscore-unlocalized-code-deps-ignore-and-long-lines",
+      "repo": "specscore/specscore-cli",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-cold"
+    },
+    {
+      "sequence": 10,
+      "taskId": "specscore-unlocalized-code-deps-ignore-and-long-lines",
+      "repo": "specscore/specscore-cli",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-core"
+    },
+    {
+      "sequence": 11,
+      "taskId": "cg-unlocalized-review-packet-max-files",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-warm"
+    },
+    {
+      "sequence": 12,
+      "taskId": "cg-unlocalized-unverified-pin-cache-and-affected",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-warm"
+    }
+  ],
+  "trials": [
+    {
+      "sequence": 1,
+      "taskId": "cg-unlocalized-review-packet-max-files",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-cold",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "agent_error",
+      "input_tokens": 118561,
+      "cache_read_input_tokens": 1537383,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 19004,
+      "thinking_tokens": 7266,
+      "total_cost_usd": 0,
+      "elapsed_ms": 274459,
+      "tool_calls": 45,
+      "mcp_tool_calls": 2,
+      "api_error": "print timeout after 5m0s while the agent was waiting on 1 background task(s); the response may be incomplete; terminated a25db71d-5c3b-47e6-bb09-56b2ebe03cea/task-72 (CGO_ENABLED=0 go test -count=1 ./..., running 29s)",
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\"]}}",
+        "-p=Expose max-files bounding end-to-end across the CLI, MCP server, and intelligence compiler for review-packet generation:\n\n1. In the CLI subcommand for intel review-packet, add an integer --max-files flag (default 50) and pass it into ReviewPacketOptions.MaxFiles.\n2. In the MCP server schema and handler for codegraph_review_packet, add an optional integer/number maxFiles parameter and forward it into ReviewPacketOptions.MaxFiles.\n3. Include the normalized MaxFiles value in the review-packet cache key so compiling a diff with MaxFiles=1 followed immediately by MaxFiles=10 (or vice versa) does not hit the stale cached entry from a different MaxFiles limit.\n\nVerify across intelligence, CLI, and MCP tests."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-001-cg-unlocalized-review-packet-max-files-codegraph-intel-cold-580750519/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "cciDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-001-cg-unlocalized-review-packet-max-files-codegraph-intel-cold-580750519/cci-cold",
+        "intelCacheDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-001-cg-unlocalized-review-packet-max-files-codegraph-intel-cold-580750519/intel-cold",
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1497,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "Updated the intelligence compiler cache key, CLI `--max-files` flag, and MCP `maxFiles` schema/handler. Next, I will add tests covering `MaxFiles` bounding and cache-key isolation across the intelligence, CLI, and MCP packages.\nAdded `MaxFiles` bounding and cache-isolation tests for intelligence, CLI, and MCP. Next, I will run the targeted tests and the repository verification gates.\nWaiting for the targeted tests to finish.\n`gofmt`, `go vet ./...`, and `CGO_ENABLED=0 go build ./...` passed. Waiting for the `./intelligence`, `./internal/cli`, and `./mcp` test suites to finish.\nThe `./intelligence`, `./internal/cli`, and `./mcp` suites all passed. Waiting for the full repository test suite (`CGO_ENABLED=0 go test -count=1 ./...`) to complete.\n"
+    },
+    {
+      "sequence": 2,
+      "taskId": "specscore-unlocalized-code-deps-ignore-and-long-lines",
+      "repo": "specscore/specscore-cli",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-warm",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "agent_error",
+      "input_tokens": 117567,
+      "cache_read_input_tokens": 1713492,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 29205,
+      "thinking_tokens": 22175,
+      "total_cost_usd": 0,
+      "elapsed_ms": 284224,
+      "tool_calls": 42,
+      "mcp_tool_calls": 5,
+      "api_error": "print timeout after 5m0s with the turn still in progress; the response is partial",
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\"]}}",
+        "-p=Two cross-cutting bugs affect \"specscore code deps\":\n\n1. Glob expansion enumerates every file in the directory tree instead of respecting Git ignore rules, so inside a git work tree build artifacts and dangling symlinks inside gitignored directories get opened and read. Inside a git work tree, restrict glob candidates to files git does not ignore (tracked files plus non-ignored untracked files via git ls-files), while continuing to walk all files outside a git work tree.\n2. Scanning a file whose line exceeds the buffered scanner's 64 KiB token limit aborts the entire scan instead of skipping that file. Skip any file hitting bufio.ErrTooLong so none of its partial references count, and emit a sorted warning line on stderr for each skipped file when running \"code deps\" without altering stdout or failing the exit code.\n\nVerify across the affected packages."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-002-specscore-unlocalized-code-deps-ignore-and-long-lines-codegraph-intel-warm-956100341/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "cciDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-warm-1204731951/cci",
+        "intelCacheDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-warm-1204731951/intel",
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1496,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "info\":{\"name\":\"edit_file\",\"parameters\":{\"Path\":\"/private/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-002-specscore-unlocalized-code-deps-ignore-and-long-lines-codegraph-intel-warm-956100341/work/internal/cli/code.go\"}}}}\n[agy] print timeout after 5m0s with turn in progress; returning partial output\nerror: print timeout after 5m0s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false,\"reason\":\"print_timeout\"}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"d6adae4d-f2ec-4c6d-8e19-3408fc9c637f\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"duration_seconds\":284.224892,\"num_turns\":1,\"usage\":{\"input_tokens\":117567,\"output_tokens\":29205,\"thinking_tokens\":22175,\"cache_read_tokens\":1713492,\"total_tokens\":146772},\"finished_reason\":\"print_timeout\"}}\n"
+    },
+    {
+      "sequence": 3,
+      "taskId": "cg-unlocalized-unverified-pin-cache-and-affected",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "baseline-grep",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "agent_error",
+      "input_tokens": 123772,
+      "cache_read_input_tokens": 2589522,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 20649,
+      "thinking_tokens": 17285,
+      "total_cost_usd": 0,
+      "elapsed_ms": 277178,
+      "tool_calls": 36,
+      "api_error": "print timeout after 5m0s with the turn still in progress; the response is partial",
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\",\"call_mcp_tool\",\"call_mcp_tool(*)\",\"list_resources\",\"read_resource\"]}}",
+        "-p=Two cross-file reliability issues affect change impact and review-packet intelligence:\n\n1. Whenever cross-repo federation pin checks produce any status other than verified (such as a pin mismatch or inconclusive offline pin check), both change-impact analysis and review-packet compilation still write the unverified result into the intelligence cache. Update both paths so any unverified federation pin skips writing to the cache and repeated identical calls report CacheHit == false.\n2. When building review-packet verification recommendations for matched rehearsal scenarios, the --affected flag is wrongly given scenario file paths directly instead of JSON impact output. Pass matched scenario files positionally to \"specscore rehearse run --compare \u003cbase\u003e..\u003chead\u003e \u003cfiles...\u003e\", and emit a separate pipeline step running \"codegrapher intel impact \u003ctarget\u003e --format json\" into a JSON file passed via \"--affected\".\n\nRun the intelligence package tests to verify the fix."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-003-cg-unlocalized-unverified-pin-cache-and-affected-baseline-grep-3336375414/mcp-config.json",
+        "mcpServerNames": null,
+        "benchmarksExcluded": true,
+        "indexedFileCount": 0,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "ationAndPinMismatch (0.34s)\\r\\n=== RUN   TestGetReviewPacketFourPartsAndRehearseStates\\r\\n--- PASS: TestGetReviewPacketFourPartsAndRehearseStates (2.18s)\\r\\nPASS\\r\\nok  \\tgithub.com/specscore/codegrapher/intelligence\\t4.122s\\r\\n\"}}}\n[agy] print timeout after 5m0s with turn in progress; returning partial output\nerror: print timeout after 5m0s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false,\"reason\":\"print_timeout\"}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"78d8dc56-eb27-4d4b-9d0f-ef47d0b30176\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"duration_seconds\":277.178613,\"num_turns\":1,\"usage\":{\"input_tokens\":123772,\"output_tokens\":20649,\"thinking_tokens\":17285,\"cache_read_tokens\":2589522,\"total_tokens\":144421},\"finished_reason\":\"print_timeout\"}}\n"
+    },
+    {
+      "sequence": 4,
+      "taskId": "cg-unlocalized-review-packet-max-files",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "baseline-grep",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": true,
+      "budget_cut_off": false,
+      "input_tokens": 104451,
+      "cache_read_input_tokens": 1161866,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 17539,
+      "thinking_tokens": 5286,
+      "total_cost_usd": 0,
+      "elapsed_ms": 271243,
+      "tool_calls": 38,
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\",\"call_mcp_tool\",\"call_mcp_tool(*)\",\"list_resources\",\"read_resource\"]}}",
+        "-p=Expose max-files bounding end-to-end across the CLI, MCP server, and intelligence compiler for review-packet generation:\n\n1. In the CLI subcommand for intel review-packet, add an integer --max-files flag (default 50) and pass it into ReviewPacketOptions.MaxFiles.\n2. In the MCP server schema and handler for codegraph_review_packet, add an optional integer/number maxFiles parameter and forward it into ReviewPacketOptions.MaxFiles.\n3. Include the normalized MaxFiles value in the review-packet cache key so compiling a diff with MaxFiles=1 followed immediately by MaxFiles=10 (or vice versa) does not hit the stale cached entry from a different MaxFiles limit.\n\nVerify across intelligence, CLI, and MCP tests."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-004-cg-unlocalized-review-packet-max-files-baseline-grep-860123342/mcp-config.json",
+        "mcpServerNames": null,
+        "benchmarksExcluded": true,
+        "indexedFileCount": 0,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "ok  \tgithub.com/specscore/codegrapher/intelligence\t2.529s\nok  \tgithub.com/specscore/codegrapher/internal/cli\t3.482s\nok  \tgithub.com/specscore/codegrapher/mcp\t2.720s\n"
+    },
+    {
+      "sequence": 5,
+      "taskId": "cg-unlocalized-unverified-pin-cache-and-affected",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-core",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "agent_error",
+      "input_tokens": 138887,
+      "cache_read_input_tokens": 3056342,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 22992,
+      "thinking_tokens": 18957,
+      "total_cost_usd": 0,
+      "elapsed_ms": 293264,
+      "tool_calls": 34,
+      "api_error": "print timeout after 5m0s with the turn still in progress; the response is partial",
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\"]}}",
+        "-p=Two cross-file reliability issues affect change impact and review-packet intelligence:\n\n1. Whenever cross-repo federation pin checks produce any status other than verified (such as a pin mismatch or inconclusive offline pin check), both change-impact analysis and review-packet compilation still write the unverified result into the intelligence cache. Update both paths so any unverified federation pin skips writing to the cache and repeated identical calls report CacheHit == false.\n2. When building review-packet verification recommendations for matched rehearsal scenarios, the --affected flag is wrongly given scenario file paths directly instead of JSON impact output. Pass matched scenario files positionally to \"specscore rehearse run --compare \u003cbase\u003e..\u003chead\u003e \u003cfiles...\u003e\", and emit a separate pipeline step running \"codegrapher intel impact \u003ctarget\u003e --format json\" into a JSON file passed via \"--affected\".\n\nRun the intelligence package tests to verify the fix."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-005-cg-unlocalized-unverified-pin-cache-and-affected-codegraph-core-4251777430/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1497,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "/private/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-005-cg-unlocalized-unverified-pin-cache-and-affected-codegraph-core-4251777430/work/intelligence/compiler_test.go\",\"StartLine\":860},\"output\":\"926 lines, 29554 bytes\"}}}\n[agy] print timeout after 5m0s with turn in progress; returning partial output\nerror: print timeout after 5m0s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false,\"reason\":\"print_timeout\"}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"ad2e6d04-a959-4dc5-98a4-29c8f52bd7eb\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"duration_seconds\":293.26422,\"num_turns\":1,\"usage\":{\"input_tokens\":138887,\"output_tokens\":22992,\"thinking_tokens\":18957,\"cache_read_tokens\":3056342,\"total_tokens\":161879},\"finished_reason\":\"print_timeout\"}}\n"
+    },
+    {
+      "sequence": 6,
+      "taskId": "specscore-unlocalized-code-deps-ignore-and-long-lines",
+      "repo": "specscore/specscore-cli",
+      "category": "unlocalized-cross-package",
+      "arm": "baseline-grep",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "agent_error",
+      "input_tokens": 113245,
+      "cache_read_input_tokens": 1771020,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 27809,
+      "thinking_tokens": 21449,
+      "total_cost_usd": 0,
+      "elapsed_ms": 284089,
+      "tool_calls": 36,
+      "api_error": "print timeout after 5m0s with the turn still in progress; the response is partial",
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\",\"call_mcp_tool\",\"call_mcp_tool(*)\",\"list_resources\",\"read_resource\"]}}",
+        "-p=Two cross-cutting bugs affect \"specscore code deps\":\n\n1. Glob expansion enumerates every file in the directory tree instead of respecting Git ignore rules, so inside a git work tree build artifacts and dangling symlinks inside gitignored directories get opened and read. Inside a git work tree, restrict glob candidates to files git does not ignore (tracked files plus non-ignored untracked files via git ls-files), while continuing to walk all files outside a git work tree.\n2. Scanning a file whose line exceeds the buffered scanner's 64 KiB token limit aborts the entire scan instead of skipping that file. Skip any file hitting bufio.ErrTooLong so none of its partial references count, and emit a sorted warning line on stderr for each skipped file when running \"code deps\" without altering stdout or failing the exit code.\n\nVerify across the affected packages."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-006-specscore-unlocalized-code-deps-ignore-and-long-lines-baseline-grep-2095244173/mcp-config.json",
+        "mcpServerNames": null,
+        "benchmarksExcluded": true,
+        "indexedFileCount": 0,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "8,\"tool_info\":{\"name\":\"edit_file\",\"parameters\":{\"Path\":\"/private/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-006-specscore-unlocalized-code-deps-ignore-and-long-lines-baseline-grep-2095244173/work/internal/cli/code.go\"}}}}\n[agy] print timeout after 5m0s with turn in progress; returning partial output\nerror: print timeout after 5m0s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false,\"reason\":\"print_timeout\"}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"2c5a274f-2a6a-42d6-8fd1-3df63d67eb48\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"duration_seconds\":284.0897,\"num_turns\":1,\"usage\":{\"input_tokens\":113245,\"output_tokens\":27809,\"thinking_tokens\":21449,\"cache_read_tokens\":1771020,\"total_tokens\":141054},\"finished_reason\":\"print_timeout\"}}\n"
+    },
+    {
+      "sequence": 7,
+      "taskId": "cg-unlocalized-review-packet-max-files",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-core",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": true,
+      "budget_cut_off": false,
+      "input_tokens": 80511,
+      "cache_read_input_tokens": 1283441,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 17446,
+      "thinking_tokens": 5463,
+      "total_cost_usd": 0,
+      "elapsed_ms": 271402,
+      "tool_calls": 33,
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\"]}}",
+        "-p=Expose max-files bounding end-to-end across the CLI, MCP server, and intelligence compiler for review-packet generation:\n\n1. In the CLI subcommand for intel review-packet, add an integer --max-files flag (default 50) and pass it into ReviewPacketOptions.MaxFiles.\n2. In the MCP server schema and handler for codegraph_review_packet, add an optional integer/number maxFiles parameter and forward it into ReviewPacketOptions.MaxFiles.\n3. Include the normalized MaxFiles value in the review-packet cache key so compiling a diff with MaxFiles=1 followed immediately by MaxFiles=10 (or vice versa) does not hit the stale cached entry from a different MaxFiles limit.\n\nVerify across intelligence, CLI, and MCP tests."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-007-cg-unlocalized-review-packet-max-files-codegraph-core-2293879495/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1497,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "ok  \tgithub.com/specscore/codegrapher/intelligence\t1.067s\nok  \tgithub.com/specscore/codegrapher/internal/cli\t1.590s\nok  \tgithub.com/specscore/codegrapher/mcp\t1.078s\n"
+    },
+    {
+      "sequence": 8,
+      "taskId": "cg-unlocalized-unverified-pin-cache-and-affected",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-cold",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "agent_error",
+      "input_tokens": 149832,
+      "cache_read_input_tokens": 3407728,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 23160,
+      "thinking_tokens": 19273,
+      "total_cost_usd": 0,
+      "elapsed_ms": 294600,
+      "tool_calls": 41,
+      "api_error": "print timeout after 5m0s with the turn still in progress; the response is partial",
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\"]}}",
+        "-p=Two cross-file reliability issues affect change impact and review-packet intelligence:\n\n1. Whenever cross-repo federation pin checks produce any status other than verified (such as a pin mismatch or inconclusive offline pin check), both change-impact analysis and review-packet compilation still write the unverified result into the intelligence cache. Update both paths so any unverified federation pin skips writing to the cache and repeated identical calls report CacheHit == false.\n2. When building review-packet verification recommendations for matched rehearsal scenarios, the --affected flag is wrongly given scenario file paths directly instead of JSON impact output. Pass matched scenario files positionally to \"specscore rehearse run --compare \u003cbase\u003e..\u003chead\u003e \u003cfiles...\u003e\", and emit a separate pipeline step running \"codegrapher intel impact \u003ctarget\u003e --format json\" into a JSON file passed via \"--affected\".\n\nRun the intelligence package tests to verify the fix."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-008-cg-unlocalized-unverified-pin-cache-and-affected-codegraph-intel-cold-248307238/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "cciDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-008-cg-unlocalized-unverified-pin-cache-and-affected-codegraph-intel-cold-248307238/cci-cold",
+        "intelCacheDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-008-cg-unlocalized-unverified-pin-cache-and-affected-codegraph-intel-cold-248307238/intel-cold",
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1497,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "te/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-008-cg-unlocalized-unverified-pin-cache-and-affected-codegraph-intel-cold-248307238/work/resolve/resolve_openflange.go\",\"StartLine\":185},\"output\":\"721 lines, 21097 bytes\"}}}\n[agy] print timeout after 5m0s with turn in progress; returning partial output\nerror: print timeout after 5m0s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false,\"reason\":\"print_timeout\"}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"7b6f97a1-f08a-46a2-8f5d-3cb45257f28a\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"duration_seconds\":294.600173,\"num_turns\":1,\"usage\":{\"input_tokens\":149832,\"output_tokens\":23160,\"thinking_tokens\":19273,\"cache_read_tokens\":3407728,\"total_tokens\":172992},\"finished_reason\":\"print_timeout\"}}\n"
+    },
+    {
+      "sequence": 9,
+      "taskId": "specscore-unlocalized-code-deps-ignore-and-long-lines",
+      "repo": "specscore/specscore-cli",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-cold",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "agent_error",
+      "input_tokens": 93602,
+      "cache_read_input_tokens": 1167011,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 24275,
+      "thinking_tokens": 18404,
+      "total_cost_usd": 0,
+      "elapsed_ms": 255687,
+      "tool_calls": 34,
+      "api_error": "print timeout after 5m0s with the turn still in progress; the response is partial",
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\"]}}",
+        "-p=Two cross-cutting bugs affect \"specscore code deps\":\n\n1. Glob expansion enumerates every file in the directory tree instead of respecting Git ignore rules, so inside a git work tree build artifacts and dangling symlinks inside gitignored directories get opened and read. Inside a git work tree, restrict glob candidates to files git does not ignore (tracked files plus non-ignored untracked files via git ls-files), while continuing to walk all files outside a git work tree.\n2. Scanning a file whose line exceeds the buffered scanner's 64 KiB token limit aborts the entire scan instead of skipping that file. Skip any file hitting bufio.ErrTooLong so none of its partial references count, and emit a sorted warning line on stderr for each skipped file when running \"code deps\" without altering stdout or failing the exit code.\n\nVerify across the affected packages."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-009-specscore-unlocalized-code-deps-ignore-and-long-lines-codegraph-intel-cold-568203963/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "cciDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-009-specscore-unlocalized-code-deps-ignore-and-long-lines-codegraph-intel-cold-568203963/cci-cold",
+        "intelCacheDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-009-specscore-unlocalized-code-deps-ignore-and-long-lines-codegraph-intel-cold-568203963/intel-cold",
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1496,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "_info\":{\"name\":\"edit_file\",\"parameters\":{\"Path\":\"/private/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-009-specscore-unlocalized-code-deps-ignore-and-long-lines-codegraph-intel-cold-568203963/work/internal/cli/code.go\"}}}}\n[agy] print timeout after 5m0s with turn in progress; returning partial output\nerror: print timeout after 5m0s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false,\"reason\":\"print_timeout\"}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"a3db919b-3b06-4611-a63a-b9afe5ef78e7\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"duration_seconds\":255.687337,\"num_turns\":1,\"usage\":{\"input_tokens\":93602,\"output_tokens\":24275,\"thinking_tokens\":18404,\"cache_read_tokens\":1167011,\"total_tokens\":117877},\"finished_reason\":\"print_timeout\"}}\n"
+    },
+    {
+      "sequence": 10,
+      "taskId": "specscore-unlocalized-code-deps-ignore-and-long-lines",
+      "repo": "specscore/specscore-cli",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-core",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "agent_error",
+      "input_tokens": 116099,
+      "cache_read_input_tokens": 1939918,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 28770,
+      "thinking_tokens": 20919,
+      "total_cost_usd": 0,
+      "elapsed_ms": 283458,
+      "tool_calls": 38,
+      "api_error": "print timeout after 5m0s with the turn still in progress; the response is partial",
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\"]}}",
+        "-p=Two cross-cutting bugs affect \"specscore code deps\":\n\n1. Glob expansion enumerates every file in the directory tree instead of respecting Git ignore rules, so inside a git work tree build artifacts and dangling symlinks inside gitignored directories get opened and read. Inside a git work tree, restrict glob candidates to files git does not ignore (tracked files plus non-ignored untracked files via git ls-files), while continuing to walk all files outside a git work tree.\n2. Scanning a file whose line exceeds the buffered scanner's 64 KiB token limit aborts the entire scan instead of skipping that file. Skip any file hitting bufio.ErrTooLong so none of its partial references count, and emit a sorted warning line on stderr for each skipped file when running \"code deps\" without altering stdout or failing the exit code.\n\nVerify across the affected packages."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-010-specscore-unlocalized-code-deps-ignore-and-long-lines-codegraph-core-190410510/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1496,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "tool_info\":{\"name\":\"edit_file\",\"parameters\":{\"Path\":\"/private/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-010-specscore-unlocalized-code-deps-ignore-and-long-lines-codegraph-core-190410510/work/pkg/sourceref/scan.go\"}}}}\n[agy] print timeout after 5m0s with turn in progress; returning partial output\nerror: print timeout after 5m0s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false,\"reason\":\"print_timeout\"}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"9b232c57-aa62-4810-b9f8-8b43a4196be6\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"duration_seconds\":283.458797,\"num_turns\":1,\"usage\":{\"input_tokens\":116099,\"output_tokens\":28770,\"thinking_tokens\":20919,\"cache_read_tokens\":1939918,\"total_tokens\":144869},\"finished_reason\":\"print_timeout\"}}\n"
+    },
+    {
+      "sequence": 11,
+      "taskId": "cg-unlocalized-review-packet-max-files",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-warm",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": true,
+      "budget_cut_off": false,
+      "input_tokens": 80237,
+      "cache_read_input_tokens": 1331030,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 17671,
+      "thinking_tokens": 5608,
+      "total_cost_usd": 0,
+      "elapsed_ms": 227138,
+      "tool_calls": 39,
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\"]}}",
+        "-p=Expose max-files bounding end-to-end across the CLI, MCP server, and intelligence compiler for review-packet generation:\n\n1. In the CLI subcommand for intel review-packet, add an integer --max-files flag (default 50) and pass it into ReviewPacketOptions.MaxFiles.\n2. In the MCP server schema and handler for codegraph_review_packet, add an optional integer/number maxFiles parameter and forward it into ReviewPacketOptions.MaxFiles.\n3. Include the normalized MaxFiles value in the review-packet cache key so compiling a diff with MaxFiles=1 followed immediately by MaxFiles=10 (or vice versa) does not hit the stale cached entry from a different MaxFiles limit.\n\nVerify across intelligence, CLI, and MCP tests."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-011-cg-unlocalized-review-packet-max-files-codegraph-intel-warm-1338704597/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "cciDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-warm-1204731951/cci",
+        "intelCacheDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-warm-1204731951/intel",
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1497,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "ok  \tgithub.com/specscore/codegrapher/intelligence\t0.996s\nok  \tgithub.com/specscore/codegrapher/internal/cli\t1.551s\nok  \tgithub.com/specscore/codegrapher/mcp\t1.026s\n"
+    },
+    {
+      "sequence": 12,
+      "taskId": "cg-unlocalized-unverified-pin-cache-and-affected",
+      "repo": "code-grapher/codegrapher",
+      "category": "unlocalized-cross-package",
+      "arm": "codegraph-intel-warm",
+      "runner": "agy",
+      "model": "gemini-4-neon-high",
+      "seed": 20261210,
+      "dryRun": false,
+      "passed": false,
+      "budget_cut_off": false,
+      "failure_reason": "agent_error",
+      "input_tokens": 158269,
+      "cache_read_input_tokens": 2536937,
+      "cache_creation_input_tokens": 0,
+      "output_tokens": 27210,
+      "thinking_tokens": 22965,
+      "total_cost_usd": 0,
+      "elapsed_ms": 289573,
+      "tool_calls": 43,
+      "api_error": "print timeout after 5m0s with the turn still in progress; the response is partial",
+      "commandPreview": [
+        "/Users/alex/.local/bin/agy",
+        "--model",
+        "gemini-4-neon-high",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        "300s",
+        "--settings",
+        "{\"permissions\":{\"deny\":[\"invoke_subagent\",\"invoke_subagent(*)\",\"manage_subagents\",\"manage_subagents(*)\",\"browser_subagent\",\"search_web\",\"read_url_content\",\"open_browser_url\",\"search_marketplace\"]}}",
+        "-p=Two cross-file reliability issues affect change impact and review-packet intelligence:\n\n1. Whenever cross-repo federation pin checks produce any status other than verified (such as a pin mismatch or inconclusive offline pin check), both change-impact analysis and review-packet compilation still write the unverified result into the intelligence cache. Update both paths so any unverified federation pin skips writing to the cache and repeated identical calls report CacheHit == false.\n2. When building review-packet verification recommendations for matched rehearsal scenarios, the --affected flag is wrongly given scenario file paths directly instead of JSON impact output. Pass matched scenario files positionally to \"specscore rehearse run --compare \u003cbase\u003e..\u003chead\u003e \u003cfiles...\u003e\", and emit a separate pipeline step running \"codegrapher intel impact \u003ctarget\u003e --format json\" into a JSON file passed via \"--affected\".\n\nRun the intelligence package tests to verify the fix."
+      ],
+      "isolation": {
+        "homeDir": "/Users/alex",
+        "claudeConfigDir": "/Users/alex/.claude",
+        "strictMcpConfig": true,
+        "mcpConfigPath": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-012-cg-unlocalized-unverified-pin-cache-and-affected-codegraph-intel-warm-2385928189/mcp-config.json",
+        "mcpServerNames": [
+          "codegraph"
+        ],
+        "cciDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-warm-1204731951/cci",
+        "intelCacheDir": "/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-warm-1204731951/intel",
+        "benchmarksExcluded": true,
+        "indexedFileCount": 1497,
+        "authFilesCopied": [
+          "agy-host-auth"
+        ],
+        "hostAuthUsed": true
+      },
+      "verifyOutput": "var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/agentab-012-cg-unlocalized-unverified-pin-cache-and-affected-codegraph-intel-warm-2385928189/work/intelligence/review_packet.go\",\"StartLine\":1645},\"output\":\"1693 lines, 57348 bytes\"}}}\n[agy] print timeout after 5m0s with turn in progress; returning partial output\nerror: print timeout after 5m0s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false,\"reason\":\"print_timeout\"}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"f2a1b22e-c72a-4a5c-ab79-8b56eeb1f120\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"print timeout after 5m0s with the turn still in progress; the response is partial\",\"duration_seconds\":289.573632,\"num_turns\":1,\"usage\":{\"input_tokens\":158269,\"output_tokens\":27210,\"thinking_tokens\":22965,\"cache_read_tokens\":2536937,\"total_tokens\":185479},\"finished_reason\":\"print_timeout\"}}\n"
+    }
+  ],
+  "armSummaries": [
+    {
+      "arm": "baseline-grep",
+      "trials": 3,
+      "passed": 1,
+      "budget_cut_offs": 0,
+      "pass_rate": 0.3333333333333333,
+      "total_input_tokens": 341468,
+      "total_cache_read_input_tokens": 5522408,
+      "total_cache_creation_input_tokens": 0,
+      "total_output_tokens": 65997,
+      "total_thinking_tokens": 44020,
+      "total_cost_usd": 0,
+      "mean_elapsed_ms": 277503.3333333333,
+      "total_tool_calls": 110
+    },
+    {
+      "arm": "codegraph-core",
+      "trials": 3,
+      "passed": 1,
+      "budget_cut_offs": 0,
+      "pass_rate": 0.3333333333333333,
+      "total_input_tokens": 335497,
+      "total_cache_read_input_tokens": 6279701,
+      "total_cache_creation_input_tokens": 0,
+      "total_output_tokens": 69208,
+      "total_thinking_tokens": 45339,
+      "total_cost_usd": 0,
+      "mean_elapsed_ms": 282708,
+      "total_tool_calls": 105
+    },
+    {
+      "arm": "codegraph-intel-cold",
+      "trials": 3,
+      "passed": 0,
+      "budget_cut_offs": 0,
+      "pass_rate": 0,
+      "total_input_tokens": 361995,
+      "total_cache_read_input_tokens": 6112122,
+      "total_cache_creation_input_tokens": 0,
+      "total_output_tokens": 66439,
+      "total_thinking_tokens": 44943,
+      "total_cost_usd": 0,
+      "mean_elapsed_ms": 274915.3333333333,
+      "total_tool_calls": 120,
+      "total_mcp_tool_calls": 2
+    },
+    {
+      "arm": "codegraph-intel-warm",
+      "trials": 3,
+      "passed": 1,
+      "budget_cut_offs": 0,
+      "pass_rate": 0.3333333333333333,
+      "total_input_tokens": 356073,
+      "total_cache_read_input_tokens": 5581459,
+      "total_cache_creation_input_tokens": 0,
+      "total_output_tokens": 74086,
+      "total_thinking_tokens": 50748,
+      "total_cost_usd": 0,
+      "mean_elapsed_ms": 266978.3333333333,
+      "total_tool_calls": 124,
+      "total_mcp_tool_calls": 5
+    }
+  ],
+  "methodologyNotes": [
+    "agy runner isolates MCP per-trial via .agents/mcp_config.json (git-excluded) and --settings permission deny rules (baseline-grep denies call_mcp_tool/list_resources/read_resource; all arms disable slash commands and subagents/web/browser tools), while preserving host Antigravity credentials.",
+    "Throwaway git checkouts are pinned to base commits with benchmarks/ removed and excluded prior to indexing; indexed files are verified benchmark-free.",
+    "Hidden test patches/files are applied strictly AFTER the agent completes and are absent from the trial workspace during execution.",
+    "Budget cut-offs (--max-budget-usd) are recorded as passed=false (failure_reason=budget_exceeded) and remain in the pass-rate denominator.",
+    "Token accounting keeps input_tokens, cache_read_input_tokens, cache_creation_input_tokens, and output_tokens strictly separated."
+  ]
+}

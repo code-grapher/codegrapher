@@ -3,6 +3,14 @@
 // intelligence (cold & warm CCI) under Opus Q4 isolation controls.
 package agentab
 
+// Runner identifies the agent CLI harness executing each trial.
+type Runner string
+
+const (
+	RunnerClaude Runner = "claude"
+	RunnerAgy    Runner = "agy"
+)
+
 // Arm identifies a benchmark experimental arm.
 type Arm string
 
@@ -74,20 +82,22 @@ type IsolationAudit struct {
 	HostAuthUsed       bool     `json:"hostAuthUsed,omitempty"`
 }
 
-// TokenUsage keeps each Claude API token bucket strictly separated.
+// TokenUsage keeps each API token bucket strictly separated.
 type TokenUsage struct {
 	InputTokens              int64 `json:"input_tokens"`
 	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 	OutputTokens             int64 `json:"output_tokens"`
+	ThinkingTokens           int64 `json:"thinking_tokens,omitempty"`
 }
 
-// ClaudeRunMetrics captures parsed metrics from `claude -p --output-format json|stream-json`.
+// ClaudeRunMetrics captures parsed metrics from `claude` or `agy` stream-json output.
 type ClaudeRunMetrics struct {
 	Usage         TokenUsage `json:"usage"`
 	TotalCostUSD  float64    `json:"total_cost_usd"`
 	ElapsedMS     int64      `json:"elapsed_ms"`
 	ToolCalls     int        `json:"tool_calls"`
+	MCPToolCalls  int        `json:"mcp_tool_calls,omitempty"`
 	NumTurns      int        `json:"num_turns"`
 	IsError       bool       `json:"is_error"`
 	Subtype       string     `json:"subtype,omitempty"`
@@ -103,6 +113,8 @@ type TrialResult struct {
 	Repo                     string         `json:"repo"`
 	Category                 string         `json:"category"`
 	Arm                      Arm            `json:"arm"`
+	Runner                   Runner         `json:"runner,omitempty"`
+	Model                    string         `json:"model,omitempty"`
 	Seed                     int64          `json:"seed"`
 	DryRun                   bool           `json:"dryRun"`
 	Passed                   bool           `json:"passed"`
@@ -112,9 +124,11 @@ type TrialResult struct {
 	CacheReadInputTokens     int64          `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int64          `json:"cache_creation_input_tokens"`
 	OutputTokens             int64          `json:"output_tokens"`
+	ThinkingTokens           int64          `json:"thinking_tokens,omitempty"`
 	TotalCostUSD             float64        `json:"total_cost_usd"`
 	ElapsedMS                int64          `json:"elapsed_ms"`
 	ToolCalls                int            `json:"tool_calls"`
+	MCPToolCalls             int            `json:"mcp_tool_calls,omitempty"`
 	APIError                 string         `json:"api_error,omitempty"`
 	CommandPreview           []string       `json:"commandPreview,omitempty"`
 	Isolation                IsolationAudit `json:"isolation"`
@@ -133,15 +147,20 @@ type ArmAggregate struct {
 	TotalCacheReadInputTokens     int64   `json:"total_cache_read_input_tokens"`
 	TotalCacheCreationInputTokens int64   `json:"total_cache_creation_input_tokens"`
 	TotalOutputTokens             int64   `json:"total_output_tokens"`
+	TotalThinkingTokens           int64   `json:"total_thinking_tokens,omitempty"`
 	TotalCostUSD                  float64 `json:"total_cost_usd"`
 	MeanElapsedMS                 float64 `json:"mean_elapsed_ms"`
 	TotalToolCalls                int     `json:"total_tool_calls"`
+	TotalMCPToolCalls             int     `json:"total_mcp_tool_calls,omitempty"`
 }
 
 // BenchmarkReport is the top-level JSON and Markdown output artifact.
 type BenchmarkReport struct {
 	ScopeNotice      string           `json:"scopeNotice"`
 	GeneratedAtUTC   string           `json:"generatedAtUtc"`
+	Runner           Runner           `json:"runner,omitempty"`
+	Model            string           `json:"model,omitempty"`
+	PrintTimeout     string           `json:"printTimeout,omitempty"`
 	Seed             int64            `json:"seed"`
 	DryRun           bool             `json:"dryRun"`
 	MaxBudgetUSD     float64          `json:"maxBudgetUsd"`

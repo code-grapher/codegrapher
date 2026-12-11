@@ -420,3 +420,121 @@ func TestDefaultTasksUnlocalizedCrossPackageHygiene(t *testing.T) {
 		t.Fatalf("expected unlocalized tasks across both repos, got %+v", reposSeen)
 	}
 }
+
+func TestParseAgyOutputAndRunnerAgyIsolation(t *testing.T) {
+	stream := strings.Join([]string{
+		`{"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-high"}}`,
+		`{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"call_mcp_tool"}}`,
+		`{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"call_mcp_tool"}}`,
+		`{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"tool","tool_name":"run_command"}}`,
+		`{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"done","duration_seconds":12.34,"num_turns":2,"usage":{"input_tokens":1500,"cache_read_tokens":900,"output_tokens":200,"thinking_tokens":80}}}`,
+	}, "\n")
+
+	m, err := agentab.ParseAgyOutput([]byte(stream))
+	if err != nil {
+		t.Fatalf("ParseAgyOutput: %v", err)
+	}
+	if m.ToolCalls != 2 || m.MCPToolCalls != 1 || m.ElapsedMS != 12340 || m.NumTurns != 2 || m.IsError {
+		t.Fatalf("unexpected ParseAgyOutput metrics: %+v", m)
+	}
+	if m.Usage.InputTokens != 1500 || m.Usage.CacheReadInputTokens != 900 || m.Usage.OutputTokens != 200 || m.Usage.ThinkingTokens != 80 {
+		t.Fatalf("unexpected token buckets: %+v", m.Usage)
+	}
+
+	errStream := `{"event":"result","result":{"status":"ERROR","error":"print timeout exceeded","duration_seconds":300.0,"usage":{"input_tokens":10,"cache_read_tokens":0,"output_tokens":0}}}`
+	em, err := agentab.ParseAgyOutput([]byte(errStream))
+	if err != nil {
+		t.Fatalf("ParseAgyOutput error stream: %v", err)
+	}
+	if !em.IsError || em.Subtype != "timeout" || em.APIError != "print timeout exceeded" {
+		t.Fatalf("unexpected timeout metrics: %+v", em)
+	}
+
+	repos, tasks := createFixtureRepos(t)
+	hostHome := t.TempDir()
+
+	// baseline-grep under agy: omits .agents/mcp_config.json and denies call_mcp_tool.
+	baseEnv, err := agentab.PrepareTrialEnv(agentab.PrepareTrialOptions{
+		Sequence:     1,
+		Runner:       agentab.RunnerAgy,
+		Task:         tasks[0],
+		Arm:          agentab.ArmBaselineGrep,
+		Repos:        repos,
+		RealHomeDir:  hostHome,
+		SkipIndexing: true,
+	})
+	if err != nil {
+		t.Fatalf("PrepareTrialEnv agy baseline: %v", err)
+	}
+	defer baseEnv.Cleanup()
+	if baseEnv.WorkspaceMCPConfigPath != "" {
+		t.Fatalf("baseline-grep must not write .agents/mcp_config.json, got %q", baseEnv.WorkspaceMCPConfigPath)
+	}
+	if _, err := os.Stat(filepath.Join(baseEnv.WorkDir, ".agents", "mcp_config.json")); !os.IsNotExist(err) {
+		t.Fatalf("baseline-grep must not create .agents/mcp_config.json")
+	}
+	baseCmd := agentab.BuildAgyCommand("agy", "gemini-4-neon-high", baseEnv, tasks[0].Prompt, "180s")
+	if !slices.Contains(baseCmd.Args, "--model") || !slices.Contains(baseCmd.Args, "gemini-4-neon-high") || !slices.Contains(baseCmd.Args, "-p="+tasks[0].Prompt) {
+		t.Fatalf("unexpected BuildAgyCommand args: %v", baseCmd.Args)
+	}
+	cmdStr := strings.Join(baseCmd.Args, " ")
+	if !strings.Contains(cmdStr, "call_mcp_tool") {
+		t.Fatalf("baseline-grep agy settings must deny call_mcp_tool: %s", cmdStr)
+	}
+
+	// codegraph-intel-cold under agy: writes .agents/mcp_config.json, excludes .agents/ in git, allows MCP.
+	intelEnv, err := agentab.PrepareTrialEnv(agentab.PrepareTrialOptions{
+		Sequence:     2,
+		Runner:       agentab.RunnerAgy,
+		Task:         tasks[0],
+		Arm:          agentab.ArmCodeGraphIntelCold,
+		Repos:        repos,
+		RealHomeDir:  hostHome,
+		SkipIndexing: true,
+	})
+	if err != nil {
+		t.Fatalf("PrepareTrialEnv agy intel: %v", err)
+	}
+	defer intelEnv.Cleanup()
+	if intelEnv.WorkspaceMCPConfigPath == "" {
+		t.Fatal("codegraph-intel-cold must write .agents/mcp_config.json")
+	}
+	rawExclude, err := os.ReadFile(filepath.Join(intelEnv.WorkDir, ".git", "info", "exclude"))
+	if err != nil || !strings.Contains(string(rawExclude), ".agents/") {
+		t.Fatalf(".git/info/exclude missing .agents/: %v %q", err, string(rawExclude))
+	}
+	intelCmd := agentab.BuildAgyCommand("agy", "claude-sonnet-5-5-high", intelEnv, tasks[0].Prompt, "")
+	if strings.Contains(strings.Join(intelCmd.Args, " "), "call_mcp_tool") {
+		t.Fatalf("intel arm must not deny call_mcp_tool: %v", intelCmd.Args)
+	}
+
+	// Verify BuildClaudeCommandWithModel appends --model.
+	claudeCmd := agentab.BuildClaudeCommandWithModel("claude", "sonnet", baseEnv, tasks[0].Prompt, 1.00)
+	if !slices.Contains(claudeCmd.Args, "--model") || !slices.Contains(claudeCmd.Args, "sonnet") {
+		t.Fatalf("BuildClaudeCommandWithModel missing --model: %v", claudeCmd.Args)
+	}
+
+	// Verify dry-run RunBenchmark under RunnerAgy + model records runner/model and formats markdown cleanly.
+	rep, err := agentab.RunBenchmark(agentab.RunConfig{
+		Seed:           20261210,
+		Runner:         agentab.RunnerAgy,
+		Model:          "gemini-4-neon-high",
+		PrintTimeout:   "300s",
+		Arms:           []agentab.Arm{agentab.ArmBaselineGrep, agentab.ArmCodeGraphIntelCold},
+		Tasks:          tasks[:1],
+		Repos:          repos,
+		CodeGrapherBin: "/usr/local/bin/codegrapher",
+		DryRun:         true,
+		SkipIndexing:   true,
+	})
+	if err != nil {
+		t.Fatalf("RunBenchmark agy dry-run: %v", err)
+	}
+	if rep.Runner != agentab.RunnerAgy || rep.Model != "gemini-4-neon-high" || rep.MaxBudgetUSD != 1.00 {
+		t.Fatalf("unexpected report header: %+v", rep)
+	}
+	md := agentab.FormatReportMarkdown(rep)
+	if !strings.Contains(md, "- **Runner:** `agy`") || !strings.Contains(md, "- **Model:** `gemini-4-neon-high`") || !strings.Contains(md, "Thinking Tokens") {
+		t.Fatalf("markdown report missing agy metadata:\n%s", md)
+	}
+}

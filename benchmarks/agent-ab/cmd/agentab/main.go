@@ -15,6 +15,9 @@ import (
 func main() {
 	var (
 		seed            int64
+		runnerFlag      string
+		modelFlag       string
+		printTimeout    string
 		armsFlag        string
 		categoryFlag    string
 		tasksFlag       string
@@ -25,24 +28,35 @@ func main() {
 		specscoreRepo   string
 		codegrapherBin  string
 		claudeBin       string
+		agyBin          string
 		outDir          string
 		useHostAuth     bool
 	)
 
 	flag.Int64Var(&seed, "seed", 20261210, "Deterministic RNG seed for interleaved arm schedule")
+	flag.StringVar(&runnerFlag, "runner", string(agentab.RunnerClaude), "Agent CLI runner: claude or agy")
+	flag.StringVar(&modelFlag, "model", "", "Optional model override for the chosen runner (e.g. gemini-4-neon-high or claude-sonnet-5-5-high)")
+	flag.StringVar(&printTimeout, "print-timeout", "300s", "Per-trial print timeout when using --runner agy")
 	flag.StringVar(&armsFlag, "arms", "baseline-grep,codegraph-core,codegraph-intel-cold,codegraph-intel-warm", "Comma-separated experimental arms")
 	flag.StringVar(&categoryFlag, "category", "", "Optional comma-separated task categories to include (e.g. unlocalized-cross-package)")
 	flag.StringVar(&tasksFlag, "tasks", "", "Optional comma-separated task IDs to include")
 	flag.IntVar(&maxTasks, "max-tasks", 0, "Maximum number of curated tasks to run (0 = all)")
-	flag.Float64Var(&maxBudgetUSD, "max-budget-usd", 0.50, "Maximum USD budget per trial")
-	flag.BoolVar(&dryRun, "dry-run", true, "If true, validate isolation/schedule/configs without calling live claude CLI")
+	flag.Float64Var(&maxBudgetUSD, "max-budget-usd", 1.00, "Maximum USD budget per trial (claude runner)")
+	flag.BoolVar(&dryRun, "dry-run", true, "If true, validate isolation/schedule/configs without calling live agent CLI")
 	flag.BoolVar(&useHostAuth, "use-host-auth", false, "Preserve host HOME for macOS Keychain OAuth while keeping --setting-sources \"\", --strict-mcp-config, and --no-session-persistence")
 	flag.StringVar(&codegrapherRepo, "codegrapher-repo", "", "Path to local code-grapher/codegrapher git repo (default: current repo root)")
 	flag.StringVar(&specscoreRepo, "specscore-repo", "/Users/alex/projects/specscore/specscore-cli", "Path to local specscore/specscore-cli git repo")
 	flag.StringVar(&codegrapherBin, "codegrapher-bin", "", "Path to compiled codegrapher binary (built automatically if empty)")
 	flag.StringVar(&claudeBin, "claude-bin", "claude", "Path to claude CLI binary")
+	flag.StringVar(&agyBin, "agy-bin", "agy", "Path to agy CLI binary")
 	flag.StringVar(&outDir, "out-dir", "benchmarks/agent-ab", "Directory to write pilot_report.json and PILOT_REPORT.md")
 	flag.Parse()
+
+	runner := agentab.Runner(strings.ToLower(strings.TrimSpace(runnerFlag)))
+	if runner != agentab.RunnerClaude && runner != agentab.RunnerAgy {
+		fmt.Fprintf(os.Stderr, "agentab: unsupported --runner %q (expected claude or agy)\n", runnerFlag)
+		os.Exit(1)
+	}
 
 	if codegrapherRepo == "" {
 		if cwd, err := os.Getwd(); err == nil {
@@ -139,11 +153,15 @@ func main() {
 
 	rep, err := agentab.RunBenchmark(agentab.RunConfig{
 		Seed:           seed,
+		Runner:         runner,
+		Model:          strings.TrimSpace(modelFlag),
+		PrintTimeout:   strings.TrimSpace(printTimeout),
 		Arms:           arms,
 		Tasks:          runnable,
 		Repos:          repos,
 		CodeGrapherBin: codegrapherBin,
 		ClaudeBin:      claudeBin,
+		AgyBin:         agyBin,
 		MaxBudgetUSD:   maxBudgetUSD,
 		DryRun:         dryRun,
 		UseHostAuth:    useHostAuth,

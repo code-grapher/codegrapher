@@ -14,6 +14,15 @@ func FormatReportMarkdown(rep *BenchmarkReport) string {
 	b.WriteString("# Isolated Multi-Repo A/B Agent Benchmark Report\n\n")
 	fmt.Fprintf(&b, "> **Scope Notice:** %s\n\n", rep.ScopeNotice)
 	fmt.Fprintf(&b, "- **Generated (UTC):** `%s`\n", rep.GeneratedAtUTC)
+	if rep.Runner != "" {
+		fmt.Fprintf(&b, "- **Runner:** `%s`\n", rep.Runner)
+	}
+	if rep.Model != "" {
+		fmt.Fprintf(&b, "- **Model:** `%s`\n", rep.Model)
+	}
+	if rep.PrintTimeout != "" {
+		fmt.Fprintf(&b, "- **Print Timeout:** `%s`\n", rep.PrintTimeout)
+	}
 	fmt.Fprintf(&b, "- **Deterministic Seed:** `%d`\n", rep.Seed)
 	fmt.Fprintf(&b, "- **Dry Run:** `%t`\n", rep.DryRun)
 	fmt.Fprintf(&b, "- **Max Budget Per Trial:** `$%.2f`\n\n", rep.MaxBudgetUSD)
@@ -33,28 +42,28 @@ func FormatReportMarkdown(rep *BenchmarkReport) string {
 	b.WriteString("\n")
 
 	b.WriteString("## 3. Arm Aggregates (Separated Token Accounting)\n\n")
-	b.WriteString("| Arm | Trials | Passed | Budget Cut-Offs | Pass Rate | Input Tokens | Cache Read Tokens | Cache Creation Tokens | Output Tokens | Total Cost (USD) | Mean Elapsed (ms) | Tool Calls |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Arm | Trials | Passed | Budget Cut-Offs | Pass Rate | Input Tokens | Cache Read Tokens | Cache Creation Tokens | Output Tokens | Thinking Tokens | Total Cost (USD) | Mean Elapsed (ms) | Tool Calls | MCP Calls |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, a := range rep.ArmSummaries {
-		fmt.Fprintf(&b, "| `%s` | %d | %d | %d | %.1f%% | %d | %d | %d | %d | $%.4f | %.1f | %d |\n",
+		fmt.Fprintf(&b, "| `%s` | %d | %d | %d | %.1f%% | %d | %d | %d | %d | %d | $%.4f | %.1f | %d | %d |\n",
 			a.Arm, a.Trials, a.Passed, a.BudgetCutOffs, a.PassRate*100,
-			a.TotalInputTokens, a.TotalCacheReadInputTokens, a.TotalCacheCreationInputTokens, a.TotalOutputTokens,
-			a.TotalCostUSD, a.MeanElapsedMS, a.TotalToolCalls)
+			a.TotalInputTokens, a.TotalCacheReadInputTokens, a.TotalCacheCreationInputTokens, a.TotalOutputTokens, a.TotalThinkingTokens,
+			a.TotalCostUSD, a.MeanElapsedMS, a.TotalToolCalls, a.TotalMCPToolCalls)
 	}
 	b.WriteString("\n")
 
 	b.WriteString("## 4. Per-Trial Measurements\n\n")
-	b.WriteString("| Seq | Task | Arm | Passed | Budget Cut-Off | Failure Reason | Input | Cache Read | Cache Create | Output | Cost (USD) | Elapsed (ms) | Tools | Indexed Files |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Seq | Task | Arm | Passed | Budget Cut-Off | Failure Reason | Input | Cache Read | Cache Create | Output | Thinking | Cost (USD) | Elapsed (ms) | Tools | MCP | Indexed Files |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, t := range rep.Trials {
 		reason := t.FailureReason
 		if reason == "" {
 			reason = "—"
 		}
-		fmt.Fprintf(&b, "| %d | `%s` | `%s` | %t | %t | `%s` | %d | %d | %d | %d | $%.4f | %d | %d | %d |\n",
+		fmt.Fprintf(&b, "| %d | `%s` | `%s` | %t | %t | `%s` | %d | %d | %d | %d | %d | $%.4f | %d | %d | %d | %d |\n",
 			t.Sequence, t.TaskID, t.Arm, t.Passed, t.BudgetCutOff, reason,
-			t.InputTokens, t.CacheReadInputTokens, t.CacheCreationInputTokens, t.OutputTokens,
-			t.TotalCostUSD, t.ElapsedMS, t.ToolCalls, t.Isolation.IndexedFileCount)
+			t.InputTokens, t.CacheReadInputTokens, t.CacheCreationInputTokens, t.OutputTokens, t.ThinkingTokens,
+			t.TotalCostUSD, t.ElapsedMS, t.ToolCalls, t.MCPToolCalls, t.Isolation.IndexedFileCount)
 	}
 	b.WriteString("\n")
 
