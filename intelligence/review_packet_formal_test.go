@@ -891,3 +891,44 @@ func TestFormalRepeatedCaseKeepsFailingRow(t *testing.T) {
 		t.Fatalf("want failing, got %s %+v", sum.OverallStatus, sum)
 	}
 }
+
+// A conformance row recorded at another commit must not verify this one.
+func TestFormalStaleConformanceCommitNeverFresh(t *testing.T) {
+	row := func(commit string) map[string]any {
+		return scen(fPlain, "pass", map[string]any{"formal": "conformance",
+			"conformance_evidence": map[string]any{"commit": commit}})
+	}
+	sum := evalFormal(t, map[string]any{"scenarios": []any{row("1111111111111111111111111111111111111111")}}, fPlain)
+	if sum.OverallStatus != "inconclusive" || !strings.Contains(strings.Join(sum.StalenessReasons, ","), "conformance_commit_differs_from_report") {
+		t.Fatalf("stale conformance commit: %+v", sum)
+	}
+	if sum := evalFormal(t, map[string]any{"scenarios": []any{row(formalHead)}}, fPlain); sum.OverallStatus != "fresh" {
+		t.Fatalf("matching conformance commit must stay fresh: %+v", sum)
+	}
+	if sum := evalFormal(t, map[string]any{"scenarios": []any{row("")}}, fPlain); sum.OverallStatus != "fresh" {
+		t.Fatalf("absent commit must stay fresh: %+v", sum)
+	}
+}
+
+// A failing row that cannot be placed inside the root is never ignored, e.g. a
+// case alias of the root on a case-insensitive filesystem.
+func TestFormalUnplacedFailingRowNeverFresh(t *testing.T) {
+	for name, file := range map[string]string{
+		"outside root": "/nonexistent-elsewhere/spec/s.md",
+		"unresolvable": "spec/features/billing-core/_tests/gone.md",
+	} {
+		sum := evalFormal(t, map[string]any{"scenarios": []any{
+			scen(fPlain, "pass", map[string]any{"formal": "conformance"}),
+			scen(file, "fail", nil),
+		}}, fPlain)
+		if sum.OverallStatus != "inconclusive" || !strings.Contains(strings.Join(sum.StalenessReasons, ","), "failing_row_not_placed_in_repository") {
+			t.Errorf("%s: %+v", name, sum)
+		}
+	}
+	// A passing unplaced row stays ignored.
+	if sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fPlain, "pass", map[string]any{"formal": "conformance"}),
+		scen("/elsewhere/s.md", "pass", nil)}}, fPlain); sum.OverallStatus != "fresh" {
+		t.Fatalf("unplaced passing row must stay ignored: %+v", sum)
+	}
+}

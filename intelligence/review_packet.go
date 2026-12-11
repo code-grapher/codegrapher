@@ -196,6 +196,10 @@ type rehearseFormalRow struct {
 	Case              string   `json:"case,omitempty"`
 	// ModelEvidence is the model evidence record of a formal model scenario.
 	ModelEvidence json.RawMessage `json:"model_evidence,omitempty"`
+	// ConformanceEvidence carries the commit a conformance check ran against.
+	ConformanceEvidence *struct {
+		Commit string `json:"commit"`
+	} `json:"conformance_evidence,omitempty"`
 }
 
 type discoveredScenario struct {
@@ -1708,6 +1712,8 @@ func evaluateRehearseStatus(
 	var identified []identifiedRow
 	var badRowPaths []string
 	var unmatchedModelRows []string
+	var unplacedFailRows []string // failing rows that cannot be placed in the root
+	var staleCommitRows []string  // conformance rows recorded at another commit
 	// Resolve the root once: absolute, symlinks followed.
 	rootReal, rootErr := resolveRepoRoot(projectRoot)
 	var discoveredInfos []os.FileInfo
@@ -1723,9 +1729,15 @@ func evaluateRehearseStatus(
 			if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" && !hasModelEvidenceRecord(sr) {
 				sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal, sr.ModelEvidence = report.EvidenceClass, report.EvidenceAuthority, report.Formal, report.ModelEvidence
 			}
+			if ce := sr.ConformanceEvidence; ce != nil && ce.Commit != "" && report.GitSHA != "" && ce.Commit != report.GitSHA {
+				staleCommitRows = append(staleCommitRows, fmt.Sprintf("%s@%s", sr.File, shortSHA(ce.Commit)))
+			}
 			info, ok := statInsideRoot(rootReal, rootErr, sr.File)
 			if !ok {
 				badRowPaths = append(badRowPaths, sr.File)
+				if sr.Status == "fail" {
+					unplacedFailRows = append(unplacedFailRows, sr.File)
+				}
 				if rowHasFormalMarker(sr) {
 					unmatchedModelRows = append(unmatchedModelRows, sr.File)
 				}
@@ -1894,6 +1906,16 @@ func evaluateRehearseStatus(
 		anyMissingScenario = true
 		staleness = append(staleness, fmt.Sprintf("model_row_matches_no_discovered_scenario (%s)", strings.Join(unmatchedModelRows, ", ")))
 	}
+	if len(unplacedFailRows) > 0 {
+		// A failing row that cannot be placed or resolved can never be ignored.
+		anyMissingScenario = true
+		staleness = append(staleness, fmt.Sprintf("failing_row_not_placed_in_repository (%s)", strings.Join(unplacedFailRows, ", ")))
+	}
+	if len(staleCommitRows) > 0 {
+		// A conformance result recorded at another commit says nothing about this one.
+		anyMissingScenario = true
+		staleness = append(staleness, fmt.Sprintf("conformance_commit_differs_from_report (%s)", strings.Join(staleCommitRows, ", ")))
+	}
 	if len(badRowPaths) > 0 {
 		// A row that cannot be resolved inside the repository can never be the
 		// same file as a discovered scenario, so it cannot credit or taint
@@ -1922,7 +1944,7 @@ func evaluateRehearseStatus(
 		}
 	case anyUnapprovedScenario:
 		summary.OverallStatus = "inconclusive"
-	case len(unmatchedModelRows) > 0:
+	case len(unmatchedModelRows) > 0, len(unplacedFailRows) > 0, len(staleCommitRows) > 0:
 		summary.OverallStatus = "inconclusive"
 	case len(matched) == 0:
 		staleness = append(staleness, "no_matched_rehearse_scenarios")
