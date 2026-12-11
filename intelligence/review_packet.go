@@ -246,7 +246,7 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	if c.federation != nil {
 		fedFP = c.federation.Fingerprint()
 	}
-	cacheKey := reviewPacketCacheKey(baseSHA, headSHA, isDirty, fedFP, opts.Depth, opts.Target)
+	cacheKey := reviewPacketCacheKey(baseSHA, headSHA, currentHEAD, isDirty, fedFP, opts.Depth, opts.Target)
 	obs := c.beginObservation(true)
 	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
 		var pkt ReviewPacket
@@ -884,7 +884,7 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	return pkt, nil
 }
 
-func reviewPacketCacheKey(baseSHA, headSHA string, dirty bool, fedFP string, depth int, target string) string {
+func reviewPacketCacheKey(baseSHA, headSHA, currentHEAD string, dirty bool, fedFP string, depth int, target string) string {
 	dirtyTag := "clean"
 	if dirty {
 		dirtyTag = "dirty"
@@ -892,7 +892,7 @@ func reviewPacketCacheKey(baseSHA, headSHA string, dirty bool, fedFP string, dep
 	if fedFP == "" {
 		fedFP = "none"
 	}
-	return fmt.Sprintf("review-packet:v3:%s:%s:%s:%s:%d:%s", baseSHA, headSHA, dirtyTag, fedFP, depth, strings.TrimSpace(target))
+	return fmt.Sprintf("review-packet:v4:%s:%s:cur-%s:%s:%s:%d:%s", baseSHA, headSHA, currentHEAD, dirtyTag, fedFP, depth, strings.TrimSpace(target))
 }
 
 func (c *Compiler) reviewPacketNeighborhoodDigest(cacheKey string) string {
@@ -1459,8 +1459,6 @@ func evaluateRehearseStatus(
 	anyFail := false
 	anyMissingScenario := false
 	anyUnapprovedScenario := false
-	modelCount := 0
-	codeCount := 0 // matched scenarios that are not model evidence (incl. unrun)
 
 	// A scenario with no evidence fields of its own inherits a report-level
 	// model/unknown class so the report can never launder it into code evidence.
@@ -1491,7 +1489,6 @@ func evaluateRehearseStatus(
 		if len(caseOrder) == 0 {
 			item := base
 			anyMissingScenario = true
-			codeCount++
 			item.ReportedStatus = "missing"
 			item.EffectiveStatus = "unrun"
 			item.Stale = isReportStale
@@ -1519,10 +1516,6 @@ func evaluateRehearseStatus(
 			}
 			item := base
 			item.Case = cs
-			if fileModel {
-				item.MatchedBy = withoutFileCredit(base.MatchedBy)
-				item.Note = noChangedFileCreditNote
-			}
 			item.ReportedStatus = sr.Status
 			item.EvidenceClass = sr.EvidenceClass
 			item.EvidenceAuthority = sr.EvidenceAuthority
@@ -1533,19 +1526,15 @@ func evaluateRehearseStatus(
 			kind := rowKind(sr)
 			hasModelRow, hasCodeRow := false, false
 			for _, row := range rows {
-				switch rowKind(row) {
-				case evidenceModel:
+				if rowIsModel(row, rowKind) {
 					hasModelRow = true
-				case evidenceCode:
+				} else if rowKind(row) == evidenceCode {
 					hasCodeRow = true
 				}
 			}
 			if hasModelRow && hasCodeRow {
 				// Conflicting duplicate rows for one (file, case): fail closed.
 				anyMissingScenario = true
-			}
-			if !hasModelRow {
-				codeCount++
 			}
 			for _, row := range rows {
 				rk := rowKind(row)
@@ -1568,7 +1557,6 @@ func evaluateRehearseStatus(
 				item.Stale = true
 				item.EffectiveStatus = "inconclusive (unapproved_ai_evidence)"
 			case kind == evidenceModel:
-				modelCount++
 				item.ModelEvidence = true
 				item.Stale = isReportStale
 				item.EffectiveStatus = "model evidence, not code verification"
@@ -1584,7 +1572,20 @@ func evaluateRehearseStatus(
 			summary.MatchedScenarios = append(summary.MatchedScenarios, item)
 		}
 	}
-	if modelCount > 0 && codeCount == 0 {
+	// One place, after matching and before the verdict: a scenario file with any
+	// model row gets no match credit of any kind (file, flow, Verifies, ...). Its
+	// code rows can still make the packet failing or missing, never fresh.
+	codeCount := 0 // entries that may earn credit
+	for i := range summary.MatchedScenarios {
+		ms := &summary.MatchedScenarios[i]
+		if slices.Contains(summary.ModelEvidenceFiles, ms.File) {
+			ms.MatchedBy = nil
+			ms.Note = noChangedFileCreditNote
+		} else {
+			codeCount++
+		}
+	}
+	if len(summary.ModelEvidenceFiles) > 0 && codeCount == 0 {
 		// Every matched scenario is model-only: no code evidence at all.
 		anyMissingScenario = true
 		staleness = append(staleness, "model_evidence_only_no_code_verification")
@@ -1692,27 +1693,22 @@ func rowWorse(a, b rehearseScenarioReport) bool {
 
 func fileHasModelRow(rows []rehearseScenarioReport, kindOf func(rehearseScenarioReport) evidenceKind) bool {
 	for _, r := range rows {
-		if kindOf(r) == evidenceModel {
+		if rowIsModel(r, kindOf) {
 			return true
 		}
 	}
 	return false
 }
 
-// noChangedFileCreditNote is shown on every entry of a scenario file that has
-// any model row: such a file never moves a changed file out of the gaps list.
-const noChangedFileCreditNote = "model case present: no changed-file credit from this file"
-
-// withoutFileCredit drops the "file:" reasons from a matchedBy list.
-func withoutFileCredit(all []string) []string {
-	var out []string
-	for _, r := range all {
-		if !strings.HasPrefix(r, "file:") {
-			out = append(out, r)
-		}
-	}
-	return out
+// rowIsModel is true for a model-classified row and for any row that carries
+// an explicit formal=model marker, whatever its authority.
+func rowIsModel(r rehearseScenarioReport, kindOf func(rehearseScenarioReport) evidenceKind) bool {
+	return r.Formal == "model" || kindOf(r) == evidenceModel
 }
+
+// noChangedFileCreditNote is shown on every entry of a scenario file that has
+// any model row: such a file earns no match credit of any kind.
+const noChangedFileCreditNote = "model case present: no match credit from this file"
 
 // mdCodeSpan renders s as a Markdown code span whose fence is longer than any
 // backtick run inside s.

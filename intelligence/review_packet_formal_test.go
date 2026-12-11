@@ -316,12 +316,13 @@ func TestFormalNestedCasesAreSeparateRows(t *testing.T) {
 	codeCase := scen(fPlain, "pass", map[string]any{"case": "impl agrees", "evidence_class": "verification_evidence", "evidence_authority": "deterministically_verified"})
 	codeFail := scen(fPlain, "fail", map[string]any{"case": "impl agrees"})
 
-	// One model case + one code case in the same file, both pass: fresh on the
-	// code case's evidence; the model case is still listed as model evidence.
+	// One model case + one code case in the same file, both pass: both rows are
+	// listed, the model case as model evidence; the file earns no credit.
 	for _, rows := range [][]any{{modelCase, codeCase}, {codeCase, modelCase}} {
 		sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain)
-		if sum.OverallStatus != "fresh" || len(sum.MatchedScenarios) != 2 || len(sum.ModelEvidenceFiles) != 1 {
-			t.Fatalf("want fresh with two rows: %+v", sum)
+		// A file with a model row earns no match credit, so alone it is never fresh.
+		if sum.OverallStatus != "inconclusive" || len(sum.MatchedScenarios) != 2 || len(sum.ModelEvidenceFiles) != 1 {
+			t.Fatalf("want inconclusive with two rows: %+v", sum)
 		}
 		for _, ms := range sum.MatchedScenarios {
 			if (ms.Case == "model holds") != ms.ModelEvidence || (ms.Case == "impl agrees" && ms.EffectiveStatus != "pass") {
@@ -449,5 +450,52 @@ func TestFormalMarkdownEscapesCaseLabel(t *testing.T) {
 	md := FormatReviewPacketMarkdown(&ReviewPacket{Node: &IntelligenceNode{}, Rehearse: sum})
 	if !strings.Contains(md, "[case: ``a `b` [x](y)``]") {
 		t.Fatalf("label not code-spanned:\n%s", md)
+	}
+}
+
+func TestFormalModelFileGetsNoCreditOfAnyKind(t *testing.T) {
+	root := t.TempDir()
+	rows := []any{
+		scen(fModel, "pass", map[string]any{"case": "model", "evidence_class": "model_proved", "formal": "model"}),
+		scen(fModel, "pass", map[string]any{"case": "code"}),
+	}
+	raw, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": rows})
+	abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+	if err := os.WriteFile(abs, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The flow id is mentioned only in the model case; no slug/AC reference.
+	disc := []discoveredScenario{{File: fModel, Body: "### When model\nflow-x\n### When code\nunrelated\n"}}
+	sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false, disc, nil, nil, nil, []string{"flow-x"})
+	if sum.OverallStatus == "fresh" || len(sum.MatchedScenarios) != 2 {
+		t.Fatalf("flow match through a model file made the packet fresh: %+v", sum)
+	}
+	for _, ms := range sum.MatchedScenarios {
+		if len(ms.MatchedBy) != 0 || ms.Note != noChangedFileCreditNote {
+			t.Fatalf("model file kept match credit: %+v", ms)
+		}
+	}
+	// A failing code row in the same file still fails the packet.
+	rows[1] = scen(fModel, "fail", map[string]any{"case": "code"})
+	raw, _ = json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": rows})
+	_ = os.WriteFile(abs, raw, 0o644)
+	sum, _ = evaluateRehearseStatus(root, formalHead, formalHead, false, disc, nil, nil, nil, []string{"flow-x"})
+	if sum.OverallStatus != "failing" {
+		t.Fatalf("want failing: %+v", sum)
+	}
+}
+
+func TestFormalExplicitModelMarkerWithUnknownAuthority(t *testing.T) {
+	odd := scen(fPlain, "pass", map[string]any{"case": "m", "formal": "model", "evidence_authority": "bogus"})
+	code := scen(fPlain, "pass", map[string]any{"case": "c"})
+	sum := evalFormal(t, map[string]any{"scenarios": []any{odd, code}}, fPlain)
+	if !slices.Contains(sum.ModelEvidenceFiles, fPlain) || sum.OverallStatus == "fresh" {
+		t.Fatalf("explicit formal=model must count as model for the file: %+v", sum)
+	}
+	for _, ms := range sum.MatchedScenarios {
+		if ms.Note != noChangedFileCreditNote {
+			t.Fatalf("mixed-file rule missed: %+v", ms)
+		}
 	}
 }
