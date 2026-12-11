@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -68,8 +69,8 @@ func TestReviewPacketOldCacheEntryNotReused(t *testing.T) {
 	if entry.NeighborhoodDigest != digestOf(newKey) {
 		t.Fatalf("digest recipe drifted: %q vs %q", entry.NeighborhoodDigest, digestOf(newKey))
 	}
-	parts := strings.Split(newKey, ":") // review-packet, v4, base, head, cur-X, dirty, fed, depth, target...
-	oldKey := "review-packet:v2:" + strings.Join(append(append([]string{}, parts[2:4]...), parts[5:]...), ":")
+	parts := strings.Split(newKey, ":") // review-packet, v4, base, head, cur-X, root-Y, dirty, fed, depth, target...
+	oldKey := "review-packet:v2:" + strings.Join(append(append([]string{}, parts[2:4]...), parts[6:]...), ":")
 	var pkt map[string]any
 	if err := json.Unmarshal(entry.Payload, &pkt); err != nil {
 		t.Fatal(err)
@@ -130,5 +131,49 @@ func TestReviewPacketCacheNotServedAfterHeadAdvances(t *testing.T) {
 	}
 	if got.Node.CacheHit {
 		t.Fatalf("served a packet cached at a different checkout HEAD")
+	}
+}
+
+// The report-path validation depends on the repository root, so a packet cached
+// in one worktree must not be served in another with identical commits.
+func TestReviewPacketCacheNotSharedAcrossWorktrees(t *testing.T) {
+	t.Setenv("WB_CCI_DIR", t.TempDir())
+	repoA := t.TempDir()
+	initGitRepo(t, repoA)
+	writeRepoFile(t, repoA, "go.mod", "module example.com/w\n\ngo 1.24\n")
+	writeRepoFile(t, repoA, "a.go", "package w\n\nfunc A() int { return 1 }\n")
+	runGitCmd(t, repoA, "add", ".")
+	runGitCmd(t, repoA, "commit", "-q", "-m", "base")
+	baseSHA := runGitCmd(t, repoA, "rev-parse", "HEAD")
+	writeRepoFile(t, repoA, "a.go", "package w\n\nfunc A() int { return 2 }\n")
+	runGitCmd(t, repoA, "add", ".")
+	runGitCmd(t, repoA, "commit", "-q", "-m", "head")
+	headSHA := runGitCmd(t, repoA, "rev-parse", "HEAD")
+	repoB := filepath.Join(t.TempDir(), "b")
+	runGitCmd(t, repoA, "worktree", "add", "-q", "--detach", repoB, headSHA)
+
+	shared := intelligence.NewMemoryCache()
+	var comps [2]*intelligence.Compiler
+	for i, root := range []string{repoA, repoB} {
+		idx, _, err := indexer.Init(root, indexer.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = idx.Close() })
+		comps[i] = intelligence.NewMultiStoreCompiler(idx.Stores(), intelligence.WithProjectRoot(root), intelligence.WithCache(shared))
+	}
+	if _, err := comps[0].GetReviewPacket(baseSHA, headSHA, intelligence.ReviewPacketOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	warm, err := comps[0].GetReviewPacket(baseSHA, headSHA, intelligence.ReviewPacketOptions{})
+	if err != nil || !warm.Node.CacheHit {
+		t.Fatalf("precondition: worktree A should hit its own cache, err=%v", err)
+	}
+	got, err := comps[1].GetReviewPacket(baseSHA, headSHA, intelligence.ReviewPacketOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Node.CacheHit {
+		t.Fatalf("worktree B was served worktree A's cached packet")
 	}
 }

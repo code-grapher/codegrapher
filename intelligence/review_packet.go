@@ -247,7 +247,7 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	if c.federation != nil {
 		fedFP = c.federation.Fingerprint()
 	}
-	cacheKey := reviewPacketCacheKey(baseSHA, headSHA, currentHEAD, isDirty, fedFP, opts.Depth, opts.Target)
+	cacheKey := reviewPacketCacheKey(c.projectRoot, baseSHA, headSHA, currentHEAD, isDirty, fedFP, opts.Depth, opts.Target)
 	obs := c.beginObservation(true)
 	if cached, ok := c.lookupCachedWithObs(cacheKey, &obs); ok {
 		var pkt ReviewPacket
@@ -885,7 +885,21 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	return pkt, nil
 }
 
-func reviewPacketCacheKey(baseSHA, headSHA, currentHEAD string, dirty bool, fedFP string, depth int, target string) string {
+// repoRootID identifies the absolute, symlink-resolved repository root: the
+// report-path validation depends on it, so cached verdicts are per root.
+func repoRootID(projectRoot string) string {
+	root := projectRoot
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	sum := sha256.Sum256([]byte(root))
+	return hex.EncodeToString(sum[:8])
+}
+
+func reviewPacketCacheKey(projectRoot, baseSHA, headSHA, currentHEAD string, dirty bool, fedFP string, depth int, target string) string {
 	dirtyTag := "clean"
 	if dirty {
 		dirtyTag = "dirty"
@@ -893,7 +907,7 @@ func reviewPacketCacheKey(baseSHA, headSHA, currentHEAD string, dirty bool, fedF
 	if fedFP == "" {
 		fedFP = "none"
 	}
-	return fmt.Sprintf("review-packet:v4:%s:%s:cur-%s:%s:%s:%d:%s", baseSHA, headSHA, currentHEAD, dirtyTag, fedFP, depth, strings.TrimSpace(target))
+	return fmt.Sprintf("review-packet:v4:%s:%s:cur-%s:root-%s:%s:%s:%d:%s", baseSHA, headSHA, currentHEAD, repoRootID(projectRoot), dirtyTag, fedFP, depth, strings.TrimSpace(target))
 }
 
 func (c *Compiler) reviewPacketNeighborhoodDigest(cacheKey string) string {
@@ -1481,14 +1495,16 @@ func evaluateRehearseStatus(
 		for _, sr := range report.Scenarios {
 			// A row with no evidence fields of its own inherits a report-level
 			// model/unknown class so the report can never launder it into code.
-			if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" && (reportKind == evidenceModel || reportKind == evidenceUnknown) {
+			if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" {
 				sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal = report.EvidenceClass, report.EvidenceAuthority, report.Formal
 			}
-			key, ok := canonicalRehearsePath(projectRoot, sr.File)
+			canon, ok := canonicalRehearsePath(projectRoot, sr.File)
 			if !ok {
 				badRowPaths = append(badRowPaths, sr.File)
 				continue
 			}
+			// Case aliases share one bucket (stricter on case-sensitive filesystems).
+			key := strings.ToLower(canon)
 			reportRows[key] = append(reportRows[key], sr)
 		}
 	}
@@ -1518,7 +1534,7 @@ func evaluateRehearseStatus(
 		// Only true duplicates of the same (file, case) are conflicts.
 		var caseOrder []string
 		byCase := map[string][]rehearseScenarioReport{}
-		for _, row := range reportRows[sc.File] {
+		for _, row := range reportRows[strings.ToLower(sc.File)] {
 			if _, seen := byCase[row.Case]; !seen {
 				caseOrder = append(caseOrder, row.Case)
 			}
@@ -1533,7 +1549,7 @@ func evaluateRehearseStatus(
 			summary.MatchedScenarios = append(summary.MatchedScenarios, item)
 			continue
 		}
-		fileModel := fileHasModelRow(reportRows[sc.File], rowKind)
+		fileModel := fileHasModelRow(reportRows[strings.ToLower(sc.File)])
 		if fileModel {
 			summary.ModelEvidenceFiles = appendUniqueString(summary.ModelEvidenceFiles, sc.File)
 		}
@@ -1562,12 +1578,12 @@ func evaluateRehearseStatus(
 				item.Verifies = sr.Verifies
 			}
 			kind := rowKind(sr)
-			if rowIsModel(sr, rowKind) {
+			if rowIsModel(sr) {
 				item.ModelEvidence = true
 			}
 			hasModelRow, hasCodeRow := false, false
 			for _, row := range rows {
-				if rowIsModel(row, rowKind) {
+				if rowIsModel(row) {
 					hasModelRow = true
 				} else if rowKind(row) == evidenceCode {
 					hasCodeRow = true
@@ -1738,19 +1754,22 @@ func rowWorse(a, b rehearseScenarioReport) bool {
 	return a.Status != "pass" && b.Status == "pass"
 }
 
-func fileHasModelRow(rows []rehearseScenarioReport, kindOf func(rehearseScenarioReport) evidenceKind) bool {
+func fileHasModelRow(rows []rehearseScenarioReport) bool {
 	for _, r := range rows {
-		if rowIsModel(r, kindOf) {
+		if rowIsModel(r) {
 			return true
 		}
 	}
 	return false
 }
 
-// rowIsModel is true for a model-classified row and for any row that carries
-// an explicit formal=model marker, whatever its authority.
-func rowIsModel(r rehearseScenarioReport, kindOf func(rehearseScenarioReport) evidenceKind) bool {
-	return r.Formal == "model" || kindOf(r) == evidenceModel
+// rowIsModel is true if any raw marker on the row (report-level fields are
+// already inherited onto rows with none of their own) says model: formal=model,
+// or a class or authority of model_proved or proposed_unapproved. It never
+// uses the combined classification.
+func rowIsModel(r rehearseScenarioReport) bool {
+	isMarker := func(v string) bool { return v == "model_proved" || v == "proposed_unapproved" }
+	return r.Formal == "model" || isMarker(r.EvidenceClass) || isMarker(r.EvidenceAuthority)
 }
 
 // noChangedFileCreditNote is shown on every entry of a scenario file that has

@@ -554,3 +554,43 @@ func TestFormalModelMarkerFlagAndReportLevelFormal(t *testing.T) {
 		t.Fatalf("report-level formal=model not propagated: %+v", sum)
 	}
 }
+
+func TestFormalCaseAliasSharesOneBucket(t *testing.T) {
+	root := t.TempDir()
+	rows := []any{
+		scen("spec/features/billing-core/_tests/Proof.md", "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"}),
+		scen("spec/features/billing-core/_tests/proof.md", "pass", nil),
+	}
+	for _, disc := range []string{"spec/features/billing-core/_tests/proof.md", "spec/features/billing-core/_tests/Proof.md"} {
+		raw, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": rows})
+		abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+		_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+		if err := os.WriteFile(abs, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sum, _ := evaluateRehearseStatus(root, formalHead, formalHead, false,
+			[]discoveredScenario{{File: disc, Verifies: []string{"billing-core#ac:x"}}}, nil, []string{"billing-core"}, nil, nil)
+		if sum.OverallStatus == "fresh" || !slices.Contains(sum.ModelEvidenceFiles, disc) {
+			t.Fatalf("discovered %s: case alias bypassed the model-file rule: %+v", disc, sum)
+		}
+		if sum.MatchedScenarios[0].File != disc {
+			t.Fatalf("display must keep discovery's spelling: %+v", sum.MatchedScenarios[0])
+		}
+	}
+}
+
+func TestFormalAnyRawMarkerIsModel(t *testing.T) {
+	// Report-level formal=model + proposed_unapproved authority: untagged rows inherit.
+	sum := evalFormal(t, map[string]any{"formal": "model", "evidence_authority": "proposed_unapproved",
+		"scenarios": []any{scen(fPlain, "pass", nil)}}, fPlain)
+	if !slices.Contains(sum.ModelEvidenceFiles, fPlain) || !sum.MatchedScenarios[0].ModelEvidence || sum.OverallStatus == "fresh" {
+		t.Fatalf("inherited markers lost: %+v", sum)
+	}
+	// Row class model_proved + unknown authority.
+	sum = evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fPlain, "pass", map[string]any{"evidence_class": "model_proved", "evidence_authority": "bogus"}),
+	}}, fPlain)
+	if !slices.Contains(sum.ModelEvidenceFiles, fPlain) || !sum.MatchedScenarios[0].ModelEvidence || sum.OverallStatus == "fresh" {
+		t.Fatalf("model_proved class with unknown authority lost its flag: %+v", sum)
+	}
+}
