@@ -383,3 +383,40 @@ func TestUseHostAuthPreservesHomeAndIsolationFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultTasksUnlocalizedCrossPackageHygiene(t *testing.T) {
+	tasks := agentab.DefaultTasks()
+	unlocalized := 0
+	reposSeen := map[string]bool{}
+	forbiddenPromptFragments := []string{
+		".go", ".md", ".yaml", ".json", ".py",
+		"pkg/", "internal/", "intelligence/", "mcp/", "openflange/", "federation/", "cmd/",
+	}
+	for _, task := range tasks {
+		if task.BaseCommit == "" {
+			t.Errorf("task %s missing BaseCommit", task.ID)
+		}
+		if len(task.HiddenTestFiles) == 0 {
+			t.Errorf("task %s missing HiddenTestFiles", task.ID)
+		}
+		if len(task.VerifyCommand) == 0 {
+			t.Errorf("task %s missing VerifyCommand", task.ID)
+		}
+		if task.Category != "unlocalized-cross-package" {
+			continue
+		}
+		unlocalized++
+		reposSeen[task.Repo] = true
+		for _, frag := range forbiddenPromptFragments {
+			if strings.Contains(task.Prompt, frag) {
+				t.Errorf("unlocalized task %s leaked file/package path fragment %q in prompt:\n%s", task.ID, frag, task.Prompt)
+			}
+		}
+	}
+	if unlocalized < 3 {
+		t.Fatalf("expected >= 3 unlocalized-cross-package tasks, got %d", unlocalized)
+	}
+	if !reposSeen[agentab.RepoCodeGrapher] || !reposSeen[agentab.RepoSpecScoreCLI] {
+		t.Fatalf("expected unlocalized tasks across both repos, got %+v", reposSeen)
+	}
+}

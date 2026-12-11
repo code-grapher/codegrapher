@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	meaning "github.com/meaninggraph/cli/pkg/meaning"
@@ -259,9 +260,10 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 		if fp == "" {
 			continue
 		}
-		if n.Kind != model.KindFile {
-			nodesByFile[fp] = append(nodesByFile[fp], n)
+		if n.Kind == model.KindFile || n.Kind == model.KindImport || n.Kind == model.KindParameter || n.Kind == model.KindExport {
+			continue
 		}
+		nodesByFile[fp] = append(nodesByFile[fp], n)
 	}
 	for fp := range nodesByFile {
 		sort.Slice(nodesByFile[fp], func(i, j int) bool {
@@ -322,6 +324,17 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 		outgoing[e.Source] = append(outgoing[e.Source], e)
 	}
 
+	changedLineRanges := gitDiffChangedLineRanges(c.projectRoot, baseSHA, headSHA, isDirty && headSHA == currentHEAD)
+	hunkChangedIDs := make(map[string]bool)
+	for _, cf := range changedFiles {
+		ranges := changedLineRanges[cf.Path]
+		for _, n := range nodesByFile[cf.Path] {
+			if nodeOverlapsChangedLines(n, ranges) {
+				hunkChangedIDs[n.ID] = true
+			}
+		}
+	}
+
 	var targetNodes []model.Node
 	var impactTargets []string
 	seenTargetID := map[string]bool{}
@@ -341,32 +354,29 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 			impactTargets = append(impactTargets, opts.Target)
 		}
 	} else {
+		var nonTestCands []model.Node
+		var testCands []model.Node
 		for _, cf := range changedFiles {
 			for _, n := range nodesByFile[cf.Path] {
-				if isTestSymbol(n) {
+				if !isReviewableRepoSymbol(n) {
 					continue
 				}
-				addTargetNode(n)
-				if len(targetNodes) >= 25 {
-					break
+				if isTestSymbol(n) {
+					testCands = append(testCands, n)
+				} else {
+					nonTestCands = append(nonTestCands, n)
 				}
-			}
-			if len(targetNodes) >= 25 {
-				break
 			}
 		}
-		// Fallback if only test files changed.
-		if len(targetNodes) == 0 {
-			for _, cf := range changedFiles {
-				for _, n := range nodesByFile[cf.Path] {
-					addTargetNode(n)
-					if len(targetNodes) >= 25 {
-						break
-					}
-				}
-				if len(targetNodes) >= 25 {
-					break
-				}
+		cands := nonTestCands
+		if len(cands) == 0 {
+			cands = testCands
+		}
+		sortReviewTargetCandidates(cands, hunkChangedIDs, incoming)
+		for _, n := range cands {
+			addTargetNode(n)
+			if len(targetNodes) >= 25 {
+				break
 			}
 		}
 	}
@@ -772,7 +782,8 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 		coverageBoundaries = appendUniqueString(coverageBoundaries, "Disk content differs from CodeGraph index for one or more dependency files; run `codegrapher sync` before relying on static graph edges.")
 	}
 
-	nextSteps := buildRecommendedNextSteps(baseRef, headRef, indexStale, impactTargets, rehearseSummary, pinVerifications, unapprovedAI)
+	targetHint := selectRecommendedImpactTarget(opts.Target, targetNodes, hunkChangedIDs, incoming)
+	nextSteps := buildRecommendedNextSteps(baseRef, headRef, indexStale, targetHint, rehearseSummary, pinVerifications, unapprovedAI)
 
 	snap := c.computeSnapshotDigest()
 	digest := computeFreshnessDigest("GetReviewPacket", cacheKey, snap, depHashes, depNodeIDs)
@@ -864,7 +875,7 @@ func reviewPacketCacheKey(baseSHA, headSHA string, dirty bool, fedFP string, dep
 	if fedFP == "" {
 		fedFP = "none"
 	}
-	return fmt.Sprintf("review-packet:%s:%s:%s:%s:%d:%s", baseSHA, headSHA, dirtyTag, fedFP, depth, strings.TrimSpace(target))
+	return fmt.Sprintf("review-packet:v2:%s:%s:%s:%s:%d:%s", baseSHA, headSHA, dirtyTag, fedFP, depth, strings.TrimSpace(target))
 }
 
 func (c *Compiler) reviewPacketNeighborhoodDigest(cacheKey string) string {
@@ -1510,10 +1521,196 @@ func isUnapprovedEvidence(evidenceClass, evidenceAuthority string) bool {
 	return evidenceAuthority == "discovered_candidate" || evidenceAuthority == "proposed_unapproved"
 }
 
+type lineRange struct {
+	start int
+	end   int
+}
+
+// gitDiffChangedLineRanges parses unified diff hunk headers into 1-based new-file line ranges per path.
+func gitDiffChangedLineRanges(projectRoot, baseSHA, headSHA string, includeWorkingTree bool) map[string][]lineRange {
+	args := []string{"-C", projectRoot, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", baseSHA}
+	if !includeWorkingTree {
+		args = append(args, headSHA)
+	}
+	out, err := exec.Command("git", args...).Output()
+	if err != nil || len(out) == 0 {
+		return nil
+	}
+	ranges := make(map[string][]lineRange)
+	var curPath string
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "+++ ") {
+			p := strings.TrimSpace(strings.TrimPrefix(line, "+++ "))
+			if p == "/dev/null" {
+				curPath = ""
+				continue
+			}
+			curPath = filepath.ToSlash(strings.TrimPrefix(p, "b/"))
+			continue
+		}
+		if curPath == "" || !strings.HasPrefix(line, "@@ ") {
+			continue
+		}
+		if r, ok := parseUnifiedHunkNewRange(line); ok {
+			ranges[curPath] = append(ranges[curPath], r)
+		}
+	}
+	return ranges
+}
+
+func parseUnifiedHunkNewRange(hunkHeader string) (lineRange, bool) {
+	// Format: @@ -oldStart[,oldCount] +newStart[,newCount] @@...
+	plusIdx := strings.Index(hunkHeader, " +")
+	if plusIdx < 0 {
+		return lineRange{}, false
+	}
+	rest := hunkHeader[plusIdx+2:]
+	endIdx := strings.IndexAny(rest, " @")
+	if endIdx >= 0 {
+		rest = rest[:endIdx]
+	}
+	startStr, countStr, hasComma := strings.Cut(rest, ",")
+	start, err := strconv.Atoi(startStr)
+	if err != nil {
+		return lineRange{}, false
+	}
+	count := 1
+	if hasComma {
+		count, err = strconv.Atoi(countStr)
+		if err != nil {
+			return lineRange{}, false
+		}
+	}
+	if count <= 0 {
+		if start < 1 {
+			start = 1
+		}
+		return lineRange{start: start, end: start + 1}, true
+	}
+	if start < 1 {
+		start = 1
+	}
+	return lineRange{start: start, end: start + count - 1}, true
+}
+
+func nodeOverlapsChangedLines(n model.Node, ranges []lineRange) bool {
+	if len(ranges) == 0 || n.StartLine <= 0 {
+		return false
+	}
+	nodeEnd := n.EndLine
+	if nodeEnd < n.StartLine {
+		nodeEnd = n.StartLine
+	}
+	for _, r := range ranges {
+		if n.StartLine <= r.end && nodeEnd >= r.start {
+			return true
+		}
+	}
+	return false
+}
+
+// isReviewableRepoSymbol returns true when n is an addressable repository declaration suitable for blast-radius targeting.
+func isReviewableRepoSymbol(n model.Node) bool {
+	if strings.TrimSpace(n.FilePath) == "" {
+		return false
+	}
+	switch n.Kind {
+	case model.KindFile, model.KindImport, model.KindParameter, model.KindExport:
+		return false
+	}
+	return strings.TrimSpace(firstNonEmpty(n.QualifiedName, n.Name)) != ""
+}
+
+func reviewTargetPriority(n model.Node) int {
+	switch n.Kind {
+	case model.KindFunction, model.KindMethod, model.KindClass, model.KindStruct,
+		model.KindInterface, model.KindTrait, model.KindProtocol, model.KindComponent,
+		model.KindRoute, model.KindFlow, model.KindFlowPipe, model.KindFlowPort, model.KindFlowContract:
+		return 0
+	case model.KindModule, model.KindNamespace, model.KindExport:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func lessReviewTargetCandidate(a, b model.Node, hunkChangedIDs map[string]bool, incoming map[string][]model.Edge) bool {
+	aTest, bTest := isTestSymbol(a), isTestSymbol(b)
+	if aTest != bTest {
+		return !aTest
+	}
+	aHunk, bHunk := hunkChangedIDs[a.ID], hunkChangedIDs[b.ID]
+	if aHunk != bHunk {
+		return aHunk
+	}
+	aPri, bPri := reviewTargetPriority(a), reviewTargetPriority(b)
+	if aPri != bPri {
+		return aPri < bPri
+	}
+	aIn, bIn := len(incoming[a.ID]), len(incoming[b.ID])
+	if aIn != bIn {
+		return aIn > bIn
+	}
+	if a.IsExported != b.IsExported {
+		return a.IsExported
+	}
+	aPath, bPath := filepath.ToSlash(a.FilePath), filepath.ToSlash(b.FilePath)
+	if aPath != bPath {
+		return aPath < bPath
+	}
+	if a.StartLine != b.StartLine {
+		return a.StartLine < b.StartLine
+	}
+	return a.ID < b.ID
+}
+
+func sortReviewTargetCandidates(cands []model.Node, hunkChangedIDs map[string]bool, incoming map[string][]model.Edge) {
+	sort.SliceStable(cands, func(i, j int) bool {
+		return lessReviewTargetCandidate(cands[i], cands[j], hunkChangedIDs, incoming)
+	})
+}
+
+func shellQuoteIfNeeded(s string) string {
+	if !strings.ContainsAny(s, " \t\n") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
+func selectRecommendedImpactTarget(
+	explicitTarget string,
+	targetNodes []model.Node,
+	hunkChangedIDs map[string]bool,
+	incoming map[string][]model.Edge,
+) string {
+	if trimmed := strings.TrimSpace(explicitTarget); trimmed != "" {
+		return shellQuoteIfNeeded(trimmed)
+	}
+	var best *model.Node
+	for i := range targetNodes {
+		cand := targetNodes[i]
+		if !isReviewableRepoSymbol(cand) {
+			continue
+		}
+		if best == nil || lessReviewTargetCandidate(cand, *best, hunkChangedIDs, incoming) {
+			c := cand
+			best = &c
+		}
+	}
+	if best == nil {
+		return "<target>"
+	}
+	token := strings.TrimSpace(firstNonEmpty(best.QualifiedName, best.Name, best.ID))
+	if token == "" {
+		return "<target>"
+	}
+	return shellQuoteIfNeeded(token)
+}
+
 func buildRecommendedNextSteps(
 	baseRef, headRef string,
 	indexStale bool,
-	impactTargets []string,
+	targetHint string,
 	rehearse ReviewRehearseSummary,
 	pins []federation.PinStatus,
 	unapprovedAI []string,
@@ -1522,9 +1719,8 @@ func buildRecommendedNextSteps(
 	if indexStale {
 		steps = append(steps, "codegrapher sync")
 	}
-	targetHint := "<target>"
-	if len(impactTargets) > 0 && strings.TrimSpace(impactTargets[0]) != "" {
-		targetHint = strings.TrimSpace(impactTargets[0])
+	if strings.TrimSpace(targetHint) == "" {
+		targetHint = "<target>"
 	}
 	if len(rehearse.MatchedScenarios) > 0 {
 		var files []string

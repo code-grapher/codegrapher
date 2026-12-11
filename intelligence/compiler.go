@@ -1730,17 +1730,28 @@ func (c *Compiler) findBestSymbol(symbol string) (*model.Node, error) {
 		return node, nil
 	}
 	var exact []model.Node
+	var exactQual []model.Node
 	for _, s := range c.stores {
 		if s == nil {
 			continue
 		}
+		if ns, err := s.GetNodesByQualifiedNameExact(symbol); err == nil {
+			for _, n := range ns {
+				if n.Kind != model.KindFile && n.Kind != model.KindImport {
+					exactQual = append(exactQual, n)
+				}
+			}
+		}
 		if ns, err := s.GetNodesByName(symbol); err == nil {
 			for _, n := range ns {
-				if n.Kind != model.KindFile {
+				if n.Kind != model.KindFile && n.Kind != model.KindImport {
 					exact = append(exact, n)
 				}
 			}
 		}
+	}
+	if len(exactQual) > 0 {
+		exact = exactQual
 	}
 	if len(exact) > 0 {
 		sort.SliceStable(exact, func(i, j int) bool {
@@ -1749,6 +1760,12 @@ func (c *Compiler) findBestSymbol(symbol string) (*model.Node, error) {
 		return &exact[0], nil
 	}
 	results := c.searchAcrossStores(symbol, 10)
+	for _, r := range results {
+		if r.Node.Kind != model.KindFile && r.Node.Kind != model.KindImport {
+			n := r.Node
+			return &n, nil
+		}
+	}
 	for _, r := range results {
 		if r.Node.Kind != model.KindFile {
 			n := r.Node

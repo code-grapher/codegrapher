@@ -16,6 +16,8 @@ func main() {
 	var (
 		seed            int64
 		armsFlag        string
+		categoryFlag    string
+		tasksFlag       string
 		maxTasks        int
 		maxBudgetUSD    float64
 		dryRun          bool
@@ -29,6 +31,8 @@ func main() {
 
 	flag.Int64Var(&seed, "seed", 20261210, "Deterministic RNG seed for interleaved arm schedule")
 	flag.StringVar(&armsFlag, "arms", "baseline-grep,codegraph-core,codegraph-intel-cold,codegraph-intel-warm", "Comma-separated experimental arms")
+	flag.StringVar(&categoryFlag, "category", "", "Optional comma-separated task categories to include (e.g. unlocalized-cross-package)")
+	flag.StringVar(&tasksFlag, "tasks", "", "Optional comma-separated task IDs to include")
 	flag.IntVar(&maxTasks, "max-tasks", 0, "Maximum number of curated tasks to run (0 = all)")
 	flag.Float64Var(&maxBudgetUSD, "max-budget-usd", 0.50, "Maximum USD budget per trial")
 	flag.BoolVar(&dryRun, "dry-run", true, "If true, validate isolation/schedule/configs without calling live claude CLI")
@@ -55,6 +59,36 @@ func main() {
 	}
 
 	tasks := agentab.DefaultTasks()
+	if strings.TrimSpace(categoryFlag) != "" {
+		wantCats := make(map[string]bool)
+		for part := range strings.SplitSeq(categoryFlag, ",") {
+			if t := strings.TrimSpace(part); t != "" {
+				wantCats[t] = true
+			}
+		}
+		var filtered []agentab.TaskSpec
+		for _, t := range tasks {
+			if wantCats[t.Category] {
+				filtered = append(filtered, t)
+			}
+		}
+		tasks = filtered
+	}
+	if strings.TrimSpace(tasksFlag) != "" {
+		wantIDs := make(map[string]bool)
+		for part := range strings.SplitSeq(tasksFlag, ",") {
+			if t := strings.TrimSpace(part); t != "" {
+				wantIDs[t] = true
+			}
+		}
+		var filtered []agentab.TaskSpec
+		for _, t := range tasks {
+			if wantIDs[t.ID] {
+				filtered = append(filtered, t)
+			}
+		}
+		tasks = filtered
+	}
 	if maxTasks > 0 && maxTasks < len(tasks) {
 		tasks = tasks[:maxTasks]
 	}
