@@ -213,18 +213,18 @@ func TestFormalDuplicateRowsFailClosed(t *testing.T) {
 			t.Fatalf("%s: duplicate row erased non-code evidence: %+v", name, sum)
 		}
 	}
-	// On the formal path last-row-wins applies only when every row of the group is ordinary.
+	// On the formal path rows are never reduced: the worst verdict wins.
 	for name, tc := range map[string]struct {
 		rows []any
 		want string
 	}{
 		"pass then fail":        {[]any{untagged, fail}, "failing"},
-		"fail then pass":        {[]any{fail, untagged}, "fresh"},
+		"fail then pass":        {[]any{fail, untagged}, "failing"},
 		"unknown then untagged": {[]any{unknown, untagged}, "inconclusive"}, // formal path: an unknown row is never dropped
 		"untagged then unknown": {[]any{untagged, unknown}, "inconclusive"},
 	} {
 		if sum := evalFormal(t, map[string]any{"scenarios": tc.rows}, fPlain); sum.OverallStatus != tc.want {
-			t.Fatalf("%s: last row must win: want %s, got %+v", name, tc.want, sum)
+			t.Fatalf("%s: worst row must win: want %s, got %+v", name, tc.want, sum)
 		}
 	}
 }
@@ -811,10 +811,10 @@ func TestFormalModelRecordFailNeverFailsCodeVerdict(t *testing.T) {
 	}
 }
 
-func TestFormalLegacyDuplicateLastRowWins(t *testing.T) {
+func TestFormalDuplicateFailThenPassIsFailing(t *testing.T) {
 	rows := []any{scen(fPlain, "fail", nil), scen(fPlain, "pass", nil)}
-	if sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain); sum.OverallStatus != "fresh" {
-		t.Fatalf("fail then pass must be fresh, as on main: %+v", sum)
+	if sum := evalFormal(t, map[string]any{"scenarios": rows}, fPlain); sum.OverallStatus != "failing" {
+		t.Fatalf("fail then pass must be failing on the formal path: %+v", sum)
 	}
 }
 
@@ -854,8 +854,8 @@ func TestFormalMalformedFormalMarkerNeverDroppedByDuplicates(t *testing.T) {
 			t.Fatalf("duplicate reduction erased a malformed formal marker: %+v", sum)
 		}
 	}
-	// All-ordinary duplicates still follow last-row-wins.
-	if sum := evalFormal(t, map[string]any{"scenarios": []any{scen(fPlain, "fail", nil), ok}}, fPlain); sum.OverallStatus != "fresh" {
+	// All-ordinary duplicates are not reduced either.
+	if sum := evalFormal(t, map[string]any{"scenarios": []any{scen(fPlain, "fail", nil), ok}}, fPlain); sum.OverallStatus != "failing" {
 		t.Fatalf("ordinary duplicates: %+v", sum)
 	}
 }
@@ -874,5 +874,20 @@ func TestFormalUnresolvedRowWithMalformedMarkerFailsClosed(t *testing.T) {
 		if sum.OverallStatus == "fresh" {
 			t.Fatalf("%v: unresolved row with a formal marker was ignored: %+v", extra, sum)
 		}
+	}
+}
+
+// Rows are never reduced on the formal path: a failing code row survives a
+// later passing row with the same case label, next to a model row.
+func TestFormalRepeatedCaseKeepsFailingRow(t *testing.T) {
+	const other = "spec/features/billing-core/_tests/other.md"
+	sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fPlain, "fail", map[string]any{"case": "When retrying"}),
+		scen(fPlain, "pass", map[string]any{"case": "When retrying"}),
+		scen(fPlain, "pass", map[string]any{"case": "When modelled", "formal": "model"}),
+		scen(other, "pass", nil),
+	}}, fPlain, other)
+	if sum.OverallStatus != "failing" {
+		t.Fatalf("want failing, got %s %+v", sum.OverallStatus, sum)
 	}
 }

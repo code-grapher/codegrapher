@@ -66,6 +66,7 @@ func TestReportIsFormalAware(t *testing.T) {
 		"duplicate after nesting":   {`{"scenarios":[{"file":"a.md","n":{"x":[1,{"y":2}]},"status":"pass","Status":"fail"}]}`, true},
 		"nested duplicate ignored":  {`{"scenarios":[{"file":"a.md","status":"pass","n":{"x":1,"X":2}}],"other":{"k":1,"K":2}}`, false},
 		"non-object rows":           {`{"scenarios":[1,[2,{"a":1,"A":2}],"s",{"file":"a.md"}]}`, false},
+		"unicode long-s duplicate":  {`{"scenarios":[{"file":"a.md","status":"pass","evidence_class":"model_proved","evidence_cla\u017fs":""}]}`, true},
 		"empty formal":              {`{"scenarios":[{"file":"a.md","status":"pass","formal":""}]}`, false},
 		"top-level array":           {`[]`, false},
 		"trailing garbage":          {`{"scenarios":[]} x`, false},
@@ -250,6 +251,7 @@ func TestDuplicateKeysNeverFresh(t *testing.T) {
 		"model then upper empty": `"formal":"model","FORMAL":""`,
 		"two empty spellings":    `"formal":"","Formal":""`,
 		"class then empty":       `"evidence_class":"model_proved","Evidence_Class":""`,
+		"long s spelling":        `"evidence_class":"model_proved","evidence_cla\u017fs":""`,
 	} {
 		root := t.TempDir()
 		touchScenario(t, root, f)

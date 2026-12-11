@@ -1023,14 +1023,17 @@ func reportHasDuplicateKeys(data []byte) bool {
 	}
 	// object walks one object whose '{' is read; onValue consumes each value.
 	object := func(onValue func(key string, first json.Token)) {
-		seen := map[string]bool{}
+		// Pairwise EqualFold applies the same simple folding (long s, Kelvin
+		// sign) as encoding/json's field matching.
+		var seen []string
 		for dec.More() {
 			key, _ := next().(string)
-			lk := strings.ToLower(key)
-			if seen[lk] {
-				dup = true
+			for _, k := range seen {
+				if strings.EqualFold(k, key) {
+					dup = true
+				}
 			}
-			seen[lk] = true
+			seen = append(seen, key)
 			onValue(key, next())
 		}
 		next() // closing }
@@ -1780,21 +1783,8 @@ func evaluateRehearseStatus(
 			}
 			byCase[row.Case] = append(byCase[row.Case], row)
 		}
-		// Groups with no model row keep origin/main's semantics exactly: the last
-		// row wins. Worst-row and conflict logic applies only to groups that
-		// contain a model row.
-		for cs, rows := range byCase {
-			allOrdinary := true
-			for _, r := range rows {
-				if rowKindOf(r) != evidenceCode {
-					allOrdinary = false
-					break
-				}
-			}
-			if allOrdinary {
-				byCase[cs] = rows[len(rows)-1:]
-			}
-		}
+		// Rows are never reduced on the formal path: every row is a distinct
+		// execution of one run, so all of them count and the worst verdict wins.
 		if len(caseOrder) == 0 {
 			item := base
 			anyMissingScenario = true
