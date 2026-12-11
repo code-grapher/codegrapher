@@ -286,3 +286,26 @@ func TestFormalUnknownTokenPerVocabulary(t *testing.T) {
 		}
 	}
 }
+
+func TestFormalDuplicateModelPassAndCodeFailNeverFresh(t *testing.T) {
+	const fA, fB = fPlain, fConf
+	model := scen(fA, "pass", map[string]any{"evidence_class": "model_proved", "formal": "model"})
+	codeFail := scen(fA, "fail", nil)
+	codePassB := scen(fB, "pass", nil)
+	for name, rows := range map[string][]any{
+		"model, fail, B": {model, codeFail, codePassB},
+		"fail, model, B": {codeFail, model, codePassB},
+		"B, model, fail": {codePassB, model, codeFail},
+		"B, fail, model": {codePassB, codeFail, model},
+	} {
+		sum := evalFormal(t, map[string]any{"scenarios": rows}, fA, fB)
+		if sum.OverallStatus != "failing" {
+			t.Fatalf("%s: want failing, got %+v", name, sum)
+		}
+	}
+	// A model pass next to a code pass for the same file is a conflict: never fresh.
+	sum := evalFormal(t, map[string]any{"scenarios": []any{model, scen(fA, "pass", nil)}}, fA)
+	if sum.OverallStatus != "inconclusive" {
+		t.Fatalf("model + code pass rows: %+v", sum)
+	}
+}

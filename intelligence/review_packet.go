@@ -1442,9 +1442,11 @@ func evaluateRehearseStatus(
 	}
 
 	reportByFile := map[string]rehearseScenarioReport{}
+	reportRows := map[string][]rehearseScenarioReport{}
 	if report != nil {
 		for _, sr := range report.Scenarios {
 			key := filepath.ToSlash(sr.File)
+			reportRows[key] = append(reportRows[key], sr)
 			if prev, dup := reportByFile[key]; dup && !rowWorse(sr, prev) {
 				continue
 			}
@@ -1458,6 +1460,16 @@ func evaluateRehearseStatus(
 	anyUnapprovedScenario := false
 	modelCount := 0
 	codeCount := 0 // matched scenarios that are not model evidence (incl. unrun)
+
+	// A scenario with no evidence fields of its own inherits a report-level
+	// model/unknown class so the report can never launder it into code evidence.
+	rowKind := func(sr rehearseScenarioReport) evidenceKind {
+		effClass, effAuth, effFormal := sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal
+		if effClass == "" && effAuth == "" && effFormal == "" && (reportKind == evidenceModel || reportKind == evidenceUnknown) {
+			effClass, effAuth, effFormal = report.EvidenceClass, report.EvidenceAuthority, report.Formal
+		}
+		return classifyEvidence(effClass, effAuth, effFormal)
+	}
 
 	for _, sc := range matched {
 		item := RehearseScenarioStatus{
@@ -1473,15 +1485,40 @@ func evaluateRehearseStatus(
 			if len(item.Verifies) == 0 && len(sr.Verifies) > 0 {
 				item.Verifies = sr.Verifies
 			}
-			// A scenario with no evidence fields of its own inherits a report-level
-			// model/unknown class so the report can never launder it into code evidence.
-			effClass, effAuth, effFormal := sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal
-			if effClass == "" && effAuth == "" && effFormal == "" && (reportKind == evidenceModel || reportKind == evidenceUnknown) {
-				effClass, effAuth, effFormal = report.EvidenceClass, report.EvidenceAuthority, report.Formal
+			kind := rowKind(sr)
+			// Rows are never collapsed: every row of the file is evaluated.
+			rows := reportRows[sc.File]
+			hasModelRow, hasCodeRow := false, false
+			for _, row := range rows {
+				switch rowKind(row) {
+				case evidenceModel:
+					hasModelRow = true
+				case evidenceCode:
+					hasCodeRow = true
+				}
 			}
-			kind := classifyEvidence(effClass, effAuth, effFormal)
-			if kind != evidenceModel {
+			if hasModelRow && hasCodeRow {
+				// Conflicting rows for one file: fail closed.
+				anyMissingScenario = true
+			}
+			if !hasModelRow {
 				codeCount++
+			}
+			for _, row := range rows {
+				rk := rowKind(row)
+				switch {
+				case rk == evidenceUnapproved:
+					anyUnapprovedScenario = true
+					unapprovedAI = appendUniqueString(unapprovedAI, fmt.Sprintf("Rehearsal scenario %s uses unapproved evidence (class=%q authority=%q)", sc.File, row.EvidenceClass, row.EvidenceAuthority))
+				case rk == evidenceUnknown:
+					anyMissingScenario = true
+				case rk == evidenceCode && !isReportStale:
+					if row.Status == "fail" {
+						anyFail = true
+					} else if row.Status != "pass" {
+						anyMissingScenario = true
+					}
+				}
 			}
 			if kind == evidenceUnapproved {
 				anyUnapprovedScenario = true
