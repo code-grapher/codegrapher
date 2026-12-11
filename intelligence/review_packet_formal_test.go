@@ -691,3 +691,105 @@ func TestFormalRowForDeletedScenarioIsIgnored(t *testing.T) {
 		t.Fatalf("note missing:\n%s", md)
 	}
 }
+
+func evalRoot(t *testing.T, rootArg, root, discovered string, rows []any) ReviewRehearseSummary {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{"git_sha": formalHead, "git_dirty": false, "scenarios": rows})
+	abs := filepath.Join(root, filepath.FromSlash(defaultReviewPacketReportPath))
+	_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+	if err := os.WriteFile(abs, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum, _ := evaluateRehearseStatus(rootArg, formalHead, formalHead, false,
+		[]discoveredScenario{{File: discovered, Verifies: []string{"billing-core#ac:x"}}}, nil, []string{"billing-core"}, nil, nil)
+	return sum
+}
+
+func TestFormalRelativeRootResolvesAbsoluteModelRows(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	touchScenario(t, root, fPlain)
+	t.Chdir(root)
+	rows := []any{
+		scen(filepath.Join(root, fPlain), "pass", map[string]any{"formal": "model", "evidence_class": "model_proved"}),
+		scen(fPlain, "pass", nil),
+	}
+	for _, arg := range []string{".", root} {
+		sum := evalRoot(t, arg, root, fPlain, rows)
+		if sum.OverallStatus == "fresh" || !slices.Contains(sum.ModelEvidenceFiles, fPlain) {
+			t.Fatalf("root %q: absolute model row dropped: %+v", arg, sum)
+		}
+	}
+}
+
+func TestFormalDotDotAfterSymlinkIsAppliedByTheOS(t *testing.T) {
+	root := t.TempDir()
+	const scn = "rehearse/sub/s.md"
+	touchScenario(t, root, scn)
+	if err := os.MkdirAll(filepath.Join(root, "rehearse/sub/inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("rehearse/sub/inner", filepath.Join(root, "alias")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// alias/../s.md is rehearse/sub/s.md on disk, though cleaning gives <root>/s.md (absent).
+	sum := evalRoot(t, root, root, scn, []any{
+		scen("alias/../s.md", "pass", map[string]any{"formal": "model", "evidence_class": "model_proved"}),
+		scen(scn, "pass", nil),
+	})
+	if sum.OverallStatus == "fresh" || !slices.Contains(sum.ModelEvidenceFiles, scn) {
+		t.Fatalf("alias/../ bypassed the model-file rule: %+v", sum)
+	}
+}
+
+func TestFormalUnmatchedModelRowFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	touchScenario(t, root, fPlain)
+	modelRow := scen(".aliases/s.md", "pass", map[string]any{"formal": "model", "evidence_class": "model_proved"})
+	rows := []any{scen(fPlain, "pass", nil), modelRow}
+	sum := evalRoot(t, root, root, fPlain, rows)
+	if sum.OverallStatus != "inconclusive" || !strings.Contains(strings.Join(sum.StalenessReasons, ","), "model_row_matches_no_discovered_scenario") {
+		t.Fatalf("absent model row must fail closed: %+v", sum)
+	}
+	// Creating the alias afterwards must not turn the packet fresh either.
+	if err := os.MkdirAll(filepath.Join(root, ".aliases"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../"+fPlain, filepath.Join(root, ".aliases/s.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	sum = evalRoot(t, root, root, fPlain, rows)
+	if sum.OverallStatus == "fresh" || !slices.Contains(sum.ModelEvidenceFiles, fPlain) {
+		t.Fatalf("alias created later: %+v", sum)
+	}
+	// An ordinary unmatched row is still ignored.
+	sum = evalRoot(t, root, root, fPlain, []any{scen(fPlain, "pass", nil), scen("gone.md", "pass", nil)})
+	if sum.OverallStatus != "fresh" {
+		t.Fatalf("ordinary unmatched row must be ignored: %+v", sum)
+	}
+	// A model row resolving to a real file that was not discovered fails closed.
+	touchScenario(t, root, "other/not-discovered.md")
+	sum = evalRoot(t, root, root, fPlain, []any{scen(fPlain, "pass", nil),
+		scen("other/not-discovered.md", "pass", map[string]any{"formal": "model"})})
+	if sum.OverallStatus != "inconclusive" {
+		t.Fatalf("model row for an undiscovered file: %+v", sum)
+	}
+}
+
+func TestFormalProposedUnapprovedAloneIsNotModel(t *testing.T) {
+	sum := evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fPlain, "pass", map[string]any{"evidence_class": "ai_inferred", "evidence_authority": "proposed_unapproved"}),
+	}}, fPlain)
+	if len(sum.ModelEvidenceFiles) != 0 || sum.MatchedScenarios[0].ModelEvidence || sum.OverallStatus != "inconclusive" {
+		t.Fatalf("ordinary unapproved proposal mislabeled as model: %+v", sum)
+	}
+	// A model_evidence record marks model even with an otherwise ordinary class.
+	sum = evalFormal(t, map[string]any{"scenarios": []any{
+		scen(fPlain, "pass", map[string]any{"model_evidence": map[string]any{"provider": "lean"}}),
+	}}, fPlain)
+	if !slices.Contains(sum.ModelEvidenceFiles, fPlain) || sum.OverallStatus == "fresh" {
+		t.Fatalf("model_evidence record not treated as model: %+v", sum)
+	}
+}

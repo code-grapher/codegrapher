@@ -194,6 +194,8 @@ type rehearseScenarioReport struct {
 	EvidenceAuthority string   `json:"evidence_authority,omitempty"`
 	Formal            string   `json:"formal,omitempty"`
 	Case              string   `json:"case,omitempty"`
+	// ModelEvidence is the model evidence record of a formal model scenario.
+	ModelEvidence json.RawMessage `json:"model_evidence,omitempty"`
 }
 
 type discoveredScenario struct {
@@ -1273,13 +1275,15 @@ func extractModelSpecEntityDigests(data []byte, ok bool) map[string]string {
 // statInsideRoot resolves a report row's path against the repository root,
 // follows symlinks, and returns its file info only when the resolved real path
 // lies inside the symlink-resolved root. Anything unresolvable or outside fails.
-func statInsideRoot(rootReal string, rootErr error, projectRoot, file string) (os.FileInfo, bool) {
+func statInsideRoot(rootReal string, rootErr error, file string) (os.FileInfo, bool) {
 	if rootErr != nil || file == "" {
 		return nil, false
 	}
 	p := filepath.FromSlash(file)
 	if !filepath.IsAbs(p) {
-		p = filepath.Join(projectRoot, p)
+		// Raw concatenation, no Clean/Join: ".." must apply after symlinks, as
+		// the OS does.
+		p = rootReal + string(filepath.Separator) + p
 	}
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
@@ -1528,24 +1532,53 @@ func evaluateRehearseStatus(
 	}
 	var identified []identifiedRow
 	var badRowPaths []string
+	var unmatchedModelRows []string
+	// Resolve the root once: absolute, symlinks followed.
+	rootReal, rootErr := func() (string, error) {
+		abs, err := filepath.Abs(projectRoot)
+		if err != nil {
+			return "", err
+		}
+		return filepath.EvalSymlinks(abs)
+	}()
+	var discoveredInfos []os.FileInfo
+	for _, sc := range discovered {
+		if info, err := os.Stat(filepath.Join(rootReal, filepath.FromSlash(sc.File))); err == nil {
+			discoveredInfos = append(discoveredInfos, info)
+		}
+	}
 	if report != nil {
-		rootReal, rootErr := filepath.EvalSymlinks(projectRoot)
 		for _, sr := range report.Scenarios {
 			// A row with no evidence fields of its own inherits the report-level
 			// fields so the report can never launder it into code evidence.
-			if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" {
+			if sr.EvidenceClass == "" && sr.EvidenceAuthority == "" && sr.Formal == "" && !hasModelEvidenceRecord(sr) {
 				sr.EvidenceClass, sr.EvidenceAuthority, sr.Formal = report.EvidenceClass, report.EvidenceAuthority, report.Formal
 			}
-			info, ok := statInsideRoot(rootReal, rootErr, projectRoot, sr.File)
+			info, ok := statInsideRoot(rootReal, rootErr, sr.File)
 			if !ok {
 				badRowPaths = append(badRowPaths, sr.File)
+				if rowIsModel(sr) {
+					unmatchedModelRows = append(unmatchedModelRows, sr.File)
+				}
 				continue
 			}
 			identified = append(identified, identifiedRow{info: info, row: sr})
+			if rowIsModel(sr) {
+				found := false
+				for _, di := range discoveredInfos {
+					if os.SameFile(di, info) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					unmatchedModelRows = append(unmatchedModelRows, sr.File)
+				}
+			}
 		}
 	}
 	rowsFor := func(sc discoveredScenario) []rehearseScenarioReport {
-		scInfo, err := os.Stat(filepath.Join(projectRoot, filepath.FromSlash(sc.File)))
+		scInfo, err := os.Stat(filepath.Join(rootReal, filepath.FromSlash(sc.File)))
 		if err != nil {
 			return nil
 		}
@@ -1691,6 +1724,13 @@ func evaluateRehearseStatus(
 			codeCount++
 		}
 	}
+	if len(unmatchedModelRows) > 0 {
+		// A model-marked row that matches no discovered scenario by file identity
+		// cannot be ignored: the model evidence it carries may belong to a file
+		// we cannot see. Fail closed. Ordinary unmatched rows stay ignored.
+		anyMissingScenario = true
+		staleness = append(staleness, fmt.Sprintf("model_row_matches_no_discovered_scenario (%s)", strings.Join(unmatchedModelRows, ", ")))
+	}
 	if len(badRowPaths) > 0 {
 		// A row that cannot be resolved inside the repository can never be the
 		// same file as a discovered scenario, so it cannot credit or taint
@@ -1812,13 +1852,20 @@ func fileHasModelRow(rows []rehearseScenarioReport) bool {
 	return false
 }
 
+// hasModelEvidenceRecord reports whether the row carries a model_evidence record.
+func hasModelEvidenceRecord(r rehearseScenarioReport) bool {
+	m := strings.TrimSpace(string(r.ModelEvidence))
+	return m != "" && m != "null"
+}
+
 // rowIsModel is true if any raw marker on the row (report-level fields are
 // already inherited onto rows with none of their own) says model: formal=model,
-// or a class or authority of model_proved or proposed_unapproved. It never
-// uses the combined classification.
+// a model_evidence record, or a class or authority of model_proved.
+// proposed_unapproved alone is NOT model (ordinary unapproved proposals carry it).
+// It never uses the combined classification.
 func rowIsModel(r rehearseScenarioReport) bool {
-	isMarker := func(v string) bool { return v == "model_proved" || v == "proposed_unapproved" }
-	return r.Formal == "model" || isMarker(r.EvidenceClass) || isMarker(r.EvidenceAuthority)
+	return r.Formal == "model" || hasModelEvidenceRecord(r) ||
+		r.EvidenceClass == "model_proved" || r.EvidenceAuthority == "model_proved"
 }
 
 // noChangedFileCreditNote is shown on every entry of a scenario file that has
