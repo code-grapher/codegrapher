@@ -14,6 +14,7 @@ Pre-spec one-pagers. Each Idea is a lint-clean problem-direction-MVP one-pager t
 | [index-all-non-gitignored-files-as-file-level-nodes-even](index-all-non-gitignored-files-as-file-level-nodes-even.md) | Implemented | 2026-06-15 | specstudio:implement | whole-repo-file-nodes |
 | [live-daemon-repository-browser](live-daemon-repository-browser.md) | Implemented | 2026-09-12 | alex | live-daemon-api |
 | [meaninggraph-modelspec-navigation](meaninggraph-modelspec-navigation.md) | Approved | 2026-10-07 | alex | — |
+| [oauth-mcp-servers](oauth-mcp-servers.md) | Draft | 2026-12-16 | alex | — |
 | [specscore-artifact-extraction](specscore-artifact-extraction.md) | Approved | 2026-06-15 | trakhimenok | — |
 | [worktree-index-seeding](worktree-index-seeding.md) | Draft | 2026-11-21 | alex | — |
 
