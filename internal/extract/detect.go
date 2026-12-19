@@ -171,7 +171,7 @@ func DetectOpenFlange(filePath string, content []byte) bool {
 
 // specsCoreFormat matches a leading-frontmatter `format:` value that identifies
 // a SpecsCore artifact: `https://specscore.org/<kind>-specification`.
-var specsCoreFormat = regexp.MustCompile(`^https://specscore\.md/[^\s]+-specification$`)
+var specsCoreFormat = regexp.MustCompile(`^https://specscore\.(?:org|md)/[^\s]+-specification$`)
 
 // DetectSpecsCore reports whether the file at filePath is a SpecsCore artifact:
 // a `.md`/`README.md` file located under a `spec/` path segment whose leading

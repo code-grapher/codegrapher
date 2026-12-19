@@ -1,5 +1,5 @@
 ---
-format: https://specscore.org/feature-specification
+format: https://specscore.md/feature-specification
 status: Stable
 ---
 
@@ -40,4 +40,4 @@ Not defined yet.
 None at this time.
 
 ---
-*This document follows the https://specscore.org/feature-specification*
+*This document follows the https://specscore.md/feature-specification*

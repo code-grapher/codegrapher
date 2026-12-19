@@ -164,7 +164,7 @@ func parse(path string, data []byte) (*Doc, error) {
 		doc *Doc
 		err error
 	)
-	switch frontmatterFormat(data) {
+	switch strings.Replace(frontmatterFormat(data), "https://specscore.md/", "https://specscore.org/", 1) {
 	case formatFeature:
 		doc, err = parseFeature(path)
 	case formatIdea:

@@ -1,5 +1,5 @@
 ---
-format: https://specscore.org/plan-specification
+format: https://specscore.md/plan-specification
 status: Approved
 ---
 
@@ -34,4 +34,4 @@ Build the greeter using the format from Task 1.
 None at this time.
 
 ---
-*This document follows the https://specscore.org/plan-specification*
+*This document follows the https://specscore.md/plan-specification*
