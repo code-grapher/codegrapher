@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Approved
 ---
 
@@ -18,11 +18,11 @@ How might we let codegrapher index a SpecsCore spec tree so its artifacts (featu
 
 ## Context
 
-codegrapher uses a one-extractor-per-format architecture (internal/extract/walk_go.go, walk_sql.go, walk_sqlite.go, walk_gomod.go, walk_packagejson.go). SpecsCore artifacts are richly structured and self-identifying: frontmatter 'format: https://specscore.md/<kind>-specification', an H1 ('# Feature:' / '# Idea:'), '**Status:**'/'**Grade:**' metadata, and cross-references (../plan/README.md, Promotes To, Related Ideas, Depends-On, REQ/AC IDs). The SQLite extractor set the precedent for adding domain-native NodeKinds (index/trigger/constraint) alongside a dedicated Language + walk_*.go. SpecsCore itself has an open Idea (spec-code-linking-via-codegraph) about spec↔code traceability via a codegraph index, so teaching codegrapher to read SpecsCore artifacts is a foundational building block for that. Owner answers (2026-06-15): cover all artifact types in the vision; deep intra-file structure; spec-graph-only for MVP (defer spec↔code binding); serve both MCP and CLI; detect by path (spec/**) confirmed by frontmatter.
+codegrapher uses a one-extractor-per-format architecture (internal/extract/walk_go.go, walk_sql.go, walk_sqlite.go, walk_gomod.go, walk_packagejson.go). SpecsCore artifacts are richly structured and self-identifying: frontmatter 'format: https://specscore.org/<kind>-specification', an H1 ('# Feature:' / '# Idea:'), '**Status:**'/'**Grade:**' metadata, and cross-references (../plan/README.md, Promotes To, Related Ideas, Depends-On, REQ/AC IDs). The SQLite extractor set the precedent for adding domain-native NodeKinds (index/trigger/constraint) alongside a dedicated Language + walk_*.go. SpecsCore itself has an open Idea (spec-code-linking-via-codegraph) about spec↔code traceability via a codegraph index, so teaching codegrapher to read SpecsCore artifacts is a foundational building block for that. Owner answers (2026-06-15): cover all artifact types in the vision; deep intra-file structure; spec-graph-only for MVP (defer spec↔code binding); serve both MCP and CLI; detect by path (spec/**) confirmed by frontmatter.
 
 ## Recommended Direction
 
-Add a native SpecsCore extractor following the established walk_*.go pattern: a new Language "specscore", SpecsCore-native NodeKinds (feature, idea, plan, requirement, acceptance_criterion, scenario, decision, task), reusing the existing 'contains' edge for intra-file containment and 'references' for cross-file links, plus a small set of new EdgeKinds (promotes_to, supersedes, depends_on) for SpecsCore-specific relationships. Files are detected by path (spec/**) and confirmed by the 'format: https://specscore.md/<kind>-specification' frontmatter, so non-SpecsCore markdown is never misclassified. Each artifact becomes a node carrying its slug, kind, status, and grade; deep parsing emits child nodes (REQs, ACs, scenarios) with containment edges, and cross-references resolve to edges between artifact nodes. Spec-graph-internal only for now — spec↔code binding (specscore: annotations, Verifies trailers) is explicitly deferred. The graph is then queryable from both the codegraph MCP server and the CLI, giving agents one-call orientation over a spec tree.
+Add a native SpecsCore extractor following the established walk_*.go pattern: a new Language "specscore", SpecsCore-native NodeKinds (feature, idea, plan, requirement, acceptance_criterion, scenario, decision, task), reusing the existing 'contains' edge for intra-file containment and 'references' for cross-file links, plus a small set of new EdgeKinds (promotes_to, supersedes, depends_on) for SpecsCore-specific relationships. Files are detected by path (spec/**) and confirmed by the 'format: https://specscore.org/<kind>-specification' frontmatter, so non-SpecsCore markdown is never misclassified. Each artifact becomes a node carrying its slug, kind, status, and grade; deep parsing emits child nodes (REQs, ACs, scenarios) with containment edges, and cross-references resolve to edges between artifact nodes. Spec-graph-internal only for now — spec↔code binding (specscore: annotations, Verifies trailers) is explicitly deferred. The graph is then queryable from both the codegraph MCP server and the CLI, giving agents one-call orientation over a spec tree.
 
 ## Alternatives Considered
 
@@ -64,3 +64,6 @@ A thin vertical slice proving the model end-to-end on the codegrapher repo's own
 - Markdown parsing approach under CGO_ENABLED=0: reuse gotreesitter's markdown grammar (consistent with other extractors) vs. a small pure-Go heading/frontmatter pass — decide at design time.
 - Whether REQ/AC node identity should use the artifact-local ID from the spec or a derived slug, for stable cross-references.
 - How aggressively to fan out beyond the MVP's Features/Ideas/Plans once it lands — Decisions next vs. Scenarios, and whether Tasks deserve top-level nodes beyond the Plan-child Tasks already in MVP.
+
+---
+*This document follows the https://specscore.org/idea-specification*

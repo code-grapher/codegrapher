@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Implemented
 ---
 
@@ -66,3 +66,6 @@ A timeboxed change that splits candidate admission from language detection in `S
 - Should the watch-path predicate (`defaultIsSourceFile` / `IsSourceFileFunc`) change in lockstep with `ScanDirectory`, or is scan-only enough for the MVP?
 - Do unknown-language file nodes need a distinct node `Kind`, or do we reuse the existing file-node `Kind` with `Language = unknown`?
 - Is hashing I/O on large binaries costly enough that we should reintroduce an opt-out (size cap / binary skip) later?
+
+---
+*This document follows the https://specscore.org/idea-specification*

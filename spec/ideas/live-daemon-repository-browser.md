@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Implemented
 ---
 
@@ -738,3 +738,6 @@ Only stop if there is a genuinely blocking security or architecture issue.
 
 Implement the simplest secure end-to-end path first, then build toward feature parity with the existing GitHub-backed browser.
 ````
+
+---
+*This document follows the https://specscore.org/idea-specification*

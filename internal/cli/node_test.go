@@ -51,7 +51,7 @@ func TestNodeCommandReturnsSourceWithUnrelatedNonfatalCandidates(t *testing.T) {
 	}
 	mustWrite(filepath.Join(root, "generated", "child.go"), "package generated\nfunc Child() {}\n")
 	mustWrite(filepath.Join(root, "cache.db"), strings.Repeat("x", indexer.MaxFileSize+1))
-	mustWrite(filepath.Join(root, "spec", "features", "README.md"), "---\nformat: https://specscore.md/broken-specification\n---\n")
+	mustWrite(filepath.Join(root, "spec", "features", "README.md"), "---\nformat: https://specscore.org/broken-specification\n---\n")
 
 	cmd := newNodeCmd()
 	cmd.SilenceUsage = true

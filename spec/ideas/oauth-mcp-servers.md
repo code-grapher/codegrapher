@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -79,3 +79,6 @@ scope, access and pricing questions under Open Questions need answers first.
 - Does the private server serve one repository index or several?
 - Who can reach the public hosted server, and how is a repository connected to it?
 - Is the public server a paid or a free service?
+
+---
+*This document follows the https://specscore.org/idea-specification*

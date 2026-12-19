@@ -43,7 +43,7 @@ Implements the [OpenFlange](https://openflange.org/) specification.
 `
 	specPath := "spec/features/billing/README.md"
 	specContent := `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 # Feature: Billing

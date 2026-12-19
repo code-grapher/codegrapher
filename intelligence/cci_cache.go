@@ -24,7 +24,7 @@ const (
 	CCIArtifactKind = "A:codegrapher_intel"
 
 	// CCIAttestationPredicateType is the provenance predicate URI attached to CodeGrapher CCI attestations.
-	CCIAttestationPredicateType = "https://specscore.md/cci-attestation/v0.1"
+	CCIAttestationPredicateType = "https://specscore.org/cci-attestation/v0.1"
 
 	cciIndexSubdir     = "codegrapher-index"
 	cciMaxIndexEntries = 8

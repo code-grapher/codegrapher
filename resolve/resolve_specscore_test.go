@@ -29,7 +29,7 @@ func TestSpecsCoreResolution(t *testing.T) {
 	// spec/features/checkout/README.md — a feature (slug = "checkout").
 	checkoutPath := filepath.Join(dir, "spec", "features", "checkout", "README.md")
 	writeFile(t, checkoutPath, `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 ---
 # Feature: Checkout
 
@@ -43,7 +43,7 @@ format: https://specscore.md/feature-specification
 	// spec/features/cart/README.md — a feature (slug = "cart"), depended on above.
 	cartPath := filepath.Join(dir, "spec", "features", "cart", "README.md")
 	writeFile(t, cartPath, `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 ---
 # Feature: Cart
 
@@ -55,7 +55,7 @@ format: https://specscore.md/feature-specification
 	// non-existent slug (must stay unresolved).
 	ideaPath := filepath.Join(dir, "spec", "ideas", "payments.md")
 	writeFile(t, ideaPath, `---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Approved
 ---
 # Idea: Payments
@@ -68,7 +68,7 @@ status: Approved
 	// spec/ideas/refunds.md — the related idea targeted by the relative link.
 	refundsPath := filepath.Join(dir, "spec", "ideas", "refunds.md")
 	writeFile(t, refundsPath, `---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Approved
 ---
 # Idea: Refunds

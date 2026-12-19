@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Stable
 ---
 
@@ -127,4 +127,4 @@ existing Go fixture/golden test harness is the test surface.
 - Should unknown-language file nodes reuse the existing file-node `Kind` (with `Language = unknown`), or carry a distinct `Kind`? Resolved at implementation time toward reuse unless a consumer needs to distinguish them.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*
