@@ -53,7 +53,7 @@ func TestParsePlanDirectoryStyleSlug(t *testing.T) {
 	if err := os.MkdirAll(planDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := "---\nformat: https://specscore.md/plan-specification\nstatus: Approved\n---\n# Plan: My Cool Plan\n\n**Status:** Approved\n**Source:** idea:something\n"
+	body := "---\nformat: https://specscore.org/plan-specification\nstatus: Approved\n---\n# Plan: My Cool Plan\n\n**Status:** Approved\n**Source:** idea:something\n"
 	if err := os.WriteFile(filepath.Join(planDir, "README.md"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestParseContentDirectoryStylePlanSlug(t *testing.T) {
 	// The extractor calls ParseContent with the project-relative logical path
 	// and in-memory bytes; a directory-style plan must still yield the directory
 	// slug, independent of the indexer's working directory.
-	content := []byte("---\nformat: https://specscore.md/plan-specification\nstatus: Approved\n---\n# Plan: My Cool Plan\n\n**Status:** Approved\n**Source:** idea:something\n")
+	content := []byte("---\nformat: https://specscore.org/plan-specification\nstatus: Approved\n---\n# Plan: My Cool Plan\n\n**Status:** Approved\n**Source:** idea:something\n")
 	d, err := ParseContent("spec/plans/my-cool-plan/README.md", content)
 	if err != nil {
 		t.Fatalf("ParseContent directory-style plan: %v", err)

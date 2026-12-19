@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 
@@ -204,4 +204,7 @@ None at this time.
 Implementation landed through WB, v0.7.0 was published and installed, and the isolated installed-binary daemon lifecycle smoke passed.
 
 Evidence: a038ed45f913047329c07441da6f1c19f3de61ff, https://github.com/code-grapher/codegrapher/pull/25, https://github.com/code-grapher/codegrapher/releases/tag/v0.7.0
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*
+
+---
+*This document follows the https://specscore.org/plan-specification*

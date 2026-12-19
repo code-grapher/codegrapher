@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -150,3 +150,6 @@ through seams, and one real check on sneat-co/sneat-go.
   full index (as #67 asks). Should that instead require an explicit
   `init`/`sync --init`, so repositories that never opted in stay untouched?
 - Should the follow-up keep the canonical index fresh from wb's canonical fast-forward, or from a `codegrapher daemon` in the canonical clone?
+
+---
+*This document follows the https://specscore.org/idea-specification*

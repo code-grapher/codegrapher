@@ -175,7 +175,7 @@ func TestSyncPersistsWarningDiagnosticsOnSuccess(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(fullPath, []byte("---\nformat: https://specscore.md/broken-specification\n---\n"), 0o644); err != nil {
+	if err := os.WriteFile(fullPath, []byte("---\nformat: https://specscore.org/broken-specification\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	command := newSyncCmd()

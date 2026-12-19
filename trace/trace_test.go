@@ -18,7 +18,7 @@ func TestBuildAttachesTypedLinksAndRejectsNonExecutableVerification(t *testing.T
 		t.Fatal(err)
 	}
 	feature := `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
@@ -105,7 +105,7 @@ func TestIndexAndQuerySeparatesImplementationVerificationAndCoverage(t *testing.
 	if err := os.MkdirAll(featureDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(featureDir, "README.md"), []byte("---\nformat: https://specscore.md/feature-specification\nstatus: Implementing\n---\n# Feature: Checkout\n\n## Behavior\n\n#### REQ: totals\n\nTotals are calculated.\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(featureDir, "README.md"), []byte("---\nformat: https://specscore.org/feature-specification\nstatus: Implementing\n---\n# Feature: Checkout\n\n## Behavior\n\n#### REQ: totals\n\nTotals are calculated.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	testContent := "package checkout\n\n// specscore:" + "verifies feature/checkout#REQ:totals\nfunc TestTotals() {}\n"

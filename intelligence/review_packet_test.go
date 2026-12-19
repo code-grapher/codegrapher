@@ -104,7 +104,7 @@ edges:
     to: consumer.inputs.charges
 `)
 	writeRepoFile(t, repoDir, "spec/features/billing-core/README.md", `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -211,7 +211,7 @@ edges:
     to: consumer.inputs.charges
 `)
 	writeRepoFile(t, repoDir, "spec/features/billing-core/README.md", `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Approved
 ---
 

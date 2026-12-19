@@ -293,7 +293,7 @@ func TestSyncRefreshesCanonicalSpecsCoreTrace(t *testing.T) {
 	dir := t.TempDir()
 	featurePath := filepath.Join(dir, "spec", "features", "checkout", "README.md")
 	writeFile(t, featurePath, `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
@@ -322,7 +322,7 @@ Not defined yet.
 	touchPast(t, sourcePath)
 	writeFile(t, sourcePath, "package checkout\n\n// specscore:implements feature/checkout#req:totals\nfunc Calculate() {}\n")
 	writeFile(t, featurePath, `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
@@ -578,7 +578,7 @@ func TestSyncFilesMovesContentDetectedSpecsCoreBetweenScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = idx.Close() }()
-	writeFile(t, path, "---\nformat: https://specscore.md/feature-specification\n---\n\n# Feature: Example\n")
+	writeFile(t, path, "---\nformat: https://specscore.org/feature-specification\n---\n\n# Feature: Example\n")
 	if res := idx.SyncFiles([]string{"spec/features/example/README.md"}, Options{}); len(res.Errors) != 0 {
 		t.Fatalf("to specscore: %+v", res.Errors)
 	}
@@ -735,7 +735,7 @@ func TestGetChangedFilesDetectsSpecsCoreDirtyAndUntrackedFiles(t *testing.T) {
 	dir, idx := newGitSyncProject(t)
 	tracked := filepath.Join(dir, "spec", "features", "checkout", "README.md")
 	writeFile(t, tracked, `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -758,7 +758,7 @@ status: Draft
 	}
 
 	writeFile(t, tracked, `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
@@ -766,7 +766,7 @@ status: Implementing
 `)
 	untracked := filepath.Join(dir, "spec", "features", "returns", "README.md")
 	writeFile(t, untracked, `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -1221,7 +1221,7 @@ func TestRefreshForReadAcceptsWarningOnlyCandidates(t *testing.T) {
 	}
 	defer func() { _ = idx.Close() }()
 	writeFile(t, filepath.Join(dir, "cache.db"), strings.Repeat("x", MaxFileSize+1))
-	writeFile(t, filepath.Join(dir, "spec", "features", "README.md"), "---\nformat: https://specscore.md/broken-specification\n---\n")
+	writeFile(t, filepath.Join(dir, "spec", "features", "README.md"), "---\nformat: https://specscore.org/broken-specification\n---\n")
 
 	res, err := idx.RefreshForRead(Options{})
 	if err != nil {

@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 
@@ -93,10 +93,13 @@ None at this time.
 Semantic indexing, provider, viewer and all three websites were delivered and verified; all five original implementation worktrees and task branches were cleaned through WB. This records the completed implementation after production verification.
 
 Evidence: https://github.com/code-grapher/codegrapher/pull/59, https://github.com/code-grapher/server/pull/8, https://github.com/code-grapher/codegrapher-dev/pull/20, https://github.com/sneat-co/meaninggraph/pull/18, https://github.com/specscore/modelspec/pull/14, /private/tmp/codegrapher-site-links-cleanup.json
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*
 
 ## Independent Review
 
 Review r1 identified one blocker and four major findings. All are accepted and addressed in this plan: immutable provider snapshots and mismatch states (Task 3); explicit graph identity and shared module/twin grouping (Task 1); search and metadata transport (Tasks 1–2); declared encoded revision/line routes (Tasks 2–4); and verified pin-qualified external resolution (Task 1). The line-selection finding was withdrawn after checking the existing hash-to-line scroll path. Review r2: blockers=0 majors=0 minors=0; approved for implementation. No findings declined. Independent report: [_reviews/README.md](_reviews/README.md).
 
 Implementation reviews and pre-deployment verification: [_implementation_reviews/README.md](_implementation_reviews/README.md).
+
+---
+*This document follows the https://specscore.org/plan-specification*

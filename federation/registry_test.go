@@ -133,7 +133,7 @@ concepts:
 }
 `,
 		"spec/features/billing/README.md": `---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Approved
 ---
 # Feature: Billing

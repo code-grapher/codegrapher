@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 # Plan: Specscore Artifact Extraction
@@ -42,7 +42,7 @@ Add `github.com/specscore/specscore-cli` to `go.mod` and build a thin codegraphe
 **Depends-On:** 1
 **Status:** complete
 
-Extend the detection layer so a `.md`/`README.md` under `spec/**` whose frontmatter carries `format: https://specscore.md/<kind>-specification` is classified as `LangSpecsCore` and dispatched to the new extractor, without misclassifying ordinary repository markdown (READMEs, docs/). This is new content+path-aware detection beyond the current extension-only `DetectLanguage`.
+Extend the detection layer so a `.md`/`README.md` under `spec/**` whose frontmatter carries `format: https://specscore.org/<kind>-specification` is classified as `LangSpecsCore` and dispatched to the new extractor, without misclassifying ordinary repository markdown (READMEs, docs/). This is new content+path-aware detection beyond the current extension-only `DetectLanguage`.
 
 ### Task 4: Emit artifact and child nodes in the extractor
 
@@ -77,4 +77,4 @@ None at this time.
 - [index-all-non-gitignored-files-as-file-level-nodes-even](../ideas/index-all-non-gitignored-files-as-file-level-nodes-even.md) — captured 2026-06-15 by specstudio:implement
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*
