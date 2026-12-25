@@ -145,7 +145,7 @@ func (s *Server) routes() http.Handler {
 		}
 		s.writeError(w, http.StatusNotFound, "route_not_found", "Public API route was not found")
 	})
-	return s.security(mux)
+	return s.security(s.checkIndex(mux))
 }
 
 func (s *Server) security(next http.Handler) http.Handler {
@@ -180,17 +180,58 @@ func (s *Server) security(next http.Handler) http.Handler {
 	})
 }
 
+// checkedWriter carries the check of the index that a response is read from.
+type checkedWriter struct {
+	http.ResponseWriter
+	check *indexer.ReadCheck
+}
+
+// checkIndex lets every response say whether the index may be incomplete: in its
+// freshness, or in the message of an error such as "symbol not found".
+func (s *Server) checkIndex(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(&checkedWriter{ResponseWriter: w, check: s.idx.StartRead()}, r)
+	})
+}
+
+// indexWarning returns the client-safe text and state of the index warning that
+// applies to what has been read so far.
+func indexWarning(w http.ResponseWriter) (state, message string) {
+	checked, ok := w.(*checkedWriter)
+	if !ok {
+		return "", ""
+	}
+	warning := checked.check.Warning()
+	switch {
+	case warning == nil:
+		return "", ""
+	case warning.State == indexer.ReadFailed:
+		return "stale", "index could not be read"
+	case warning.State == indexer.ReadInterrupted:
+		return "stale", warning.Message
+	}
+	return "updating", warning.Message
+}
+
+func (s *Server) freshnessFor(w http.ResponseWriter, indexedAt time.Time) Freshness {
+	result := publicFreshness(s.freshness(), indexedAt)
+	if state, message := indexWarning(w); message != "" {
+		result.State, result.LastError = state, message
+	}
+	return result
+}
+
 func (s *Server) getStatus(w http.ResponseWriter, _ *http.Request) {
 	snapshot, err := snapshotIndex(s.idx)
 	if err != nil {
 		s.internalError(w)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, StatusResponse{APIVersion: "v1", ServerVersion: s.version, Capabilities: []string{"repositories", "tree", "files", "symbols", "search", "graph", "compare"}, RepositoryCount: 1, Freshness: publicFreshness(s.freshness(), snapshot.indexedAt), Limits: s.limits})
+	s.writeJSON(w, http.StatusOK, StatusResponse{APIVersion: "v1", ServerVersion: s.version, Capabilities: []string{"repositories", "tree", "files", "symbols", "search", "graph", "compare"}, RepositoryCount: 1, Freshness: s.freshnessFor(w, snapshot.indexedAt), Limits: s.limits})
 }
 
 func (s *Server) listRepositories(w http.ResponseWriter, _ *http.Request) {
-	repository, err := s.repository()
+	repository, err := s.repository(w)
 	if err != nil {
 		s.internalError(w)
 		return
@@ -204,7 +245,7 @@ func (s *Server) getRepository(w http.ResponseWriter, r *http.Request) {
 	if !s.validRepository(w, r) {
 		return
 	}
-	repository, err := s.repository()
+	repository, err := s.repository(w)
 	if err != nil {
 		s.internalError(w)
 		return
@@ -212,7 +253,7 @@ func (s *Server) getRepository(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, repository)
 }
 
-func (s *Server) repository() (Repository, error) {
+func (s *Server) repository(w http.ResponseWriter) (Repository, error) {
 	snapshot, err := snapshotIndex(s.idx)
 	if err != nil {
 		return Repository{}, err
@@ -222,7 +263,7 @@ func (s *Server) repository() (Repository, error) {
 	if label == "." || label == string(filepath.Separator) {
 		label = "repository"
 	}
-	return Repository{ID: s.repositoryID, Label: label, Remote: remote, Branch: branch, HeadCommit: head, Revision: snapshot.revision, Freshness: publicFreshness(s.freshness(), snapshot.indexedAt), FileCount: snapshot.fileCount, SymbolCount: snapshot.symbolCount, EdgeCount: snapshot.edgeCount}, nil
+	return Repository{ID: s.repositoryID, Label: label, Remote: remote, Branch: branch, HeadCommit: head, Revision: snapshot.revision, Freshness: s.freshnessFor(w, snapshot.indexedAt), FileCount: snapshot.fileCount, SymbolCount: snapshot.symbolCount, EdgeCount: snapshot.edgeCount}, nil
 }
 
 func (s *Server) getTree(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +321,7 @@ func (s *Server) getTree(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureCurrentRevision(w, snapshot.revision) {
 		return
 	}
-	s.writeJSON(w, http.StatusOK, TreeResponse{RepositoryID: s.repositoryID, Revision: snapshot.revision, Path: directory, Entries: ordered, Limit: s.limits.MaxTreeEntries, Truncated: truncated, Freshness: publicFreshness(s.freshness(), snapshot.indexedAt)})
+	s.writeJSON(w, http.StatusOK, TreeResponse{RepositoryID: s.repositoryID, Revision: snapshot.revision, Path: directory, Entries: ordered, Limit: s.limits.MaxTreeEntries, Truncated: truncated, Freshness: s.freshnessFor(w, snapshot.indexedAt)})
 }
 
 func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
@@ -336,7 +377,7 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureCurrentRevision(w, snapshot.revision) {
 		return
 	}
-	s.writeJSON(w, http.StatusOK, FileResponse{RepositoryID: s.repositoryID, Revision: snapshot.revision, Path: relative, Language: string(record.Language), Size: int64(len(content)), LineCount: lineCount, ContentHash: record.ContentHash, Content: string(content), Freshness: publicFreshness(s.freshness(), snapshot.indexedAt)})
+	s.writeJSON(w, http.StatusOK, FileResponse{RepositoryID: s.repositoryID, Revision: snapshot.revision, Path: relative, Language: string(record.Language), Size: int64(len(content)), LineCount: lineCount, ContentHash: record.ContentHash, Content: string(content), Freshness: s.freshnessFor(w, snapshot.indexedAt)})
 }
 
 func (s *Server) getSymbol(w http.ResponseWriter, r *http.Request) {
@@ -356,7 +397,7 @@ func (s *Server) getSymbol(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureCurrentRevision(w, snapshot.revision) {
 		return
 	}
-	s.writeJSON(w, http.StatusOK, SymbolResponse{RepositoryID: s.repositoryID, Revision: snapshot.revision, Symbol: publicSymbol(*node), Freshness: publicFreshness(s.freshness(), snapshot.indexedAt)})
+	s.writeJSON(w, http.StatusOK, SymbolResponse{RepositoryID: s.repositoryID, Revision: snapshot.revision, Symbol: publicSymbol(*node), Freshness: s.freshnessFor(w, snapshot.indexedAt)})
 }
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
@@ -399,7 +440,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureCurrentRevision(w, snapshot.revision) {
 		return
 	}
-	s.writeJSON(w, http.StatusOK, SearchResponse{RepositoryID: s.repositoryID, Revision: snapshot.revision, Query: raw, Results: all, Limit: limit, Truncated: truncated, Freshness: publicFreshness(s.freshness(), snapshot.indexedAt)})
+	s.writeJSON(w, http.StatusOK, SearchResponse{RepositoryID: s.repositoryID, Revision: snapshot.revision, Query: raw, Results: all, Limit: limit, Truncated: truncated, Freshness: s.freshnessFor(w, snapshot.indexedAt)})
 }
 
 func (s *Server) validRepository(w http.ResponseWriter, r *http.Request) bool {
@@ -541,6 +582,9 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.Encode(w, value)
 }
 func (s *Server) writeError(w http.ResponseWriter, status int, code, message string) {
+	if _, warning := indexWarning(w); warning != "" {
+		message += ". " + warning
+	}
 	s.writeJSON(w, status, ErrorResponse{Code: code, Message: message, RequestID: requestID()})
 }
 func (s *Server) internalError(w http.ResponseWriter) {

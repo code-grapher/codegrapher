@@ -189,10 +189,10 @@ a concurrent `sync` is never blocked by one. `serve` is read-only only without
 watch (`serve --mcp` and/or `--api`): the default capability set and `--watch`
 make it the read-write owner that keeps the index current, and `--refresh` is
 rejected there. Write commands (`init`, `sync`, `index`, `watch`, `daemon`,
-`import`, `coverage`, `export`) use a faster write mode (no fsync, in-memory
-journal): the index is derived data, so after a crash mid-write the recovery is
-a rebuild (`codegrapher uninit`, then `codegrapher init`), which corrupt-index
-errors say.
+`import`, `coverage`, `export`) write without fsync. A killed process does not
+corrupt the index, but a power loss can: the index is derived data, so the
+recovery is a rebuild (`codegrapher uninit`, then `codegrapher init`), which
+corrupt-index errors say. A database that holds coverage is written with fsync.
 
 - `--refresh` (on every read command) runs a read-write sync first, then answers.
   Without it a command answers from the index as it is; `node`, `path` and
@@ -202,6 +202,13 @@ errors say.
 - An index with an old schema, or one still in WAL mode from an earlier release,
   fails read commands with an "index needs upgrade" error (exit code 3) that
   names `codegrapher sync` and `--refresh`; either performs the upgrade.
+- While an update runs, or after one was interrupted, answers may be incomplete.
+  Every command, MCP tool and API response then says so and names the repair,
+  `codegrapher sync`. JSON objects get a first field `indexWarning` (`state`,
+  `message`, `command`); JSON arrays (`query`, `files`, `node`) become
+  `{"indexWarning": ..., "results": [...]}`. `export` and `coverage` refuse to
+  run. If a killed process left a transaction behind, read commands fail with
+  the same advice (exit code 3).
 - `status` is where staleness is reported: it scans for pending changes unless
   `--no-pending` is given (JSON `pendingChanges` is then `null`, "unknown", not
   zeros), prints what it can for an index needing upgrade plus the notice

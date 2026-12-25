@@ -27,7 +27,7 @@ func (idx *Indexer) Sync(opts Options) SyncResult {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return syncLockFailure(err)
 	}
 	defer idx.lock.Release()
@@ -183,7 +183,14 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 		return idx.fullRebuildLocked(opts, start, now)
 	}
 
-	idx.syncChangedFiles(filesToIndex, removed, opts, &result)
+	idx.applyChanges(filesToIndex, removed, opts, &result)
+	result.DurationMs = now() - start
+	return result
+}
+
+// applyChanges brings links and projections in line with the changed files.
+func (idx *Indexer) applyChanges(filesToIndex, removed []string, opts Options, result *SyncResult) {
+	linked := idx.syncChangedFiles(filesToIndex, removed, opts, result)
 	// Keep the cross-scope trace projection aligned with the exact working tree
 	// revision even when only directives or spec files changed.
 	if err := idx.indexTrace(); err != nil {
@@ -192,12 +199,17 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 	if err := idx.indexSemantic(); err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "semantic_error"})
 	}
-
+	// A projection that failed keeps its earlier content, and every sync builds
+	// it again.
+	if linked {
+		reindexed := func(file string) bool { return slices.Contains(filesToIndex, file) }
+		if err := idx.completeUpdate(reindexed, opts); err != nil {
+			result.Errors = append(result.Errors, *err)
+		}
+	}
 	if result.FilesAdded > 0 || result.FilesModified > 0 || result.FilesRemoved > 0 {
 		idx.runMaintenanceAll()
 	}
-	result.DurationMs = now() - start
-	return result
 }
 
 // SyncFiles incrementally re-indexes a known set of changed files (e.g. from
@@ -217,7 +229,7 @@ func (idx *Indexer) SyncFiles(changed []string, opts Options) SyncResult {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return syncLockFailure(err)
 	}
 	defer idx.lock.Release()
@@ -325,17 +337,7 @@ func (idx *Indexer) SyncFiles(changed []string, opts Options) SyncResult {
 	removed := slices.DeleteFunc(slices.Clone(result.ChangedFilePaths), func(p string) bool {
 		return slices.Contains(filesToIndex, p)
 	})
-	idx.syncChangedFiles(filesToIndex, removed, opts, &result)
-	if err := idx.indexTrace(); err != nil {
-		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "trace_error"})
-	}
-	if err := idx.indexSemantic(); err != nil {
-		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "semantic_error"})
-	}
-
-	if result.FilesAdded > 0 || result.FilesModified > 0 || result.FilesRemoved > 0 {
-		idx.runMaintenanceAll()
-	}
+	idx.applyChanges(filesToIndex, removed, opts, &result)
 	result.DurationMs = now() - start
 	return result
 }
@@ -460,7 +462,7 @@ func (idx *Indexer) deleteTrackedPrefix(prefix string) ([]string, []model.Extrac
 func (idx *Indexer) Rebuild(opts Options) SyncResult {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return syncLockFailure(err)
 	}
 	defer idx.lock.Release()
@@ -513,32 +515,34 @@ func requiresScopeRebuild(paths []string) bool {
 //
 // removed lists the files whose nodes the caller has already deleted. They only
 // matter to a multi-module Go index, where other files may now link elsewhere.
-func (idx *Indexer) syncChangedFiles(filesToIndex, removed []string, opts Options, result *SyncResult) {
+//
+// linked reports that there were changes and that all links are resolved again.
+func (idx *Indexer) syncChangedFiles(filesToIndex, removed []string, opts Options, result *SyncResult) (linked bool) {
 	if len(filesToIndex) == 0 && len(removed) == 0 {
-		return
+		return false
 	}
 	if err := idx.beginUpdate(); err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
-		return
+		return false
 	}
 	sort.Strings(filesToIndex)
 	backups, err := idx.captureIncomingEdges(filesToIndex)
 	if err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "edge_backup_error"})
-		return
+		return false
 	}
 
 	goBefore, err := idx.goFileStates(filesToIndex)
 	if err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "go_dependents_error"})
-		return
+		return false
 	}
 
 	var ir IndexResult
 	idx.extractAndStore(filesToIndex, opts, &ir)
 	if err := idx.restoreIncomingEdges(backups); err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "edge_restore_error"})
-		return
+		return false
 	}
 	requeued, err := idx.requeueGoDependents(goBefore, removed, opts)
 	if err != nil {
@@ -560,16 +564,11 @@ func (idx *Indexer) syncChangedFiles(filesToIndex, removed []string, opts Option
 		idx.resolveAll(opts, &resolved)
 		result.Errors = append(result.Errors, resolved.Errors...)
 	}
-	if err == nil && !hasSevereError(resolved.Errors) {
-		reindexed := func(file string) bool { return slices.Contains(filesToIndex, file) }
-		if err := idx.completeUpdate(reindexed, opts); err != nil {
-			result.Errors = append(result.Errors, *err)
-		}
-	}
 	// Report failed files only after resolving every successfully stored file.
 	// Otherwise a later retry of an unrelated failed file leaves valid callers'
 	// unresolved references stranded indefinitely.
 	result.Errors = append(result.Errors, ir.Errors...)
+	return err == nil && !hasSevereError(resolved.Errors)
 }
 
 // incomingEdgeBackup retains an edge from an unchanged source while its target
@@ -730,7 +729,7 @@ func (idx *Indexer) ensureTraceProjection() error {
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return fmt.Errorf("index is locked: %w", err)
 	}
 	defer idx.lock.Release()

@@ -135,7 +135,8 @@ type Indexer struct {
 	// mu serializes in-process indexing operations (the indexMutex in
 	// src/index.ts); the file lock serializes across processes.
 	mu sync.Mutex
-	// updating is set, under mu, once the stores are marked incomplete.
+	// updating is set, under mu, once the stores are marked incomplete. It holds
+	// only until the file lock is taken again; see acquireLock.
 	updating bool
 }
 
@@ -191,11 +192,22 @@ func OpenReadOnly(projectRoot string, opts Options) (*Indexer, error) {
 func (idx *Indexer) UpgradeNeeded() error { return idx.reg.UpgradeNeeded() }
 
 func newIndexer(root string, reg *Registry) *Indexer {
-	return &Indexer{
-		root: root,
-		reg:  reg,
-		lock: lock.New(filepath.Join(GetCodeGraphDir(root), "codegraph.lock")),
+	return &Indexer{root: root, reg: reg, lock: projectLock(root)}
+}
+
+func projectLock(root string) *lock.FileLock {
+	return lock.New(filepath.Join(GetCodeGraphDir(root), "codegraph.lock"))
+}
+
+// acquireLock takes the cross-process file lock; the caller holds idx.mu. Another
+// process may have repaired the index since this one last held the lock, so what
+// it knows about the stores' marks no longer counts.
+func (idx *Indexer) acquireLock() error {
+	if err := idx.lock.Acquire(); err != nil {
+		return err
 	}
+	idx.updating = false
+	return nil
 }
 
 // ProjectRoot returns the project root directory.

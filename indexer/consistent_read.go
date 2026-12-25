@@ -12,7 +12,7 @@ import "fmt"
 func (idx *Indexer) WithConsistentRead(fn func() error) error {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return fmt.Errorf("index is busy; retry when indexing completes: %w", err)
 	}
 	defer idx.lock.Release()

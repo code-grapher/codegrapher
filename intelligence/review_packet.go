@@ -907,7 +907,7 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	entry := c.buildCachedEntry(cacheKey, "GetReviewPacket", node, pkt)
 	cachedPut := false
 	if !indexStale && !hasUnverifiedPins(pinVerifications) && entry != nil && !skipCache {
-		_ = c.cache.Put(cacheKey, entry)
+		c.remember(cacheKey, entry)
 		cachedPut = true
 	}
 	c.finishObservation(&obs, cacheKey, entry, cachedPut)

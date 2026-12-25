@@ -99,7 +99,7 @@ func newStacktraceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			idx, refreshed, err := openIndexForReadResult(root, refresh)
+			idx, refreshed, err := openAnswer(cmd, root, refresh)
 			if err != nil {
 				return fmt.Errorf("open index: %w", err)
 			}
@@ -108,7 +108,7 @@ func newStacktraceCmd() *cobra.Command {
 			var result StackTraceResult
 			if err := idx.WithConsistentRead(func() error {
 				var readErr error
-				result, readErr = mapStacktraceWithLimit(idx, splitCSV(scope), input, maxFrames, sourceMode != "", fresh)
+				result, readErr = mapStacktraceWithLimit(idx.Indexer, splitCSV(scope), input, maxFrames, sourceMode != "", fresh)
 				return readErr
 			}); err != nil {
 				return err
@@ -117,7 +117,7 @@ func newStacktraceCmd() *cobra.Command {
 				return fmt.Errorf("stack trace requires indexed revision %s, current index revision is %s", expectedRevision, result.Revision)
 			}
 			if wantsJSON(format, jsonOut) {
-				return json.Encode(cmd.OutOrStdout(), result)
+				return idx.encode(result)
 			}
 			if sourceMode == "footer" {
 				return printStacktraceFooter(cmd.OutOrStdout(), result)

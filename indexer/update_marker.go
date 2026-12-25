@@ -28,8 +28,8 @@ func (idx *Indexer) beginUpdate() error {
 	return nil
 }
 
-// finishUpdate certifies that every link has been resolved. An update that
-// fails before that point must not call it.
+// finishUpdate certifies that links and projections match the stored files. An
+// update that fails before that point must not call it.
 func (idx *Indexer) finishUpdate() error {
 	for _, s := range idx.Stores() {
 		if v, err := s.GetMetadata(updateIncompleteKey); err != nil {
@@ -57,12 +57,8 @@ func (idx *Indexer) completeUpdate(resolved func(file string) bool, opts Options
 // updateIncomplete reports whether an update was interrupted or failed, or is
 // still running in another process that holds the lock.
 func (idx *Indexer) updateIncomplete() bool {
-	for _, s := range idx.Stores() {
-		if v, err := s.GetMetadata(updateIncompleteKey); err != nil || v != "" {
-			return true
-		}
-	}
-	return false
+	_, incomplete, err := updateMarks(idx.Stores())
+	return err != nil || incomplete
 }
 
 // clearForRebuild empties every store.

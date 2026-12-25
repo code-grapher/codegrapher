@@ -76,11 +76,12 @@ It also warns when .codegraph/ is not Git-ignored or is tracked.`,
 			}
 			// Read-only open that tolerates an index needing upgrade, so status can
 			// still report what it can alongside the upgrade notice.
-			idx, err := indexer.OpenReadOnly(projectPath, indexer.Options{AllowStale: true})
+			opened, err := indexer.OpenReadOnly(projectPath, indexer.Options{AllowStale: true})
 			if err != nil {
 				printError(fmt.Sprintf("Failed to open index: %s", err))
 				return &ExitError{Code: ExitCodeFor(err)}
 			}
+			idx := newAnswer(cmd, opened)
 			defer func() { _ = idx.Close() }()
 			upgrade := idx.UpgradeNeeded()
 
@@ -117,7 +118,7 @@ It also warns when .codegraph/ is not Git-ignored or is tracked.`,
 			}
 
 			if wantsJSON(format, jsonOut) {
-				if err := json.EncodeIndent(os.Stdout, status); err != nil {
+				if err := idx.encodeIndent(status); err != nil {
 					return err
 				}
 				return statusExit(upgrade)
@@ -162,7 +163,8 @@ It also warns when .codegraph/ is not Git-ignored or is tracked.`,
 			}
 			fmt.Println()
 
-			printStatusFooter(status)
+			idx.warn()
+			printStatusFooter(status, idx.warned)
 			return statusExit(upgrade)
 		},
 	}
@@ -184,7 +186,8 @@ func statusExit(upgrade error) error {
 }
 
 // printStatusFooter prints the upgrade notice, pending changes and warnings.
-func printStatusFooter(status *StatusResult) {
+// An index that may be incomplete is never called up to date.
+func printStatusFooter(status *StatusResult, incomplete bool) {
 	if status.UpgradeNeeded != "" {
 		printWarn(status.UpgradeNeeded)
 		printInfo("Run \"codegrapher sync\" (or pass --refresh to any read command) to upgrade the index")
@@ -212,7 +215,7 @@ func printStatusFooter(status *StatusResult) {
 		}
 		printInfo("Run \"codegrapher sync\" to update the index")
 		fmt.Println()
-	} else {
+	} else if !incomplete {
 		printSuccess("Index is up to date")
 		fmt.Println()
 	}

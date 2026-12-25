@@ -95,7 +95,7 @@ func (idx *Indexer) IndexAll(opts Options) IndexResult {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return IndexResult{
 			Success: false,
 			Errors: []model.ExtractionError{
@@ -187,57 +187,49 @@ func (idx *Indexer) indexAllLocked(opts Options) IndexResult {
 			}
 		}
 	}
-	if !hasSevereError(resolved.Errors) {
+	result.Success = !hasSevereError(result.Errors)
+	stored := result.Success
+
+	// Phase 4: maintenance, projections, then metadata. Clearing emptied the
+	// semantic projection too, so files that failed do not hold it up.
+	complete := !hasSevereError(resolved.Errors) && (stored || result.FilesIndexed > 0)
+	if complete {
+		if result.FilesIndexed > 0 {
+			for _, s := range idx.Stores() {
+				s.RunMaintenance()
+			}
+			if err := idx.indexTrace(); err != nil {
+				complete = false
+				result.Errors = append(result.Errors, model.ExtractionError{
+					Message: err.Error(), Severity: "error", Code: "trace_index_error",
+				})
+			}
+		}
+		if err := idx.indexSemantic(); err != nil {
+			complete = false
+			result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "semantic_index_error"})
+		}
+		result.Success = !hasSevereError(result.Errors)
+	}
+	// A revision stamp is a freshness certificate, so write it only after the
+	// whole rebuild.
+	if result.Success {
+		for _, s := range idx.Stores() {
+			if err := s.SetMetadata("indexed_with_version", PackageVersion); err != nil {
+				result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
+			}
+			if err := s.SetMetadata("indexed_with_extraction_version", strconv.Itoa(ExtractionVersion)); err != nil {
+				result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
+			}
+		}
+		result.Success = !hasSevereError(result.Errors)
+	}
+	if complete {
 		if err := idx.completeUpdate(func(string) bool { return true }, opts); err != nil {
 			result.Errors = append(result.Errors, *err)
 		}
 	}
-	result.Success = !hasSevereError(result.Errors)
-	if result.Success && result.FilesIndexed == 0 {
-		if err := idx.indexSemantic(); err != nil {
-			result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "semantic_index_error"})
-		}
-		result.Success = !hasSevereError(result.Errors)
-		if result.Success {
-			for _, s := range idx.Stores() {
-				if err := s.SetMetadata("indexed_with_version", PackageVersion); err != nil {
-					result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
-				}
-				if err := s.SetMetadata("indexed_with_extraction_version", strconv.Itoa(ExtractionVersion)); err != nil {
-					result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
-				}
-			}
-			result.Success = !hasSevereError(result.Errors)
-		}
-	}
-
-	// Phase 4: maintenance, trace projection, then metadata. A revision stamp
-	// is a freshness certificate, so write it only after the whole rebuild.
-	if result.Success && result.FilesIndexed > 0 {
-		for _, s := range idx.Stores() {
-			s.RunMaintenance()
-		}
-		if err := idx.indexTrace(); err != nil {
-			result.Errors = append(result.Errors, model.ExtractionError{
-				Message: err.Error(), Severity: "error", Code: "trace_index_error",
-			})
-		}
-		if err := idx.indexSemantic(); err != nil {
-			result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "semantic_index_error"})
-		}
-		result.Success = !hasSevereError(result.Errors)
-		if result.Success {
-			for _, s := range idx.Stores() {
-				if err := s.SetMetadata("indexed_with_version", PackageVersion); err != nil {
-					result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
-				}
-				if err := s.SetMetadata("indexed_with_extraction_version", strconv.Itoa(ExtractionVersion)); err != nil {
-					result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
-				}
-			}
-			result.Success = !hasSevereError(result.Errors)
-		}
-
+	if stored && result.FilesIndexed > 0 {
 		if after, err := idx.aggregateStats(); err == nil {
 			result.NodesCreated = after.NodeCount - before.NodeCount
 			result.EdgesCreated = after.EdgeCount - before.EdgeCount

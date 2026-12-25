@@ -112,7 +112,7 @@ func newNodeCmd() *cobra.Command {
 			if !indexer.IsInitialized(projectPath) {
 				return fmt.Errorf("CodeGraph not initialized in %s", projectPath)
 			}
-			idx, refreshed, err := openIndexForReadResult(projectPath, refresh)
+			idx, refreshed, err := openAnswer(cmd, projectPath, refresh)
 			if err != nil {
 				return fmt.Errorf("open index: %w", err)
 			}
@@ -122,7 +122,7 @@ func newNodeCmd() *cobra.Command {
 			var results []NodeResult
 			incomplete := false
 			for _, symbol := range args {
-				result, err := resolveNode(idx, splitCSV(scope), symbol, fileHint, line, sourceMode != "", relations, limit, fresh)
+				result, err := resolveNode(idx.Indexer, splitCSV(scope), symbol, fileHint, line, sourceMode != "", relations, limit, fresh)
 				if err != nil {
 					return err
 				}
@@ -133,7 +133,7 @@ func newNodeCmd() *cobra.Command {
 			if wantsJSON(format, jsonOut) {
 				// Always an array: batches and one-symbol calls share one stable
 				// machine contract.
-				if err := json.EncodeIndent(out, results); err != nil {
+				if err := idx.encodeIndent(results); err != nil {
 					return err
 				}
 				if incomplete {

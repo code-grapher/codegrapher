@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/specscore/codegrapher/coverage"
@@ -59,6 +61,11 @@ directory — the recordsets the CLI uploads to the server.`,
 				return fmt.Errorf("coverage failed: %w", err)
 			}
 			defer func() { _ = reg.Close() }()
+
+			check := indexer.StartRead(projectPath, slices.Collect(maps.Values(reg.Stores())))
+			if err := requireComplete(check); err != nil {
+				return fmt.Errorf("coverage: nothing ingested: %w", err)
+			}
 
 			opts := coverage.Options{Ref: ref, Root: projectPath, Merge: merge}
 			for _, profilePath := range args {
@@ -114,6 +121,9 @@ directory — the recordsets the CLI uploads to the server.`,
 				stmtUnc += sum.StatementsUncovered
 			}
 
+			if err := requireComplete(check); err != nil {
+				return fmt.Errorf("coverage: ingest the profile again: %w", err)
+			}
 			if matched == 0 {
 				printWarn("No profile files matched indexed files — nothing ingested")
 			}

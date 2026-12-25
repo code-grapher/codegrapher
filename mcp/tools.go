@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/intelligence"
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
@@ -26,6 +27,27 @@ const maxPathLength = 4096
 type toolResult struct {
 	Content []contentBlock `json:"content"`
 	IsError bool           `json:"isError,omitempty"`
+
+	// checked is set if the result comes from another project's index and says
+	// itself whether that may be incomplete.
+	checked bool
+}
+
+// warn adds an index warning to the text: as a field if the text is JSON.
+func (r *toolResult) warn(warning *indexer.ReadWarning) {
+	if warning == nil || len(r.Content) == 0 {
+		return
+	}
+	text := &r.Content[0].Text
+	if raw := json.RawMessage(*text); strings.HasPrefix(*text, "{") {
+		if value, err := warning.AddTo(raw); err == nil {
+			if data, err := json.MarshalIndent(value); err == nil {
+				*text = string(data)
+				return
+			}
+		}
+	}
+	*text = "Warning: " + warning.Message + "\n\n" + *text
 }
 
 type contentBlock struct {
@@ -408,8 +430,22 @@ func intArg(args map[string]any, key string, def int) int {
 	}
 }
 
-// execute mirrors ToolHandler.execute.
+// execute runs a tool and lets its result say if the index may be incomplete.
 func (h *toolHandlers) execute(toolName string, args map[string]any) toolResult {
+	backend, ok := h.backend.(IntelligenceBackend)
+	if !ok {
+		return h.dispatch(toolName, args)
+	}
+	check := indexer.StartRead(h.backend.GetProjectRoot(), backend.IntelligenceStores())
+	result := h.dispatch(toolName, args)
+	if !result.checked {
+		result.warn(check.Warning())
+	}
+	return result
+}
+
+// dispatch mirrors ToolHandler.execute.
+func (h *toolHandlers) dispatch(toolName string, args map[string]any) toolResult {
 	if !isToolAllowed(toolName) {
 		return errorResult(fmt.Sprintf("Tool %s is disabled via CODEGRAPH_MCP_TOOLS", toolName))
 	}

@@ -5,7 +5,6 @@ import (
 	"os"
 
 	"github.com/specscore/codegrapher/indexer"
-	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/spf13/cobra"
 )
@@ -40,7 +39,7 @@ func newQueryCmd() *cobra.Command {
 				os.Exit(1)
 			}
 
-			idx, err := openIndexForRead(projectPath, refresh)
+			idx, _, err := openAnswer(cmd, projectPath, refresh)
 			if err != nil {
 				failOpen(err)
 			}
@@ -60,12 +59,12 @@ func newQueryCmd() *cobra.Command {
 
 			if wantsJSON(format, jsonOut) {
 				if brief {
-					return json.EncodeIndent(os.Stdout, briefSearchResults(results))
+					return idx.encodeIndent(briefSearchResults(results))
 				}
 				if results == nil {
 					results = []model.SearchResult{}
 				}
-				return json.EncodeIndent(os.Stdout, results)
+				return idx.encodeIndent(results)
 			}
 
 			if len(results) == 0 {

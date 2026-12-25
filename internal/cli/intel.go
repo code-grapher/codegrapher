@@ -388,7 +388,7 @@ func runIntelCompile[T any](
 		return fmt.Errorf("CodeGraph not initialized in %s; run 'codegrapher init' there first", projectPath)
 	}
 
-	idx, err := openIndexForRead(projectPath, opts.refresh)
+	idx, _, err := openAnswer(cmd, projectPath, opts.refresh)
 	if err != nil {
 		return fmt.Errorf("open index: %w", err)
 	}
@@ -431,6 +431,7 @@ func runIntelCompile[T any](
 		intelligence.WithCache(cache),
 		intelligence.WithSharingScope(scope),
 		intelligence.WithFederationRegistry(fedReg),
+		intelligence.WithCacheable(func() bool { return idx.check.Warning() == nil }),
 	)
 
 	res, err := fn(comp)
@@ -440,7 +441,7 @@ func runIntelCompile[T any](
 
 	out := cmd.OutOrStdout()
 	if wantsJSON(opts.format, opts.jsonOut) {
-		return json.EncodeIndent(out, res)
+		return idx.encodeIndent(res)
 	}
 	printText(out, res)
 	return nil

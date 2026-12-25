@@ -83,12 +83,26 @@ func WithFederationRegistry(reg *federation.Registry) Option {
 	return func(c *Compiler) { c.federation = reg }
 }
 
+// WithCacheable makes the compiler cache a brief only if cacheable returns true
+// once the brief has been read. A brief from an incomplete index must not outlive
+// the repair of that index.
+func WithCacheable(cacheable func() bool) Option {
+	return func(c *Compiler) { c.cacheable = cacheable }
+}
+
+func (c *Compiler) remember(key string, entry *CachedEntry) {
+	if c.cacheable == nil || c.cacheable() {
+		_ = c.cache.Put(key, entry)
+	}
+}
+
 // Compiler lazily builds and caches progressive intelligence briefs over one or
 // more CodeGrapher SQLite stores.
 type Compiler struct {
 	stores       []*store.Store
 	projectRoot  string
 	cache        Cache
+	cacheable    func() bool
 	sharingScope SharingScope
 	buildTags    []string
 	federation   *federation.Registry
@@ -315,7 +329,7 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 	finalizeNodeSize(node, brief)
 	entry := c.buildCachedEntry(cacheKey, "GetSymbolBrief", node, brief)
 	if !indexStale && entry != nil {
-		_ = c.cache.Put(cacheKey, entry)
+		c.remember(cacheKey, entry)
 	}
 	c.finishObservation(&obs, cacheKey, entry, true)
 	return brief, nil
@@ -493,7 +507,7 @@ func (c *Compiler) GetComponentBrief(componentPath string) (*ComponentBrief, err
 	finalizeNodeSize(node, brief)
 	entry := c.buildCachedEntry(cacheKey, "GetComponentBrief", node, brief)
 	if !indexStale && entry != nil {
-		_ = c.cache.Put(cacheKey, entry)
+		c.remember(cacheKey, entry)
 	}
 	c.finishObservation(&obs, cacheKey, entry, true)
 	return brief, nil
@@ -676,7 +690,7 @@ func (c *Compiler) GetArchitectureBrief() (*ArchitectureBrief, error) {
 	finalizeNodeSize(node, brief)
 	entry := c.buildCachedEntry(cacheKey, "GetArchitectureBrief", node, brief)
 	if !indexStale && entry != nil {
-		_ = c.cache.Put(cacheKey, entry)
+		c.remember(cacheKey, entry)
 	}
 	c.finishObservation(&obs, cacheKey, entry, true)
 	return brief, nil
@@ -1029,7 +1043,7 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 	entry := c.buildCachedEntry(cacheKey, "GetChangeImpact", node, impact)
 	cachedPut := false
 	if !indexStale && !hasUnverifiedPins(pinVerifications) && entry != nil {
-		_ = c.cache.Put(cacheKey, entry)
+		c.remember(cacheKey, entry)
 		cachedPut = true
 	}
 	c.finishObservation(&obs, cacheKey, entry, cachedPut)
@@ -1144,7 +1158,7 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 	finalizeNodeSize(node, tc)
 	entry := c.buildCachedEntry(cacheKey, "GetTaskContext", node, tc)
 	if !indexStale && entry != nil {
-		_ = c.cache.Put(cacheKey, entry)
+		c.remember(cacheKey, entry)
 	}
 	c.finishObservation(&obs, cacheKey, entry, true)
 	return tc, nil
@@ -1243,7 +1257,7 @@ func (c *Compiler) ExpandContextNode(nodeID string) (*ExpandedNode, error) {
 	finalizeNodeSize(intelNode, expanded)
 	entry := c.buildCachedEntry(cacheKey, "ExpandContextNode", intelNode, expanded)
 	if !indexStale && entry != nil {
-		_ = c.cache.Put(cacheKey, entry)
+		c.remember(cacheKey, entry)
 	}
 	c.finishObservation(&obs, cacheKey, entry, true)
 	return expanded, nil

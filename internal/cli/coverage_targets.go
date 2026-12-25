@@ -6,7 +6,6 @@ import (
 
 	"github.com/specscore/codegrapher/coverage"
 	"github.com/specscore/codegrapher/indexer"
-	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 	"github.com/spf13/cobra"
@@ -130,7 +129,7 @@ func newCoverageTargetsCmd() *cobra.Command {
 		if !indexer.IsInitialized(projectPath) {
 			return fmt.Errorf("no codegraph index found at %s", projectPath)
 		}
-		idx, err := openIndexForRead(projectPath, refresh)
+		idx, _, err := openAnswer(cmd, projectPath, refresh)
 		if err != nil {
 			return err
 		}
@@ -147,7 +146,7 @@ func newCoverageTargetsCmd() *cobra.Command {
 			return err
 		}
 		if wantsJSON(format, jsonOut) {
-			return json.EncodeIndent(cmd.OutOrStdout(), coverageTargetsResult{Targets: targets, StaleFiles: staleFiles})
+			return idx.encodeIndent(coverageTargetsResult{Targets: targets, StaleFiles: staleFiles})
 		}
 		for _, t := range targets {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%5d missed  %5d/%-5d  %5.1f%%  %-7s  %s:%d  %s\n", t.StatementsTotal-t.StatementsCovered, t.StatementsCovered, t.StatementsTotal, t.Percent, t.Freshness, t.FilePath, t.Line, t.QualifiedName); err != nil {

@@ -51,6 +51,14 @@ After a sync, whether of the whole tree or of reported paths, and after
 tree. This holds too when an earlier update was interrupted at any step: the
 next one then rebuilds the index.
 
+### REQ: incomplete-index-is-announced
+
+Every answer read from an index while an update is running, after one was
+interrupted, or across one MUST say that it may be incomplete and, unless asking
+again is enough, name the command that repairs the index. This holds for text and
+JSON output of every command, for every MCP tool, and for the browser API and
+daemon health.
+
 ### REQ: sync-requeues-only-affected-files
 
 A sync MUST NOT re-resolve other files after an edit confined to function
@@ -138,6 +146,16 @@ Tests: `TestIndexRebuildsEveryStore`, `TestIndexAllResolvesUnchangedFiles`.
 **Then** every edge equals that of a fresh index.
 
 Tests: `TestUpdateAfterInterruption`, `TestSyncMatchesFreshIndexAfterRandomEdits`.
+
+### AC: no-silently-partial-answer
+
+**Requirements:** cross-module-go-references#req:incomplete-index-is-announced
+
+**Given** an index that an update has emptied but not yet filled again
+**When** any command or tool reads it, or the update starts between its first and last read
+**Then** the answer carries a warning that names `codegrapher sync`, and `export` and `coverage` refuse to save anything.
+
+Tests: `TestEveryCommandWarnsAboutIncompleteIndex`, `TestEveryToolWarnsAboutIncompleteIndex`, `TestToolNoticesUpdateDuringRead`, `TestResponsesWarnAboutIncompleteIndex`, `TestStatusNoticesUpdateByAnotherProcess`, `TestKilledWriterIsReportedAndRepaired`.
 
 ### AC: body-edit-requeues-nothing
 

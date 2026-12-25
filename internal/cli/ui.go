@@ -51,6 +51,9 @@ func printError(msg string) {
 	if store.LooksCorrupt(msg) && !strings.Contains(msg, store.RebuildAdvice) {
 		msg += "; " + store.RebuildAdvice
 	}
+	if store.LooksInterrupted(msg) && !strings.Contains(msg, store.RepairAdvice) {
+		msg += "; an update of the index was interrupted: " + store.RepairAdvice
+	}
 	if isTTY() {
 		fmt.Fprintln(os.Stderr, "\x1b[31m✗\x1b[0m "+msg)
 	} else {

@@ -52,6 +52,7 @@ func (h *toolHandlers) withIntelligenceCompiler(args map[string]any, fn func(*in
 				return errorResult(fmt.Sprintf("Failed to open index in %s: %s", absTarget, err))
 			}
 			defer func() { _ = idx.Close() }()
+			check := idx.StartRead()
 
 			var cache intelligence.Cache
 			if fc, ferr := intelligence.NewFileCache(filepath.Join(absTarget, ".codegraph", "intelligence-cache")); ferr == nil {
@@ -65,8 +66,12 @@ func (h *toolHandlers) withIntelligenceCompiler(args map[string]any, fn func(*in
 				intelligence.WithProjectRoot(absTarget),
 				intelligence.WithCache(cache),
 				intelligence.WithFederationRegistry(fedReg),
+				intelligence.WithCacheable(func() bool { return check.Warning() == nil }),
 			)
-			return marshalIntelligenceResult(fn(comp))
+			result := marshalIntelligenceResult(fn(comp))
+			result.warn(check.Warning())
+			result.checked = true
+			return result
 		}
 	}
 
@@ -79,11 +84,13 @@ func (h *toolHandlers) withIntelligenceCompiler(args map[string]any, fn func(*in
 		return errorResult("No graph stores available for intelligence compilation")
 	}
 	cache := h.ensureMCPIntelCache(root)
+	check := indexer.StartRead(root, stores)
 	comp := intelligence.NewMultiStoreCompiler(
 		stores,
 		intelligence.WithProjectRoot(root),
 		intelligence.WithCache(cache),
 		intelligence.WithFederationRegistry(fedReg),
+		intelligence.WithCacheable(func() bool { return check.Warning() == nil }),
 	)
 	return marshalIntelligenceResult(fn(comp))
 }

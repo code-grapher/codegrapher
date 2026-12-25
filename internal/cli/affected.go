@@ -9,7 +9,6 @@ import (
 	"sort"
 
 	"github.com/specscore/codegrapher/indexer"
-	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
 	"github.com/spf13/cobra"
@@ -64,7 +63,7 @@ func newAffectedCmd() *cobra.Command {
 				return nil
 			}
 
-			idx, err := openIndexForRead(projectPath, refresh)
+			idx, _, err := openAnswer(cmd, projectPath, refresh)
 			if err != nil {
 				failOpen(err)
 			}
@@ -79,7 +78,7 @@ func newAffectedCmd() *cobra.Command {
 			sort.Strings(sortedTests)
 
 			if wantsJSON(format, jsonOut) {
-				return json.EncodeIndent(os.Stdout, map[string]any{
+				return idx.encodeIndent(map[string]any{
 					"changedFiles":             changedFiles,
 					"affectedTests":            sortedTests,
 					"totalDependentsTraversed": totalDependents,
