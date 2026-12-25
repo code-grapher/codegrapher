@@ -35,42 +35,8 @@ type mod struct {
 	dir  string // slash path below the repository root; "" is the root
 	path string // module path
 	file *gomod.File
-	// replaces holds the directives that apply to the imports of the module, by
-	// the module path they replace.
+	// replaces holds the directives that change what the module imports.
 	replaces map[string]gomod.Replace
-}
-
-// activeReplaces returns the replace directives of f in force: one for a
-// version only counts when f requires that version, and then goes first.
-func activeReplaces(f *gomod.File) map[string]gomod.Replace {
-	required := map[string]string{}
-	for _, r := range f.Requires {
-		required[r.Path] = r.Version
-	}
-	out := map[string]gomod.Replace{}
-	for _, r := range f.Replaces {
-		specific := r.OldVersion != ""
-		if specific && r.OldVersion != required[r.OldPath] || !printable(r.NewPath+r.NewVersion) {
-			continue
-		}
-		if _, ok := out[r.OldPath]; !ok || specific {
-			out[r.OldPath] = r
-		}
-	}
-	return out
-}
-
-// replacementDir returns the folder that a directive of m names, "" when it
-// names a module version.
-func (m *mod) replacementDir(r gomod.Replace) string {
-	if r.NewVersion != "" {
-		return ""
-	}
-	dir := filepath.FromSlash(r.NewPath)
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(m.repo.Root, filepath.FromSlash(m.dir), dir)
-	}
-	return filepath.Clean(dir)
 }
 
 // requires returns the version of modulePath that m asks for.
@@ -300,7 +266,7 @@ func readModule(r *Repo, dir string) *mod {
 	if err != nil || xmodule.CheckImportPath(f.Module) != nil {
 		return nil
 	}
-	return &mod{repo: r, dir: dir, path: f.Module, file: f, replaces: activeReplaces(f)}
+	return &mod{repo: r, dir: dir, path: f.Module, file: f, replaces: f.ActiveReplaces()}
 }
 
 // maxTextFile bounds what is read from another repository's text files.

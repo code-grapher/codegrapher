@@ -40,7 +40,7 @@ func requirement(l link) Requirement {
 	if !printable(r.Version) {
 		r.Version = ""
 	}
-	if rep, ok := user.replaces[l.as]; ok {
+	if rep, ok := user.file.ReplaceOf(l.as); ok && printable(rep.NewPath+rep.NewVersion) {
 		r.Replace = strings.TrimSpace(rep.NewPath + " " + rep.NewVersion)
 		if rep.NewVersion == "" { // the go command uses the files in the folder as they are
 			r.Match = MatchSame

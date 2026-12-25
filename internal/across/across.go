@@ -141,39 +141,35 @@ func (s *Set) Close() {
 func (s *Set) Here() *Repo { return s.here }
 
 // importOf returns the link that an import in module from makes, and the path by
-// which the module it leads to knows the package. The longest module path that
-// is the import path or a parent of it decides: a module imports itself, then
-// what a replace directive of its go.mod says, then the clone of that module.
-// It must agree with how one index resolves imports.
+// which the module it leads to knows the package.
 func (s *Set) importOf(importPath string, from *mod) (l link, pkg string, ok bool) {
-	for p := importPath; p != "." && p != "/"; p = path.Dir(p) {
-		used := s.owners[p]
-		if r, replaced := from.replaces[p]; from.path == p {
-			used = from
-		} else if replaced && (r.NewVersion == "" || r.NewPath != p) {
-			if used = s.replacement(from, p, r); used == nil {
-				return link{}, "", false
-			}
-		}
-		if used != nil {
-			return link{from, used, p}, path.Join(used.path, strings.TrimPrefix(importPath, p)), true
-		}
+	importer := gomod.Importer[*mod]{Module: from, Path: from.path, Replaces: from.replaces}
+	owners, as := importer.Owners(importPath, s.owner, func(r gomod.Replace) []*mod { return s.replacement(from, r) })
+	if len(owners) == 0 {
+		return link{}, "", false
 	}
-	return link{}, "", false
+	return link{from, owners[0], as}, path.Join(owners[0].path, strings.TrimPrefix(importPath, as)), true
 }
 
-// replacement returns the module that directive r of from puts in place of
-// module as.
-func (s *Set) replacement(from *mod, as string, r gomod.Replace) *mod {
-	dir := from.replacementDir(r)
+// owner returns the module used for a module path, if a clone holds it.
+func (s *Set) owner(modulePath string) []*mod {
+	if m := s.owners[modulePath]; m != nil {
+		return []*mod{m}
+	}
+	return nil
+}
+
+// replacement returns the module that directive r of from puts in place.
+func (s *Set) replacement(from *mod, r gomod.Replace) []*mod {
+	dir := r.Folder(filepath.Join(from.repo.Root, filepath.FromSlash(from.dir)))
 	if dir == "" {
-		return s.owners[r.NewPath]
+		return s.owner(r.NewPath)
 	}
 	if m := s.byFolder[realPath(dir)]; m != nil {
-		return m
+		return []*mod{m}
 	}
 	if from.repo == s.here && printable(dir) {
-		s.missing[Skipped{Path: dir, Reason: "go.mod replaces " + as + " with it, but no clone was found there",
+		s.missing[Skipped{Path: dir, Reason: "go.mod replaces " + r.OldPath + " with it, but no clone was found there",
 			Fix: "clone it, or add its folder to " + EnvRepos}] = true
 	}
 	return nil
