@@ -667,11 +667,41 @@ func Shadowed(c service) { c.Send() }
 func Global() { shared.Send() }
 
 func Counted() { c.New().Send() }
+
+type Command struct {
+	Use string
+	Run func()
+}
+
+var CmdMethod = &Command{
+	Use: "x",
+	Run: func() {
+		client := c.New()
+		client.Send()
+	},
+}
+
+var CmdOtherFile = &Command{Run: func() { shared.Send() }}
+
+var CmdPackages = &Command{Run: func() { c.Greet() }}
+
+var (
+	Plain   = 1
+	Grouped = func() { c.New().Send() }
+)
+
+var Initialized = result(c.New().Send)
+
+const Text = "c.New().Send()"
+
+func result(func()) int { return 0 }
 `,
 		"b.go": "package app\n\nimport \"example.com/acme/core\"\n\ntype service struct{ client *core.Client }\n\nfunc (s service) close() {}\n\nfunc (s service) Send() {}\n\nvar shared *core.Client\n",
 	})
 	for name, may := range map[string]bool{
 		"None": false, "Packages": false, "Unexported": false, "OtherFile": true, "Shadowed": true, "Global": true, "Counted": true,
+		"CmdMethod": true, "CmdOtherFile": true, "CmdPackages": false, "Plain": false, "Grouped": true, "Initialized": false,
+		"Text": false, "Command": false, "service": false, "a.go": false,
 	} {
 		if out := mustRun(t, "callees", name, "-p", app, "--across-repos"); strings.Contains(out, "Not listed") != may {
 			t.Errorf("%s: want a line on method calls: %t, got:\n%s", name, may, out)
@@ -680,6 +710,29 @@ func Counted() { c.New().Send() }
 			t.Errorf("%s: unlinked calls = %v, want a number: %t", name, r.UnlinkedCalls, may)
 		}
 	}
+}
+
+// Most commands of a cobra program are variables that hold function literals.
+func TestAcrossReposCommandVariable(t *testing.T) {
+	dir := t.TempDir()
+	core := coreRepo(t, filepath.Join(dir, "core"))
+	app := repo(t, filepath.Join(dir, "app"), map[string]string{
+		"go.mod": requireCore("example.com/acme/app", "v1.0.0"),
+		"cmd.go": "package app\n\nimport \"example.com/acme/core\"\n\ntype Command struct{ RunE func() error }\n\n" +
+			"var Cmd = &Command{RunE: func() error {\n\tc := core.New()\n\tc.Send()\n\treturn nil\n}}\n",
+	})
+	for _, args := range [][]string{{"callees", "Cmd", "-p", app}, {"callers", "Send", "-p", core}, {"impact", "Send", "-p", core}} {
+		contains(t, mustRun(t, append(args, "--across-repos")...), "Not listed: at least 1 method calls")
+		if r := runAcross(t, args...); r.UnlinkedCalls == nil || *r.UnlinkedCalls != 1 {
+			t.Errorf("%v: unlinked calls = %v, want 1", args, r.UnlinkedCalls)
+		}
+	}
+	wantRefs(t, runAcross(t, "callees", "Cmd", "-p", app).Callees, "core:core.go:7:New")
+	out, err := runCmd(t, NewRootCmd(), "path", "Cmd", "Send", "-p", app, "--across-repos")
+	if err == nil {
+		t.Errorf("path found a call that is not traced:\n%s", out)
+	}
+	contains(t, out, "Not listed: at least 1 method calls")
 }
 
 func TestAcrossReposVersionTagOfASubdirectory(t *testing.T) {

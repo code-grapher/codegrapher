@@ -314,10 +314,11 @@ func edgeKind(kind model.EdgeKind, target model.Node) model.EdgeKind {
 	return kind
 }
 
-// mayCallMethods reports whether n could call methods of other repositories. It
-// does when its source cannot be read.
+// mayCallMethods reports whether n could call methods of other repositories. Any
+// kind of symbol can: a variable may hold function literals. It does when its
+// source cannot be read.
 func (r *Repo) mayCallMethods(n model.Node) bool {
-	if n.Language != model.LangGo || n.Kind != model.KindFunction && n.Kind != model.KindMethod {
+	if n.Language != model.LangGo || n.Kind == model.KindFile { // a file's calls belong to its symbols
 		return false
 	}
 	src := readRegularFile(r.Root, n.FilePath)
@@ -365,6 +366,7 @@ func (s *Set) Used(r *Repo, st *store.Store, nodes []model.Node) []Located {
 			if ref.Receiver != "" && l.used.repo.failure == nil {
 				// Not stated, or declared by an embedded type, perhaps of a third module.
 				s.unlinked[unlinkedCall{r, ref.FromNodeID, ref.Name}] = true
+				s.methods = true
 			}
 			continue
 		}
