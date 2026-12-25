@@ -18,10 +18,11 @@ import (
 type Set struct {
 	here      *Repo
 	neighbors []*Repo
-	owners    map[string]*mod     // module path → the clone used for it
-	others    map[string][]string // module path → clones of it that are not used
-	byFolder  map[string]*mod     // folder → the module whose go.mod it holds
-	missing   map[Skipped]bool    // folders that a go.mod names, but no clone holds
+	owners    map[string]*mod   // module path → the clone used for it
+	others    map[string][]*mod // module path → those of clones that are not used for it
+	relevant  map[*mod]bool     // the others that could hold a part of the answer
+	byFolder  map[string]*mod   // folder → the module whose go.mod it holds
+	missing   map[Skipped]bool  // folders that a go.mod names, but no clone holds
 
 	links    map[link]bool
 	results  map[*Repo]int
@@ -62,7 +63,7 @@ func Open(idx *indexer.Indexer, stores []*store.Store) (*Set, error) {
 	}
 	s := &Set{
 		here: here, neighbors: findNeighbors(here.Root),
-		owners: map[string]*mod{}, others: map[string][]string{},
+		owners: map[string]*mod{}, others: map[string][]*mod{}, relevant: map[*mod]bool{},
 		byFolder: map[string]*mod{}, missing: map[Skipped]bool{},
 		links: map[link]bool{}, results: map[*Repo]int{}, unlinked: map[unlinkedCall]bool{},
 	}
@@ -86,7 +87,7 @@ func Open(idx *indexer.Indexer, stores []*store.Store) (*Set, error) {
 				case used == nil:
 					s.owners[m.path] = m
 				case used.repo != here && used.repo != r && !inside(used.repo.Root, r.Root) && !inside(r.Root, used.repo.Root):
-					s.others[m.path] = append(s.others[m.path], r.Root)
+					s.others[m.path] = append(s.others[m.path], m)
 				}
 			}
 		}
@@ -242,13 +243,23 @@ func (s *Set) asks(r *Repo, m *mod) bool {
 }
 
 // mayUse reports whether a go.mod of r requires a module of the repositories.
+// It notes the modules of r that do, but for which another clone is used.
 func (s *Set) mayUse(r *Repo, repos map[*Repo]bool) bool {
-	return slices.ContainsFunc(r.modules, func(user *mod) bool {
-		return s.asks(r, user) && slices.ContainsFunc(user.file.Requires, func(req gomod.Require) bool {
+	may := false
+	for _, user := range r.modules {
+		if !slices.ContainsFunc(user.file.Requires, func(req gomod.Require) bool {
 			l, _, ok := s.importOf(req.Path, user)
 			return ok && l.used.repo != r && repos[l.used.repo]
-		})
-	})
+		}) {
+			continue
+		}
+		if s.asks(r, user) {
+			may = true
+		} else {
+			s.relevant[user] = true
+		}
+	}
+	return may
 }
 
 // usersIn returns the nodes of r whose references by one of the names match
@@ -324,7 +335,15 @@ func (s *Set) Used(r *Repo, st *store.Store, nodes []model.Node) []Located {
 			continue
 		}
 		l, pkg, ok := s.importOf(ref.Package, user)
-		if !ok || l.used.repo == r || !l.used.repo.open() {
+		if !ok || l.used.repo == r {
+			continue
+		}
+		if s.owners[l.used.path] == l.used {
+			for _, m := range s.others[l.used.path] {
+				s.relevant[m] = true
+			}
+		}
+		if !l.used.repo.open() {
 			continue
 		}
 		ref.Package = pkg

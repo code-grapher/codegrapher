@@ -86,6 +86,9 @@ func declaredElsewhere(set *across.Set, symbol string, targets []matchedNode) st
 	return ""
 }
 
+// maxNamedClones is how many clones of one module the text names.
+const maxNamedClones = 3
+
 // writeReport writes what an answer across repositories rests on.
 func writeReport(w io.Writer, r *across.Report, note string) {
 	_, _ = fmt.Fprintln(w, "Repositories:")
@@ -94,6 +97,13 @@ func writeReport(w io.Writer, r *across.Report, note string) {
 	}
 	for _, s := range r.Skipped {
 		_, _ = fmt.Fprintf(w, "Skipped %s: %s; fix: %s\n", s.Path, s.Reason, s.Fix)
+	}
+	for _, n := range r.NotAsked {
+		clones := strings.Join(n.Clones[:min(len(n.Clones), maxNamedClones)], ", ")
+		if more := len(n.Clones) - maxNamedClones; more > 0 {
+			clones += fmt.Sprintf(" and %d more", more)
+		}
+		_, _ = fmt.Fprintf(w, "Not asked: %s; %s is used for %s\n", clones, n.Used, n.Module)
 	}
 	if r.UnlinkedCalls > 0 {
 		_, _ = fmt.Fprintf(w, "Not listed: %d calls that may belong here; their receiver type is not written in the calling file\n", r.UnlinkedCalls)
@@ -148,9 +158,6 @@ func describeRepo(r across.RepoReport) string {
 		default:
 			b.WriteString(", unknown if the indexed one")
 		}
-	}
-	if len(r.OtherClones) > 0 {
-		b.WriteString("; not used: " + strings.Join(r.OtherClones, ", "))
 	}
 	return b.String()
 }

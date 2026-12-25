@@ -435,6 +435,57 @@ func TestAcrossReposStatesTheVersion(t *testing.T) {
 	})
 }
 
+// An answer must not look complete when a clone that may hold more of it was
+// not asked, or was asked with an old index.
+func TestAcrossReposNamesWhatMayBeMissing(t *testing.T) {
+	setup := func(t *testing.T) (dir, core string) {
+		dir = t.TempDir()
+		return dir, coreRepo(t, filepath.Join(dir, "core"))
+	}
+	quiet := map[string]string{"go.mod": requireCore("example.com/acme/app", "v1.0.0"), "app.go": "package app\n"}
+	t.Run("stale index without results", func(t *testing.T) {
+		dir, core := setup(t)
+		app := repo(t, filepath.Join(dir, "app"), quiet)
+		if out := mustRun(t, "callers", "Greet", "-p", core, "--across-repos"); strings.Contains(out, app) {
+			t.Errorf("a current index without results is named:\n%s", out)
+		}
+		writeFiles(t, app, map[string]string{"app.go": appSrc})
+		for _, verb := range []string{"callers", "impact"} {
+			contains(t, mustRun(t, verb, "Greet", "-p", core, "--across-repos"), "  0 app ("+app+")", "index is older than the files")
+		}
+		if r := runAcross(t, "callers", "Greet", "-p", core); len(r.Repositories) != 2 || r.Repositories[1].Stale == "" {
+			t.Errorf("JSON: %+v, want app as stale", r.Repositories)
+		}
+	})
+	t.Run("only the clone not used has a caller", func(t *testing.T) {
+		dir, core := setup(t)
+		app := repo(t, filepath.Join(dir, "app"), quiet)
+		second := appRepo(t, filepath.Join(dir, "second"))
+		check := func(t *testing.T) {
+			t.Helper()
+			contains(t, mustRun(t, "callers", "Greet", "-p", core, "--across-repos"), "Not asked: "+second+"; "+app+" is used for example.com/acme/app")
+			want := across.NotAsked{Module: "example.com/acme/app", Used: app, Clones: []string{second}}
+			if r := runAcross(t, "callers", "Greet", "-p", core); len(r.NotAsked) != 1 || r.NotAsked[0].Module != want.Module ||
+				r.NotAsked[0].Used != app || !slices.Equal(r.NotAsked[0].Clones, want.Clones) {
+				t.Errorf("JSON: not asked %+v, want %+v", r.NotAsked, want)
+			}
+		}
+		check(t)
+		// The clone that is used need not depend on this one at all.
+		writeFiles(t, app, map[string]string{"go.mod": "module example.com/acme/app\n\ngo 1.24\n"})
+		check(t)
+	})
+	t.Run("clones that cannot hold more", func(t *testing.T) {
+		dir, core := setup(t)
+		for _, name := range []string{"one", "two"} {
+			repo(t, filepath.Join(dir, name), map[string]string{"go.mod": "module example.com/other\n", "o.go": "package other\n"})
+		}
+		if out := mustRun(t, "callers", "Greet", "-p", core, "--across-repos"); strings.Contains(out, dir+"/one") || strings.Contains(out, dir+"/two") {
+			t.Errorf("a clone that does not use this module is named:\n%s", out)
+		}
+	})
+}
+
 func TestAcrossReposFindsClones(t *testing.T) {
 	t.Run("AC two-clones", func(t *testing.T) {
 		dir, far := t.TempDir(), t.TempDir()
@@ -450,10 +501,10 @@ func TestAcrossReposFindsClones(t *testing.T) {
 			}
 			return r.Repositories[1]
 		}
-		if r := used(); r.Path != core || !slices.Equal(r.OtherClones, []string{copied}) {
-			t.Errorf("used %s, not %v; want %s, not %s", r.Path, r.OtherClones, core, copied)
+		if r := used(); r.Path != core {
+			t.Errorf("used %s, want %s", r.Path, core)
 		}
-		contains(t, mustRun(t, "callees", "Run", "-p", app, "--across-repos"), core, "not used: "+copied)
+		contains(t, mustRun(t, "callees", "Run", "-p", app, "--across-repos"), core, "Not asked: "+copied)
 		t.Setenv(across.EnvRepos, far)
 		if r := used(); r.Path != listed {
 			t.Errorf("used %s, want the listed %s", r.Path, listed)
