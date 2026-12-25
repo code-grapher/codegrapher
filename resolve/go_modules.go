@@ -1,10 +1,13 @@
 package resolve
 
 import (
+	"go/parser"
+	"go/token"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/specscore/codegrapher/gomod"
@@ -166,7 +169,10 @@ func goDirOf(p string) string {
 
 // GoModules answers which module owns a file and what an import denotes in an
 // index that covers several Go modules.
-type GoModules struct{ index *goModuleIndex }
+type GoModules struct {
+	root  string
+	index *goModuleIndex
+}
 
 // NewGoModules reads the given project-relative go.mod files. It returns nil
 // when the index is not a multi-module one.
@@ -175,7 +181,7 @@ func NewGoModules(projectRoot string, goModFiles []string) *GoModules {
 	if index.rootOnly() {
 		return nil
 	}
-	return &GoModules{index}
+	return &GoModules{projectRoot, index}
 }
 
 // ModuleOf returns the project-relative directory of the module owning file;
@@ -192,4 +198,22 @@ func (m *GoModules) ModuleOf(file string) (dir string, ok bool) {
 func (m *GoModules) ImportDir(file, importPath string) (dir string, ok bool) {
 	dir, ok, _ = m.index.resolveImport(importPath, m.index.owner(goDirOf(file)))
 	return dir, ok
+}
+
+// ImportDirs reads the imports of file and returns the project-relative
+// directories of the indexed packages among them.
+func (m *GoModules) ImportDirs(file string) []string {
+	syntax, _ := parser.ParseFile(token.NewFileSet(), filepath.Join(m.root, filepath.FromSlash(file)), nil, parser.ImportsOnly)
+	if syntax == nil {
+		return nil
+	}
+	var dirs []string
+	for _, spec := range syntax.Imports {
+		if importPath, err := strconv.Unquote(spec.Path.Value); err == nil {
+			if dir, ok := m.ImportDir(file, importPath); ok {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	return dirs
 }

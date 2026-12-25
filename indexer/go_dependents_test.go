@@ -311,3 +311,22 @@ func TestSyncRequeuesOnlyAffectedGoFiles(t *testing.T) {
 		})
 	}
 }
+
+// The resolver reads a file over the size limit although the index holds none of
+// its symbols, so a type still reaches app through it.
+func TestSyncFollowsImportsOfOversizedGoFile(t *testing.T) {
+	dir, idx := newGoModulesProject(t)
+	writeFile(t, filepath.Join(dir, "mid", "go.mod"), "module example.com/mid\n\ngo 1.26\n")
+	writeFile(t, filepath.Join(dir, "mid", "mid.go"), "package mid\n\nimport \"example.com/lib/db\"\n\nvar Conn = db.Open()\n\n// "+strings.Repeat("x", MaxFileSize)+"\n")
+	writeFile(t, filepath.Join(dir, "app", "far", "far.go"), "package far\n\nimport \"example.com/mid\"\n\nfunc Far() { mid.Conn.Close() }\n")
+	idx.Sync(Options{}) // warns about the size
+	const link = "Far calls lib/db/db.go:Other::Close"
+	if got := goEdges(t, idx); slices.Contains(got, link) {
+		t.Fatalf("premature %q", link)
+	}
+	writeFile(t, filepath.Join(dir, "lib", "db", "db.go"), strings.Replace(libDB, "func Open() *Conn", "type Other struct{}\n\nfunc (Other) Close() {}\n\nfunc Open() *Other", 1))
+	mustSync(t, idx)
+	if got := goEdges(t, idx); !slices.Contains(got, link) {
+		t.Errorf("missing %q in:\n  %s", link, strings.Join(got, "\n  "))
+	}
+}

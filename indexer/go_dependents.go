@@ -119,6 +119,20 @@ func (idx *Indexer) goDependents(before map[string]goFileState, removed []string
 		}
 	}
 
+	tracked, err := idx.allTrackedFiles()
+	if err != nil {
+		return nil, err
+	}
+	// Files over the size limit have no nodes, but types still reach through
+	// them, because the resolver reads their source.
+	for _, f := range tracked {
+		if f.Language == model.LangGo && f.Size > MaxFileSize {
+			for _, dir := range modules.ImportDirs(f.Path) {
+				importers[dir] = append(importers[dir], goPackageDir(f.Path))
+			}
+		}
+	}
+
 	type module struct {
 		dir string
 		ok  bool
@@ -163,10 +177,6 @@ func (idx *Indexer) goDependents(before map[string]goFileState, removed []string
 		}
 	}
 
-	tracked, err := idx.allTrackedFiles()
-	if err != nil {
-		return nil, err
-	}
 	var out, unsure []string
 	for _, f := range tracked {
 		if f.Language != model.LangGo || changed[f.Path] {
