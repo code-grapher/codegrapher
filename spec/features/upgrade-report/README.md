@@ -33,7 +33,7 @@ No. It needs what the consumer uses, which its index already records for [answer
 
 #### REQ: four-groups
 
-Each used name of the library that can be checked MUST be in exactly one group:
+Each used name of the library that can be checked MUST be in exactly one group. Only a missing method can be under gone with some uses, and among the unchecked ones with [the others](#req-prove-absence).
 
 - **gone:** declared in the version in use, and proven absent from the other one. These uses break.
 - **changed:** its declaration differs, comments and function bodies aside: the signature of a function, the fields of a struct, the methods of an interface, the type or value of the rest. The report shows both and says that uses *may* break; it MUST NOT claim that they do. It says so when only unexported fields differ.
@@ -44,7 +44,16 @@ A name that is both changed and deprecated is under changed, with the deprecatio
 
 #### REQ: prove-absence
 
-A missing name is **gone** only if every Go file of its package in the other version was read completely: no size limit, skipped folder such as `build/`, or parse error in between. A method that is declared on another name for a type (`type hidden = T`, `func (hidden) M()`) belongs to the type. If the type embeds others, or is another name for one, a missing method is gone only if every type on the way, at any depth, is declared in the library itself or in Go's standard library, those packages were read completely, and none has it. A type of any other module on the way makes the method unchecked, with that type as the reason: which version of that module applies after the upgrade is not certain. So does a type declared through another one, as in `type T other.T`. If the type itself is gone, so are its methods. A package that is missing altogether is never gone, because a module of its own may provide it now. Everything else that is missing is *unchecked*, with the reason.
+A missing name of a package is **gone** only if every Go file of its package in the other version was read completely, with no size limit, skipped folder such as `build/`, or parse error in between, and none declares it, whatever its build constraints.
+
+A missing method is **gone** only if all of this holds, too:
+
+- The other version declares its type under the same name, in the same package and in exactly one place.
+- That is a defined type which is written out there: not another name for one (`type T = other.T`), not made from another one (`type T other.T`), without embedded types, and in a file without build constraints.
+- No method of that name is declared there on a receiver that is not plainly another defined type, as in `type hidden = T`, `func (hidden) M()`.
+- My code writes down the type of the value: as a parameter, a result, a field, a variable, a literal, a type assertion or the result of a function of its own. The result of a library's function can have another type after the upgrade.
+
+Everything else that is missing is *unchecked*, with the reason, and so are the methods and fields that a type gets from an embedded one: nothing is followed to find out. If a type is gone, its methods are unchecked, because the values may have another type now. A package that is missing altogether is never gone, because a module of its own may provide it now.
 
 A declaration counts only where a normal build uses its file. One that is left in files which need a build tag, such as `ignore`, or that no longer exists on a platform for which my code is built, is unchecked, with that reason.
 
@@ -58,7 +67,7 @@ It cannot know about changed behaviour, uses through reflection or generated fil
 
 #### REQ: resolve-types
 
-Which method or field a use means MUST be resolved with Go's type checker over the sources on this machine: the consumer, the library in the version in use, the other modules in the versions that `go.mod` selects, and Go itself. So a method called on a value whose type another file declares counts as a use of that type, and one that a library type gets from an embedded type counts for the library type. In the other version, the name MUST come from the same declaring type, or it is unchecked. Errors in the sources MUST NOT stop it.
+Which method or field a use means MUST be resolved with Go's type checker over the sources on this machine: the consumer, the library in the version in use, the other modules in the versions that `go.mod` selects, and Go itself. So a method called on a value whose type another file declares counts as a use of that type, and one that a library type gets from an embedded type counts for the library type, as unchecked. Errors in the sources MUST NOT stop it.
 
 What stays without a type is unchecked, never dropped, if the library declares a method or field of that name in a package that the module uses. Test data and other files that the go command ignores do not count.
 
@@ -112,7 +121,7 @@ Without resolved types, the index left the receiver open in 13% of the uses of o
 - Before Go 1.17, `go.mod` does not list all dependencies. Their versions then follow from the `go.mod` files in the module cache, as for the go command.
 - Go's parser and type checker cannot be stopped from outside, and a tiny file can make them take all memory or overflow the stack. So a second process of the same program reads the sources: at most 32 MiB a file and 64 MiB a package. The first one ends it after a minute. The second one ends itself when Go's runtime holds more than 3 GiB, which it checks every 5 ms, or when a stack grows beyond an eighth of that. It also ends when its input closes, and so with the first one. All of this is the same on Linux, macOS and Windows, because macOS cannot limit the memory of a process from outside. It is not a limit of the kernel: a single large allocation can go over it for a few milliseconds.
 - If the second process fails, nothing is compared, not even names that a simple look at the declarations would settle: that would need the same parser.
-- A field or method that a library type gets from another module is unchecked even if nothing changed. For `k8s.io/api` that is one reason for all uses of `ObjectMeta`.
+- Following embedded types and other names to prove absence was tried three times, and each time a method was called gone that compiles after the upgrade: through another module, a newer Go, or a name that depends on the platform. So nothing is followed. The price is that promoted methods and fields are unchecked even if nothing changed, such as those of `ObjectMeta` in `k8s.io/api`.
 - Go only at first, as `across-repos`.
 
 **Considered:** checking the consumer against the new version, to decide which changed calls break. That is what the compiler does, after the upgrade.
@@ -125,17 +134,17 @@ Checked on 2026-12-25 with Go's type checker on the upgraded consumer, tests inc
 |---|---|---|---|---|---|---|
 | glow v1.5.1 | glamour v0.6.0 to v1.0.0 | 1 | 0 | 0 | 0 | 1 |
 | lazydocker v0.23.1 | docker v20.10.27 (a commit after it) to v28.5.2 | 10 | 0 | 23 | 102 | 23 |
-| git-chglog v0.15.4 | urfave/cli v2.24.3 to v3.6.0 | 9 | 0 | 7 | 16 | 10 |
-| a small program | cue v0.3.2 to v0.4.0 | 0 | 0 | 2 | 0 | 0 |
-| conftest v0.25.0 | OPA v0.28.0 to v0.44.0 | 0 | 0 | 5 | 0 | 0 |
-| umoci v0.4.7 | urfave/cli v1.22.4 to v2.25.7 | 5 | 0 | 6 | 19 | 53 |
-| glow v1.4.0 | bubbles v0.7.6 to v0.18.0 | 3 | 0 | 11 | 11 | 23 |
-| caddy v2.3.0 | certmagic v0.12.1 (a commit after it) to v0.17.0 | 8 | 0 | 11 | 17 | 26 |
-| k9s v0.24.0 | tview v0.4.7 to v0.8.5 (a fork) | 1 | 0 | 65 | 22 | 225 |
+| git-chglog v0.15.4 | urfave/cli v2.24.3 to v3.6.0 | 4 | 0 | 7 | 24 | 10 |
+| a small program | cue v0.3.2 to v0.4.0 | 0 | 0 | 2 | 5 | 0 |
+| conftest v0.25.0 | OPA v0.28.0 to v0.44.0 | 0 | 0 | 5 | 2 | 0 |
+| umoci v0.4.7 | urfave/cli v1.22.4 to v2.25.7 | 0 | 0 | 6 | 24 | 53 |
+| glow v1.4.0 | bubbles v0.7.6 to v0.18.0 | 3 | 0 | 11 | 12 | 23 |
+| caddy v2.3.0 | certmagic v0.12.1 (a commit after it) to v0.17.0 | 3 | 0 | 10 | 25 | 26 |
+| k9s v0.24.0 | tview v0.4.7 to v0.8.5 (a fork) | 0 | 0 | 41 | 145 | 225 |
 | scany v1.2.1 | pgx v4.10.1 to v5.5.0 | 1 | 0 | 6 | 0 | 9 |
-| viper v1.8.1 | go-toml v1.9.3 to v2.0.6 | 4 | 0 | 0 | 0 | 2 |
+| viper v1.8.1 | go-toml v1.9.3 to v2.0.6 | 2 | 0 | 0 | 2 | 2 |
 
-The names that docker and urfave/cli moved to another type, leaving the old name for it, are unchecked. A method of tview that several types of k9s get by embedding counts once for each of tview's types that they name.
+Of the 145 unchecked uses in k9s, 122 are of methods that a type of tview gets from another one. In the upgrades of urfave/cli, certmagic and go-toml, methods of types that are gone, or that embed others now, are unchecked.
 
 Every function, type, method or field that the compiler does not find after an upgrade is in the report: gone, changed or unchecked. The lines with errors that the report does not name have these causes:
 
@@ -191,7 +200,7 @@ Every function, type, method or field that the compiler does not find after an u
 
 **Given** a consumer that uses fields of a type that did not change, one of which is promoted, and fields of one that changed
 **When** I run the report
-**Then** the first have no change found, and of the second only those that differ are unchecked, by name. A method that a changed type promoted, and that nothing it embeds has any more, is gone.
+**Then** the first have no change found, except the promoted one, which is unchecked, and of the second only those that differ are unchecked, by name.
 
 ### AC: moved-type (verifies REQ:resolve-types)
 
@@ -215,7 +224,13 @@ Every function, type, method or field that the compiler does not find after an u
 
 **Given** a next version that declares a method on another name for its type, and one that changes only the constraint of a type parameter
 **When** I run the report
-**Then** the method is not gone, and the function is changed, with both constraints.
+**Then** the method is unchecked, not gone, and the function is changed, with both constraints.
+
+### AC: still-compiles (verifies REQ:prove-absence)
+
+**Given** next versions after which a call of a missing method still compiles: the type embeds one of Go's own, which has the method in a newer Go; the method is declared on a name that stands for another type on each platform; the type was another name for one of a second package, or is renamed; a function of the library returns another type now, while the old one stays; or my own type gets the method from another type that it embeds
+**When** I run the report
+**Then** no such method is gone; each is unchecked, or has no change found under the type that declares it. If my code writes down the type of the value, and the type stays without the method, it is gone.
 
 ### AC: renamed-package (verifies REQ:four-groups)
 

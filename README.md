@@ -262,7 +262,9 @@ This does not prove that the upgrade works. To prove it: go get example.com/lib@
 Methods and fields are resolved with Go's type checker, from the sources in Go's
 module cache. If a module is missing there, the answer names the command that
 fetches it, and what could not be resolved is counted as unchecked. `--limit 0`
-lists every unchecked name.
+lists every unchecked name. A method is only called gone if its type is still
+there, plainly without it, and your code writes down the type of the value; the
+methods and fields that a type gets by embedding are always unchecked.
 
 It works for a repository that does not build, and changes nothing. Both versions
 are read from Go's module cache, or else from a clone found as above; nothing is
