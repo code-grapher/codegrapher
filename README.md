@@ -270,6 +270,9 @@ corrupt-index errors say. A database that holds coverage is written with fsync.
   (exit code 3), and warns when `.codegraph/` is not Git-ignored or is tracked.
   `init` and `sync` repair the ignore entries (`.codegraph/.gitignore`,
   `.git/info/exclude`; a tracked `.gitignore` is never edited).
+- With Git's `core.trustctime=false` or similar settings, `sync` can miss an edit
+  that keeps the file's size and restores its modification time (as `cp -p`
+  does); `codegrapher index` finds it.
 
 ### Git worktrees: seeded from the canonical clone
 
