@@ -398,7 +398,8 @@ func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 // The module that holds a file decides which of its references are external, so
 // a go.mod changes the records of files that no edit touched. An index of one
 // module has no other reason to requeue them.
-func TestSyncUpdatesExternalReferencesOfUntouchedFiles(t *testing.T) {
+// Both ways to update an index must notice what an edit changes elsewhere.
+func TestUpdateRefreshesExternalReferencesOfUntouchedFiles(t *testing.T) {
 	files := goSyncTree{
 		"go.mod":    "module example.com/one\n\ngo 1.26\n",
 		"use/u.go":  "package use\n\nimport (\n\t\"example.com/one/lib\"\n\t\"example.net/ext\"\n)\n\nfunc Use(p ext.Pool) { lib.Do(); p.Take() }\n",
@@ -410,23 +411,32 @@ func TestSyncUpdatesExternalReferencesOfUntouchedFiles(t *testing.T) {
 		"go.mod removed":     {"go.mod", ""},
 		"import file edited": {"lib/li.go", "package lib\n\nfunc Do() {}\n\nfunc More() {}\n"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			dir, freshDir := t.TempDir(), t.TempDir()
-			files.write(t, dir)
-			idx := mustInit(t, dir)
-			defer func() { _ = idx.Close() }()
-			writeGoSyncFile(t, dir, edit.file, edit.content)
-			mustSync(t, idx)
+		for verb, update := range map[string]func(*testing.T, *Indexer){
+			"sync": func(t *testing.T, idx *Indexer) { mustSync(t, idx) },
+			"index": func(t *testing.T, idx *Indexer) {
+				if res := idx.IndexAll(Options{}); !res.Success {
+					t.Fatalf("IndexAll = %+v", res)
+				}
+			},
+		} {
+			t.Run(name+"/"+verb, func(t *testing.T) {
+				dir, freshDir := t.TempDir(), t.TempDir()
+				files.write(t, dir)
+				idx := mustInit(t, dir)
+				defer func() { _ = idx.Close() }()
+				writeGoSyncFile(t, dir, edit.file, edit.content)
+				update(t, idx)
 
-			files.write(t, freshDir)
-			writeGoSyncFile(t, freshDir, edit.file, edit.content)
-			fresh := mustInit(t, freshDir)
-			defer func() { _ = fresh.Close() }()
-			got, want := allExternalRefs(t, idx), allExternalRefs(t, fresh)
-			if len(want) == 0 || !slices.Equal(got, want) {
-				t.Errorf("records differ from those of a fresh index (%d):\n%s", len(want), diffLines(got, want))
-			}
-		})
+				files.write(t, freshDir)
+				writeGoSyncFile(t, freshDir, edit.file, edit.content)
+				fresh := mustInit(t, freshDir)
+				defer func() { _ = fresh.Close() }()
+				got, want := allExternalRefs(t, idx), allExternalRefs(t, fresh)
+				if len(want) == 0 || !slices.Equal(got, want) {
+					t.Errorf("records differ from those of a fresh index (%d):\n%s", len(want), diffLines(got, want))
+				}
+			})
+		}
 	}
 }
 
@@ -536,12 +546,12 @@ func diffLines(got, want []string) string {
 	var b strings.Builder
 	for _, l := range got {
 		if !slices.Contains(want, l) {
-			b.WriteString("  only after sync:  " + l + "\n")
+			b.WriteString("  only after update:  " + l + "\n")
 		}
 	}
 	for _, l := range want {
 		if !slices.Contains(got, l) {
-			b.WriteString("  only when fresh:  " + l + "\n")
+			b.WriteString("  only when fresh:    " + l + "\n")
 		}
 	}
 	return b.String()
