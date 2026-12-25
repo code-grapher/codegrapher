@@ -56,7 +56,7 @@ func requirement(l link) Requirement {
 		commit, _ = module.PseudoVersionRev(r.Version)
 	} else {
 		tag := strings.TrimSuffix(r.Version, "+incompatible")
-		commit = gitLine(used.repo.Root, "rev-parse", "--verify", "--quiet", "refs/tags/"+path.Join(used.dir, tag)+"^{commit}")
+		commit = gitLine(used.repo.Root, "rev-parse", "--verify", "--quiet", "refs/tags/"+path.Join(tagFolder(used), tag)+"^{commit}")
 	}
 	if commit != "" {
 		r.Match = MatchDifferent
@@ -65,6 +65,15 @@ func requirement(l link) Requirement {
 		}
 	}
 	return r
+}
+
+// tagFolder is the folder that prefixes the version tags of m. One for the major
+// version (v2/, sub/v2/) is not part of it.
+func tagFolder(m *mod) string {
+	if major := majorVersion.FindString("/" + m.dir); major != "" && strings.HasSuffix(m.path, major) {
+		return strings.TrimPrefix(strings.TrimSuffix("/"+m.dir, major), "/")
+	}
+	return m.dir
 }
 
 // gitLine runs a Git query that neither writes to the repository nor runs

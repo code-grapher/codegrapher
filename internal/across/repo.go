@@ -55,6 +55,9 @@ func (r *Repo) open() bool {
 		return r.failure == nil
 	}
 	quoted := shellQuote(r.Root)
+	if fi, err := os.Lstat(indexer.GetCodeGraphDir(r.Root)); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return r.fail("its index is a link, which is not followed", "replace the link "+shellQuote(indexer.GetCodeGraphDir(r.Root))+" by the folder it leads to")
+	}
 	if !r.indexed {
 		return r.fail("it has no index", "codegrapher init "+quoted)
 	}

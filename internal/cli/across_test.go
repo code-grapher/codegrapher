@@ -549,6 +549,32 @@ var shared *core.Client
 	}
 }
 
+func TestAcrossReposVersionTagOfASubdirectory(t *testing.T) {
+	for _, tt := range []struct{ dir, module, tag string }{
+		{"v2", "example.com/acme/multi/v2", "v2.1.0"},
+		{"sub/v2", "example.com/acme/multi/sub/v2", "sub/v2.1.0"},
+		{"sub", "example.com/acme/multi/sub/v2", "sub/v2.1.0"},
+	} {
+		dir, module := tt.dir, tt.module
+		t.Run(dir, func(t *testing.T) {
+			root := t.TempDir()
+			multi := repo(t, filepath.Join(root, "multi"), map[string]string{
+				dir + "/go.mod": "module " + module + "\n\ngo 1.24\n",
+				dir + "/m.go":   "package multi\n\nfunc Greet() {}\n",
+			})
+			gitRun(t, multi, "tag", tt.tag)
+			app := repo(t, filepath.Join(root, "app"), map[string]string{
+				"go.mod": "module example.com/acme/app\n\ngo 1.24\n\nrequire " + module + " v2.1.0\n",
+				"a.go":   "package app\n\nimport multi \"" + module + "\"\n\nfunc Run() { multi.Greet() }\n",
+			})
+			r := runAcross(t, "callees", "Run", "-p", app)
+			if len(r.Repositories) != 2 || len(r.Repositories[1].Requires) != 1 || r.Repositories[1].Requires[0].Match != across.MatchSame {
+				t.Errorf("repositories %+v, want multi at the required version", r.Repositories)
+			}
+		})
+	}
+}
+
 func TestAcrossReposFindsClones(t *testing.T) {
 	t.Run("AC two-clones", func(t *testing.T) {
 		dir, far := t.TempDir(), t.TempDir()
@@ -748,6 +774,16 @@ func TestAcrossReposDistrustsNeighbors(t *testing.T) {
 	app := appRepo(t, filepath.Join(dir, "app"))
 	rawExec(t, goDB(t, app), `UPDATE nodes SET file_path = '../core/core.go' WHERE name = 'Run'`)
 	wantRefs(t, runAcross(t, "callers", "Greet", "-p", core).Callers)
+
+	// An index behind a link is refused, and the answer says so.
+	moved := filepath.Join(t.TempDir(), "index")
+	if err := os.Rename(filepath.Join(app, ".codegraph"), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, filepath.Join(app, ".codegraph")); err != nil {
+		t.Skip(err)
+	}
+	contains(t, mustRun(t, "callers", "Greet", "-p", core, "--across-repos"), "Skipped "+app+": its index is a link")
 
 	link := filepath.Join(dir, "link")
 	if err := os.MkdirAll(filepath.Join(link, ".codegraph"), 0o755); err != nil {
