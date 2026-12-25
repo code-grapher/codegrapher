@@ -25,6 +25,7 @@ type Set struct {
 	byFolder  map[string]*mod   // folder → the module whose go.mod it holds
 	missing   map[Skipped]bool  // folders that a go.mod names, but no clone holds
 
+	packages map[folder]bool // see holds
 	links    map[link]bool
 	results  map[*Repo]int
 	unlinked map[unlinkedCall]bool
@@ -37,6 +38,12 @@ type Set struct {
 type link struct {
 	user, used *mod
 	as         string
+}
+
+// folder is one below a module's own.
+type folder struct {
+	mod *mod
+	dir string
 }
 
 // unlinkedCall is a method call that may be a result, but whose receiver type
@@ -68,7 +75,7 @@ func Open(idx *indexer.Indexer, stores []*store.Store) (*Set, error) {
 		here: here, neighbors: findNeighbors(here.Root),
 		owners: map[string]*mod{}, others: map[string][]*mod{}, relevant: map[*mod]bool{},
 		byFolder: map[string]*mod{}, missing: map[Skipped]bool{},
-		links: map[link]bool{}, results: map[*Repo]int{}, unlinked: map[unlinkedCall]bool{},
+		packages: map[folder]bool{}, links: map[link]bool{}, results: map[*Repo]int{}, unlinked: map[unlinkedCall]bool{},
 	}
 	for _, m := range here.bounds {
 		if m != nil {
@@ -152,11 +159,36 @@ func (s *Set) Here() *Repo { return s.here }
 // which the module it leads to knows the package.
 func (s *Set) importOf(importPath string, from *mod) (l link, pkg string, ok bool) {
 	importer := gomod.Importer[*mod]{Module: from, Path: from.path, Replaces: from.replaces}
-	owners, as := importer.Owners(importPath, s.owner, func(r gomod.Replace) []*mod { return s.replacement(from, r) })
+	find := func(p string) ([]*mod, string) {
+		return importer.Owners(p, s.owner, func(r gomod.Replace) []*mod { return s.replacement(from, r) })
+	}
+	// The module that go.mod requires goes first if it has the package. If not,
+	// go.mod may lack a requirement, for example because of a go.work.
+	var owners []*mod
+	held := from.file.Holder(importPath)
+	as := held
+	if held != "" {
+		owners, as = find(held)
+	}
+	if len(owners) == 0 || as != held || !s.holds(owners[0], strings.TrimPrefix(importPath[len(held):], "/")) {
+		owners, as = find(importPath)
+	}
 	if len(owners) == 0 {
 		return link{}, "", false
 	}
 	return link{from, owners[0], as}, path.Join(owners[0].path, strings.TrimPrefix(importPath, as)), true
+}
+
+// holds reports whether the clone of m has a package in dir, a slash path below
+// the module's folder.
+func (s *Set) holds(m *mod, dir string) bool {
+	at := folder{m, dir}
+	has, ok := s.packages[at]
+	if !ok {
+		has = hasPackage(filepath.Join(m.repo.Root, filepath.FromSlash(m.dir)), dir)
+		s.packages[at] = has
+	}
+	return has
 }
 
 // owner returns the module used for a module path, if a clone holds it.

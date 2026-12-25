@@ -10,6 +10,7 @@ package across
 import (
 	"cmp"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -267,6 +268,31 @@ func readModule(r *Repo, dir string) *mod {
 		return nil
 	}
 	return &mod{repo: r, dir: dir, path: f.Module, file: f, replaces: f.ActiveReplaces()}
+}
+
+// hasPackage reports whether the module at root has Go files in dir, a slash
+// path below it, that belong to it and not to a module nested there.
+func hasPackage(root, dir string) bool {
+	if dir = path.Clean(dir); !filepath.IsLocal(filepath.FromSlash(dir)) {
+		return false
+	}
+	in, err := os.OpenRoot(root)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = in.Close() }()
+	for at := dir; at != "."; at = path.Dir(at) {
+		if fi, err := in.Lstat(filepath.FromSlash(at)); err != nil || !fi.IsDir() {
+			return false
+		}
+		if _, err := in.Lstat(filepath.FromSlash(path.Join(at, "go.mod"))); err == nil {
+			return false
+		}
+	}
+	entries, err := fs.ReadDir(in.FS(), dir)
+	return err == nil && slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+		return e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go")
+	})
 }
 
 // maxTextFile bounds what is read from another repository's text files.

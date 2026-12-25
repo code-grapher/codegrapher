@@ -78,7 +78,7 @@ func membersAgreeWithGo(t *testing.T, root string) {
 	want := goMembers(t, root, m)
 	total := 0
 	for _, require := range mod.Requires {
-		if !slices.ContainsFunc(slices.Collect(maps.Keys(want)), func(use string) bool { return m.Holder(use[strings.Index(use, " ")+1:]) == require.Path }) {
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(want)), func(use string) bool { return m.File.Holder(use[strings.Index(use, " ")+1:]) == require.Path }) {
 			continue
 		}
 		f := newFinder(root)
@@ -101,7 +101,7 @@ func membersAgreeWithGo(t *testing.T, root string) {
 		}
 		for use := range want {
 			member := use[strings.Index(use, " ")+1:]
-			if m.Holder(member) != require.Path {
+			if m.File.Holder(member) != require.Path {
 				continue
 			}
 			total++
@@ -146,10 +146,10 @@ func goMembers(t *testing.T, root string, m across.Module) map[string]bool {
 				}
 				seen := map[string]bool{"": true, m.Path: true}
 				for _, t := range way {
-					if t.Pkg() == nil || golib.IsStandard(t.Pkg().Path()) || seen[m.Holder(t.Pkg().Path())] {
+					if t.Pkg() == nil || golib.IsStandard(t.Pkg().Path()) || seen[m.File.Holder(t.Pkg().Path())] {
 						continue
 					}
-					seen[m.Holder(t.Pkg().Path())] = true
+					seen[m.File.Holder(t.Pkg().Path())] = true
 					out[fmt.Sprintf("%s:%d %s.%s.%s", filepath.ToSlash(rel), at.Line, t.Pkg().Path(), t.Name(), name)] = true
 				}
 			}

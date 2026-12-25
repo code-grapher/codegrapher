@@ -3,6 +3,7 @@ package gomod
 import (
 	"path"
 	"path/filepath"
+	"strings"
 )
 
 // ActiveReplaces returns the replace directives of f that change what its own
@@ -42,6 +43,24 @@ func (f *File) replacesInForce() map[string]Replace {
 		}
 	}
 	return out
+}
+
+// Holder returns the longest module path, of f itself and those that it requires,
+// that can hold the package pkg, or "". One that is only replaced does not
+// count: Go ignores the directive until something requires the module, and takes
+// the package from the module above.
+func (f *File) Holder(pkg string) string {
+	best := ""
+	consider := func(p string) {
+		if len(p) > len(best) && (pkg == p || strings.HasPrefix(pkg, p+"/")) {
+			best = p
+		}
+	}
+	consider(f.Module)
+	for _, r := range f.Requires {
+		consider(r.Path)
+	}
+	return best
 }
 
 // Folder returns the folder that r names in the go.mod of the folder modDir, or

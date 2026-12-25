@@ -164,7 +164,7 @@ func (r *memberFinder) find(importPath string) (*golib.Version, string) {
 		rest, ok := strings.CutPrefix(importPath, modulePath)
 		return strings.TrimPrefix(rest, "/"), ok && (rest == "" || rest[0] == '/')
 	}
-	held := r.m.Holder(importPath)
+	held := r.m.File.Holder(importPath)
 	consider := func(modulePath string) {
 		if _, ok := under(modulePath); ok && len(modulePath) > len(held) {
 			held = modulePath
@@ -381,7 +381,7 @@ func (r *memberFinder) literal(d *declaration, lit *ast.CompositeLit, info *type
 }
 
 func (r *memberFinder) inLibrary(t *types.TypeName) bool {
-	return t.Pkg() != nil && !golib.IsStandard(t.Pkg().Path()) && r.m.Holder(t.Pkg().Path()) == r.as
+	return t.Pkg() != nil && !golib.IsStandard(t.Pkg().Path()) && r.m.File.Holder(t.Pkg().Path()) == r.as
 }
 
 // selection records what s denotes if the library declares it. It returns
@@ -408,7 +408,7 @@ func (r *memberFinder) selection(d *declaration, sel *ast.SelectorExpr, s *types
 	}
 	// The fields of an unnamed struct are part of the declaration that holds it.
 	// Those of a type made from another one are not.
-	return s.Obj().Pkg() == nil || holders[len(holders)-1] == nil || r.m.Holder(s.Obj().Pkg().Path()) != r.as
+	return s.Obj().Pkg() == nil || holders[len(holders)-1] == nil || r.m.File.Holder(s.Obj().Pkg().Path()) != r.as
 }
 
 // states reports whether this module writes down the type of e, in full: not as
@@ -492,7 +492,7 @@ func (r *memberFinder) varStated(v *types.Var) bool {
 }
 
 func (r *memberFinder) isOwn(o types.Object) bool {
-	return o.Pkg() != nil && r.m.Holder(o.Pkg().Path()) == r.m.Path
+	return o.Pkg() != nil && r.m.File.Holder(o.Pkg().Path()) == r.m.Path
 }
 
 // holdersOf returns the types that lead from recv to a member, the one that

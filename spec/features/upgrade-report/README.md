@@ -81,7 +81,7 @@ A library version MUST be read from Go's module cache, or else from a clone that
 
 #### REQ: author-view
 
-`codegrapher usage [<symbol>]`, run in a library, MUST list its exported names, except those in `_test.go` files, with the number of using functions and repositories among the clones found, and the version that each repository requires. For one symbol it lists the using functions. A name without uses MUST be reported as "no use found in N repositories", never as unused. Clones that were skipped, not asked or indexed before their last edit MUST be named, as in `across-repos`.
+`codegrapher usage [<symbol>]`, run in a library, MUST list its exported names, except those in `_test.go` files, with the number of using functions and repositories among the clones found, and the version that each repository requires. A use MUST count for the same module as in the [upgrade report](#req-report-command), also if a module nested below the library is replaced. For one symbol it lists the using functions. A name without uses MUST be reported as "no use found in N repositories", never as unused. Clones that were skipped, not asked or indexed before their last edit MUST be named, as in `across-repos`.
 
 #### REQ: json-output
 
@@ -310,11 +310,11 @@ Every function, type, method or field that the compiler does not find after an u
 **When** I run the report, and the replacement has a method that the published version lacks, or the other way round
 **Then** the method is gone only if the replacement lacks it, the report names the file with the directive and what it read, and the command keeps the directive. Next to the command, the text and the JSON say that it does not test the published version.
 
-### AC: nested-replace (verifies REQ:report-command, REQ:prove-absence)
+### AC: nested-replace (verifies REQ:report-command, REQ:prove-absence, REQ:author-view)
 
 **Given** a package of the library, and a `replace` for a module of the package's path that `go.mod` does not require
 **When** I run the report for a version without that package, and for one where the package lacks a used name
-**Then** the uses are unchecked with the reason in the first, and the name is gone in the second. If `go.mod` requires the nested module, its uses do not count for the library. If only another module of a `go.work` requires it, they are unchecked.
+**Then** the uses are unchecked with the reason in the first, and the name is gone in the second. If `go.mod` requires the nested module, its uses do not count for the library. If only another module of a `go.work` requires it, they are unchecked. Run in the library, `usage` lists the uses, unless `go.mod` requires the nested module.
 
 ### AC: workspace-version (verifies REQ:report-command)
 
