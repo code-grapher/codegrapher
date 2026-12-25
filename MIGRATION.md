@@ -214,6 +214,15 @@ No field was removed or renamed, but programs that read this output can notice:
   `--across-repos` also `repo`, `repositories`, `skipped`, `notAsked`,
   `notAskedTotal` and `unlinkedCallsAtLeast`.
 
+### JSON output from an incomplete index
+
+While an update of the index runs, or after one was interrupted, JSON answers of
+every command, `--across-repos` included, start with a new field `indexWarning`
+(`state`, `message` and, if a command repairs the index, `command`). An answer
+that is an array otherwise (`query`, `files`, `node`) is then an object with
+`indexWarning` and `results`. It concerns only the repository that you ask in:
+the incomplete index of another one is left out and listed in `skipped`.
+
 ### Deliberately reproduced upstream bugs
 
 - **UB-2:** Exported TS/JS declarations lose their doc comments (export wrapper

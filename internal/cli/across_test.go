@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -341,6 +342,104 @@ func TestAcrossReposSkipsIncompleteIndex(t *testing.T) {
 		t.Errorf("skipped %+v after the fix", r.Skipped)
 	}
 	wantRefs(t, r.Callers, "app:app.go:5:Run")
+}
+
+// leaveJournal turns a database into what a process killed in a transaction
+// leaves: a read-only handle cannot undo it.
+func leaveJournal(t *testing.T, db string) {
+	t.Helper()
+	conn, err := sql.Open("sqlite", "file:"+db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.SetMaxOpenConns(1)
+	files := map[string][]byte{}
+	for _, stmt := range []string{
+		"PRAGMA cache_size=1", "BEGIN", "UPDATE nodes SET name = 'Lost'",
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 2000)
+			INSERT INTO project_metadata (key, value, updated_at) SELECT 'k' || i, hex(zeroblob(200)), 0 FROM n`,
+	} {
+		if _, err := conn.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{db, db + "-journal"} {
+		if files[name], err = os.ReadFile(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := conn.Exec("ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range files {
+		if err := os.WriteFile(name, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAcrossReposKilledWriter(t *testing.T) {
+	dir := t.TempDir()
+	core, app := coreRepo(t, filepath.Join(dir, "core")), appRepo(t, filepath.Join(dir, "app"))
+	leaveJournal(t, goDB(t, app))
+	before := filesBelow(t, dir, core)
+	r := runAcross(t, "callers", "Greet", "-p", core)
+	if len(r.Skipped) != 1 || r.Skipped[0].Fix != "codegrapher sync "+app {
+		t.Errorf("skipped %+v, want the advice to sync %s", r.Skipped, app)
+	}
+	if filesBelow(t, dir, core) != before {
+		t.Error("a file of the neighbour changed")
+	}
+}
+
+// An update of a neighbour, or of this repository, can start and end while an
+// answer is being read.
+func TestAcrossReposNoticesUpdateDuringRead(t *testing.T) {
+	dir := t.TempDir()
+	core, app := coreRepo(t, filepath.Join(dir, "core")), appRepo(t, filepath.Join(dir, "app"))
+	idx, err := indexer.OpenReadOnly(core, indexer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close() }()
+	set, err := across.Open(idx, idx.Stores())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer set.Close()
+	targets, err := findNodeMatches(idx.Stores(), "Greet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs := set.Callers(located(set, targets)); len(refs) != 1 {
+		t.Fatalf("callers = %v", refs)
+	}
+	updated := `INSERT INTO project_metadata (key, value, updated_at) VALUES ('update_incomplete', '', 1)
+		ON CONFLICT (key) DO UPDATE SET updated_at = updated_at + 1`
+	rawExec(t, goDB(t, app), updated)
+	if refs := set.Callers(located(set, targets)); len(refs) != 0 {
+		t.Errorf("callers from two states of an index: %v", refs)
+	}
+	if skipped := set.Report(nil, 0).Skipped; len(skipped) != 1 || skipped[0].Path != app || skipped[0].Fix != "ask again" {
+		t.Errorf("skipped %+v, want %s", skipped, app)
+	}
+
+	afterOpenAnswer = func(*indexer.Indexer) { rawExec(t, goDB(t, core), updated) }
+	defer func() { afterOpenAnswer = nil }()
+	var got struct {
+		IndexWarning indexer.ReadWarning
+		acrossJSON
+	}
+	if err := json.Unmarshal([]byte(mustRun(t, "callers", "Greet", "-p", core, "--across-repos", "--json")), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.IndexWarning.State != indexer.ReadChanged {
+		t.Errorf("warning %+v, want %q", got.IndexWarning, indexer.ReadChanged)
+	}
+	wantRefs(t, got.Callers, "app:app.go:5:Run")
 }
 
 func TestAcrossReposNeighborUntouched(t *testing.T) {

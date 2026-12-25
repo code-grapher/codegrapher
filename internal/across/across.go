@@ -61,7 +61,7 @@ type Located struct {
 func Open(idx *indexer.Indexer, stores []*store.Store) (*Set, error) {
 	here := &Repo{Root: idx.Root(), indexed: true, stores: stores}
 	if !here.loadState() {
-		return nil, &Error{*here.failure}
+		return nil, &Error{*here.failure, here.cause}
 	}
 	s := &Set{
 		here: here, neighbors: findNeighbors(here.Root),
@@ -127,9 +127,15 @@ func (s *Set) addFolder(m *mod) {
 }
 
 // Error reports that this repository's own index cannot be used.
-type Error struct{ Skipped }
+type Error struct {
+	Skipped
+	Err error
+}
 
 func (e *Error) Error() string { return e.Reason + ": " + e.Path + "; run " + e.Fix }
+
+// Unwrap returns what failed; it decides the exit code of a command.
+func (e *Error) Unwrap() error { return store.AsCorrupt(e.Err) }
 
 // Close closes the indexes of the neighbours; the caller owns those of here.
 func (s *Set) Close() {
@@ -438,7 +444,7 @@ func (s *Set) settle() {
 // Err reports a failure to read this repository's own index.
 func (s *Set) Err() error {
 	if s.here.failure != nil {
-		return &Error{*s.here.failure}
+		return &Error{*s.here.failure, s.here.cause}
 	}
 	return nil
 }

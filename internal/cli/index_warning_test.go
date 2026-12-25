@@ -148,7 +148,20 @@ func TestEveryCommandWarnsAboutIncompleteIndex(t *testing.T) {
 			t.Cleanup(func() { afterOpenAnswer = nil })
 		}},
 	}
+	// Reading other repositories too must not hide the state of this one.
+	readers := maps.Clone(indexReaders)
 	for name, reader := range indexReaders {
+		if cmd, _, err := NewRootCmd().Find(strings.Fields(name)); err != nil {
+			t.Fatal(err)
+		} else if cmd.Flags().Lookup(acrossReposFlag) != nil {
+			reader.args = append(slices.Clone(reader.args), "--"+acrossReposFlag)
+			readers[name+" --"+acrossReposFlag] = reader
+		}
+	}
+	if len(readers) != len(indexReaders)+4 {
+		t.Errorf("%d commands accept --%s, want 4", len(readers)-len(indexReaders), acrossReposFlag)
+	}
+	for name, reader := range readers {
 		for _, st := range states {
 			if reader.refuses && st.name == "after open" {
 				continue
@@ -160,7 +173,7 @@ func TestEveryCommandWarnsAboutIncompleteIndex(t *testing.T) {
 				t.Run(name+"/"+st.name+"/"+format, func(t *testing.T) {
 					root := fixture(t)
 					st.setup(t, root)
-					args := strings.Fields(name)
+					args := strings.Fields(strings.TrimSuffix(name, " --"+acrossReposFlag))
 					for _, arg := range reader.args {
 						args = append(args, strings.ReplaceAll(arg, "ROOT", root))
 					}

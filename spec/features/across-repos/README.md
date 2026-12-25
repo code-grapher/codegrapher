@@ -41,7 +41,7 @@ Repositories MUST be linked by the module path in `go.mod`, not by folder or sym
 
 #### REQ: read-only-neighbor
 
-CodeGrapher MUST open another repository's index read-only. It MUST NOT build, sync, upgrade or lock it, or write any file there. An index that is missing, locked, damaged, incomplete after an interrupted update or of another format version MUST be skipped, and the answer MUST name it and the command that fixes it. The rest of the answer MUST still be given.
+CodeGrapher MUST open another repository's index read-only. It MUST NOT build, sync, upgrade or lock it, or write any file there. An index that is missing, locked, damaged, incomplete after an interrupted update, updated during the read or of another format version MUST be skipped, and the answer MUST name it and what fixes it. The rest of the answer MUST still be given. When the index of this repository is incomplete, the answer MUST carry the [same warning](../cross-module-go-references/README.md#req-incomplete-index-is-announced) as without other repositories.
 
 #### REQ: state-the-version
 

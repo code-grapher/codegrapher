@@ -30,6 +30,7 @@ type Repo struct {
 	// Set once the index is open.
 	opened  bool
 	failure *Skipped
+	cause   error // of the failure, if an error led to it
 	stores  []*store.Store
 	check   *indexer.ReadCheck // of a neighbour
 	bounds  map[string]*mod    // folder of each tracked go.mod
@@ -137,6 +138,7 @@ func (r *Repo) busy() bool {
 func (r *Repo) Fail(err error) { r.failWith(err) }
 
 func (r *Repo) failWith(err error) bool {
+	r.cause = err
 	quoted := shellQuote(r.Root)
 	switch {
 	case errors.Is(err, store.ErrNeedsUpgrade):

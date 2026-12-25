@@ -229,7 +229,8 @@ Package-qualified names are followed, and methods when the calling file states
 the receiver type. Other method calls are not guessed. The answer says "at least
 N method calls" for them, because a type declared in another file cannot be
 traced. JSON adds `repo` to results, and `repositories`, `skipped`, `notAsked`,
-`notAskedTotal` and `unlinkedCallsAtLeast`.
+`notAskedTotal` and `unlinkedCallsAtLeast`. An incomplete index of another
+repository is `skipped`; one of this repository gives an `indexWarning` (below).
 
 ### Read-only reads, `--refresh`, and index upgrades
 
