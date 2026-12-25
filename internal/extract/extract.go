@@ -33,6 +33,7 @@ type extractor struct {
 	nodes          []model.Node
 	edges          []model.Edge
 	unresolvedRefs []model.UnresolvedReference
+	externalRefs   []model.ExternalReference
 	nodeStack      []string // node IDs for qualified-name building
 	errors         []model.ExtractionError
 
@@ -580,6 +581,7 @@ func ExtractFile(path string, content []byte, lang model.Language) (model.Extrac
 		Nodes:                e.nodes,
 		Edges:                e.edges,
 		UnresolvedReferences: e.unresolvedRefs,
+		ExternalReferences:   e.externalRefs,
 		Errors:               e.errors,
 		DurationMs:           time.Since(start).Milliseconds(),
 	}, nil

@@ -107,3 +107,22 @@ func scanFiles(rows *sql.Rows) ([]model.FileRecord, error) {
 	}
 	return out, rows.Err()
 }
+
+// FilePathsNamed returns the tracked files with the given base name, in any
+// directory.
+func (s *Store) FilePathsNamed(base string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT path FROM files WHERE path = ? OR substr(path, -length(?)) = ? ORDER BY path`, base, "/"+base, "/"+base)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

@@ -23,7 +23,7 @@ An agent that cannot see the other repositories either misses callers or falls b
 
 #### REQ: opt-in-flag
 
-`callers`, `callees`, `impact` and `path` MUST accept `--across-repos`. Without it, results and speed MUST NOT change. When the flag is absent and the symbol is exported from a Go module, text output MUST end with one line that names the flag.
+`callers`, `callees`, `impact` and `path` MUST accept `--across-repos`. Without it, results and speed MUST NOT change. When the flag is absent and another module can import the symbol (it is exported, and its package is neither `main` nor `internal`), text output MUST end with one line that names the flag.
 
 #### REQ: find-clones
 
@@ -33,7 +33,7 @@ CodeGrapher MUST find other clones without a network call and without searching 
 2. folders beside this repository;
 3. the `<host>/<owner>/<repo>` layout, when this repository is in one.
 
-A folder counts only if it has a CodeGrapher index. A linked worktree MUST look beside its canonical clone as well. Two clones of one module MUST NOT both be used: the nearest one wins, and the answer names it.
+A folder counts only if it holds a `go.mod`, at its root or up to two folders below. A clone with a CodeGrapher index goes before one without; one without is only named, as [skipped](#req-read-only-neighbor), when it could hold a part of the answer. A linked worktree MUST look beside its canonical clone as well. Two clones of one module MUST NOT both be used: the nearest one wins, and the answer names it. Within one folder, a clone named after its module goes before other copies, and a clone before its linked worktrees.
 
 #### REQ: match-by-module
 
@@ -45,21 +45,21 @@ CodeGrapher MUST open another repository's index read-only. It MUST NOT build, s
 
 #### REQ: state-the-version
 
-`go.mod` may require a different version than the clone has. For each repository used, the answer MUST give the commit that was indexed and say whether it is the required version, a different one or unknown. It MUST also say when that index is older than the files.
+`go.mod` may require a different version than the clone has. For each repository used, the answer MUST give the commit that was indexed and say whether it is the required version, a different one or unknown, such as when the clone lacks the tag. It MUST also say when that index is older than the files.
 
 #### REQ: only-proven-links
 
-A link between repositories MUST come from an import path and a declared name, including methods whose receiver type is declared in the source. It MUST NOT come from matching names alone. A call whose receiver type needs inference across repositories MUST NOT be guessed. The answer MUST count such calls when it can.
+A link between repositories MUST come from an import path and a declared name, including methods whose receiver type is declared in the source. It MUST NOT come from matching names alone. A call whose receiver type needs inference across repositories MUST NOT be guessed. The answer MUST count such calls when it can, and also calls of methods promoted from an embedded type.
 
 #### REQ: bounded-cost
 
-The order, totals and limits of [short answers](../bounded-answers/README.md) MUST apply to the combined result. Results from this repository come first. Only the indexes that can hold an answer are opened.
+The order, totals and limits of [short answers](../bounded-answers/README.md) MUST apply to the combined result. Production code comes before tests, and within each of them results from this repository come first. Only the indexes that can hold an answer are opened.
 
 ## Design notes
 
 These are choices for the implementer to confirm in code, not requirements.
 
-- `callees` needs the target's declaration in the other index. `callers` needs the reverse: each index must record which names it uses from modules outside it. Store the import path, receiver type, name, calling symbol and line when indexing. If this changes the stored format, raise `ExtractionVersion` once.
+- `callees` needs the target's declaration in the other index. `callers` needs the reverse: each index must record which names it uses from modules outside it. Store the import path, receiver type, name, calling symbol and line when indexing. This raised `ExtractionVersion` to 18: version 17 was never released, but an index already stamped 17 would silently lack the records.
 - A repository then answers for itself, and nothing has to be copied or merged between indexes.
 - Go comes first. The stored record should not assume Go, so that other languages can follow.
 

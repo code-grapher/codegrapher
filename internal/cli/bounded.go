@@ -36,12 +36,19 @@ func testsNote(t query.Totals) string {
 }
 
 // writeRefs writes one line per result as `path:line kind name`. Neighbouring
-// results of one directory share a heading, and their paths continue it.
+// results of one directory share a heading, and their paths continue it. A
+// change of repository gets a line of its own; the first results are from this
+// one unless it says otherwise.
 func writeRefs(w io.Writer, refs []SymbolRef) {
+	repo := ""
 	for len(refs) > 0 {
+		if refs[0].Repo != repo {
+			repo = refs[0].Repo
+			_, _ = fmt.Fprintln(w, bold("In "+cmp.Or(repo, "this repository")+":"))
+		}
 		dir := path.Dir(refs[0].FilePath)
 		n := 1
-		for n < len(refs) && path.Dir(refs[n].FilePath) == dir {
+		for n < len(refs) && refs[n].Repo == repo && path.Dir(refs[n].FilePath) == dir {
 			n++
 		}
 		grouped := n > 1 && dir != "."
@@ -59,14 +66,13 @@ func writeRefs(w io.Writer, refs []SymbolRef) {
 	}
 }
 
-// writeVerbAnswer writes the text answer of callers and callees.
-func writeVerbAnswer(w io.Writer, title, symbol string, refs []SymbolRef, t query.Totals) {
+// writeVerbHead writes the totals of callers and callees.
+func writeVerbHead(w io.Writer, title, symbol string, shown int, t query.Totals) {
 	head := fmt.Sprintf("%s of %q: %d", title, symbol, t.Total) + testsNote(t)
 	if t.Truncated {
-		head += fmt.Sprintf("; first %d shown, --limit 0 shows all", len(refs))
+		head += fmt.Sprintf("; first %d shown, --limit 0 shows all", shown)
 	}
 	_, _ = fmt.Fprintln(w, bold(head))
-	writeRefs(w, refs)
 }
 
 // maxImpactPackages is how many packages the impact summary names.
@@ -78,6 +84,9 @@ func writeImpactAnswer(w io.Writer, r *ImpactResult, limit int, all bool) {
 	direct, dt := query.Bound(r.direct, limit)
 	_, _ = fmt.Fprintln(w, bold(fmt.Sprintf("Impact of changing %q: %d affected symbols (itself included)%s, up to %d calls away",
 		r.Symbol, r.Total, testsNote(r.Totals), r.Depth)))
+	if r.Report != nil {
+		writeReport(w, r.Report, r.Note)
+	}
 	writeImpactPackages(w, r.Affected)
 	if all {
 		_, _ = fmt.Fprintf(w, "Direct callers: %d%s\nAffected symbols:\n", dt.Total, testsNote(dt))
@@ -101,6 +110,9 @@ func writeImpactPackages(w io.Writer, affected []SymbolRef) {
 	var dirs []string
 	for _, r := range affected {
 		dir := path.Dir(r.FilePath)
+		if r.Repo != "" {
+			dir = r.Repo + ":" + dir
+		}
 		if count[dir] == 0 {
 			dirs = append(dirs, dir)
 		}

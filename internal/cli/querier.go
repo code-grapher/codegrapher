@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/specscore/codegrapher/internal/across"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/query"
 )
@@ -23,6 +24,9 @@ type CallersResult struct {
 	Callers []SymbolRef `json:"callers"`
 	query.Totals
 	Note string `json:"note,omitempty"`
+	*across.Report
+
+	targets []matchedNode
 }
 
 // CalleesResult is the JSON payload for `codegrapher callees <symbol>`.
@@ -31,6 +35,9 @@ type CalleesResult struct {
 	Callees []SymbolRef `json:"callees"`
 	query.Totals
 	Note string `json:"note,omitempty"`
+	*across.Report
+
+	targets []matchedNode
 }
 
 // ImpactResult is the JSON payload for `codegrapher impact <symbol>`.
@@ -44,8 +51,10 @@ type ImpactResult struct {
 	// Direct counts the affected symbols that depend on the symbol itself.
 	Direct int    `json:"direct"`
 	Note   string `json:"note,omitempty"`
+	*across.Report
 
-	direct []SymbolRef
+	direct  []SymbolRef
+	targets []matchedNode
 }
 
 // FileInfo is one entry in the `files` JSON array.

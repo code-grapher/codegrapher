@@ -156,6 +156,8 @@ func (s *Store) Clear() (err error) {
 	}
 	for _, stmt := range []string{
 		`DELETE FROM unresolved_refs`,
+		`DELETE FROM external_refs`,
+		`DELETE FROM external_symbols`,
 		`DELETE FROM edges`,
 		`DELETE FROM nodes`,
 		`DELETE FROM files`,

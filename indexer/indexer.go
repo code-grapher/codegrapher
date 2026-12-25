@@ -19,8 +19,9 @@ import (
 const PackageVersion = "0.1.0"
 
 // ExtractionVersion is the index schema and projection freshness version.
-// Version 17 links Go references between the modules of one index.
-const ExtractionVersion = 17
+// Version 17 links Go references between the modules of one index; version 18
+// records references to modules outside it.
+const ExtractionVersion = 18
 
 // Phase identifies a stage of an indexing operation.
 type Phase string

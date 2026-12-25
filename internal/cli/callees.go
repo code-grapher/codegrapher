@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/specscore/codegrapher/indexer"
+	"github.com/specscore/codegrapher/internal/across"
 	"github.com/spf13/cobra"
 )
 
@@ -15,7 +16,7 @@ func newCalleesCmd() *cobra.Command {
 	var pathFlag string
 	var scope string
 
-	var refresh bool
+	var refresh, acrossRepos bool
 
 	cmd := &cobra.Command{
 		Use:   "callees <symbol>",
@@ -45,11 +46,23 @@ func newCalleesCmd() *cobra.Command {
 			}
 			defer func() { _ = idx.Close() }()
 
-			q := NewStoreQuerierWithLimit(limit, idx.StoresFiltered(splitCSV(scope))...)
+			stores := idx.StoresFiltered(splitCSV(scope))
+			fetch := limit
+			if acrossRepos {
+				fetch = 0 // the limit applies to the combined answer
+			}
+			q := NewStoreQuerierWithLimit(fetch, stores...)
 			result, err := q.Callees(symbol)
 			if err != nil {
 				printError(fmt.Sprintf("callees failed: %s", err))
 				os.Exit(1)
+			}
+
+			if acrossRepos {
+				result.Callees, result.Totals, result.Report, result.Note, err = verbAcross(idx.Indexer, stores, symbol, result.targets, result.Callees, limit, (*across.Set).Callees)
+				if err != nil {
+					return err
+				}
 			}
 
 			if wantsJSON(format, jsonOut) {
@@ -58,9 +71,16 @@ func newCalleesCmd() *cobra.Command {
 
 			if len(result.Callees) == 0 {
 				printInfo(fmt.Sprintf("No callees found for %q", symbol))
-				return nil
+			} else {
+				writeVerbHead(cmd.OutOrStdout(), "Callees", symbol, len(result.Callees), result.Totals)
 			}
-			writeVerbAnswer(cmd.OutOrStdout(), "Callees", symbol, result.Callees, result.Totals)
+			if acrossRepos {
+				writeReport(cmd.OutOrStdout(), result.Report, result.Note)
+			}
+			writeRefs(cmd.OutOrStdout(), result.Callees)
+			if !acrossRepos {
+				hintAcross(cmd.OutOrStdout(), idx.Indexer, stores, result.targets)
+			}
 			return nil
 		},
 	}
@@ -70,5 +90,6 @@ func newCalleesCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&pathFlag, "path", "p", "", "Project path")
 	cmd.Flags().StringVar(&scope, "scope", "", "Comma-separated scope keys to query (default: all scopes)")
 	addRefreshFlag(cmd, &refresh)
+	addAcrossReposFlag(cmd, &acrossRepos)
 	return cmd
 }

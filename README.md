@@ -53,7 +53,7 @@ codegrapher node <symbol>    Symbol metadata/source/relations    (--source[=foot
 codegrapher path <from> <to> One bounded static call path        (--max-hops, --max-nodes, --max-edges, --source[=footer|inline], --json)
 codegrapher stacktrace [file] Map runtime frames to symbols       (--max-bytes, --max-frames, --revision, --source[=footer|inline], --json)
 codegrapher files            Indexed file tree                   (--json)
-codegrapher callers <symbol> What calls this symbol              (-l limit, --json)
+codegrapher callers <symbol> What calls this symbol              (-l limit, --across-repos, --json)
 codegrapher callees <symbol> What this symbol calls              (-l limit, --json)
 codegrapher impact <symbol>  Blast-radius analysis               (-l limit, --all, --json)
 codegrapher context <symbol...> Bounded test-writing bundle: source, types touched,
@@ -197,6 +197,30 @@ contacts/dal/
 
 JSON adds `total`, `tests` and `truncated`, and `direct` for `impact`.
 `impact --json` stays complete unless `--limit` is given.
+
+### Answers across cloned repositories
+
+`callers`, `callees`, `impact` and `path` accept `--across-repos` for Go. Each
+clone keeps its own index; CodeGrapher links them by the module paths in
+`go.mod` when you ask, and only reads the others.
+
+```
+$ codegrapher callers Greet --across-repos
+Callers of "Greet": 105; first 20 shown, --limit 0 shows all
+Repositories:
+  15 this repository, indexed at 1a2b3c4d5
+  90 app (/src/app), indexed at 9f8e7d6c5; it requires example.com/core v1.2.0, not the indexed one (1a2b3c4d5)
+Skipped /src/old: its index has another format version; fix: codegrapher sync /src/old
+Not listed: 3 calls that may belong here; their receiver type is not written in the calling file
+```
+
+It looks in the folders listed in `CODEGRAPHER_REPOS` (separated like `PATH`;
+repositories or folders of them), then beside this repository and, in a linked
+worktree, beside its canonical clone, then in a `<host>/<owner>/<repo>` layout.
+The nearest clone of a module wins. Package-qualified names are followed, and
+methods when the calling file states the receiver type; other calls are counted,
+not guessed. JSON adds `repo` to results, and `repositories`, `skipped` and
+`unlinkedCalls`.
 
 ### Read-only reads, `--refresh`, and index upgrades
 

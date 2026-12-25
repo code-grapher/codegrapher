@@ -114,6 +114,8 @@ type BriefSymbol struct {
 	EndColumn     int            `json:"endColumn"`
 	Signature     string         `json:"signature,omitempty"`
 	Metadata      map[string]any `json:"metadata,omitempty"`
+	// Repo names the other repository a symbol lies in, "" for this one.
+	Repo string `json:"repo,omitempty"`
 }
 
 func briefSearchResults(results []model.SearchResult) []BriefSymbol {

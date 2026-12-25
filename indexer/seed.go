@@ -30,6 +30,7 @@ import (
 	"time"
 
 	graphlock "github.com/specscore/codegrapher/lock"
+	"github.com/specscore/codegrapher/store"
 )
 
 // Metadata keys written on a seeded copy.
@@ -357,6 +358,22 @@ func writerHoldsLock(lockPath string) bool {
 		return false // stale by the lock protocol's own rule
 	}
 	return true
+}
+
+// WriterActive reports whether another process is writing the index at root. It
+// only reads the lock file.
+func WriterActive(root string) bool {
+	return writerHoldsLock(filepath.Join(GetCodeGraphDir(root), "codegraph.lock"))
+}
+
+// IndexedRevision returns the commit an index was built at, "" when unknown, and
+// whether the working tree held other changes then.
+func IndexedRevision(s *store.Store) (commit string, dirty bool, err error) {
+	if commit, err = s.GetMetadata(indexedGitHeadKey); err != nil {
+		return "", false, err
+	}
+	state, err := s.GetMetadata(indexedGitDirtyKey)
+	return commit, state == "1", err
 }
 
 // waitForCanonicalWriter polls (stat only) until the canonical lock file is

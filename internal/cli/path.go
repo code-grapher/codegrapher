@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/specscore/codegrapher/indexer"
+	"github.com/specscore/codegrapher/internal/across"
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
@@ -30,12 +32,17 @@ type PathResult struct {
 	Steps            []PathStep    `json:"steps,omitempty"`
 	StartCandidates  []BriefSymbol `json:"startCandidates,omitempty"`
 	TargetCandidates []BriefSymbol `json:"targetCandidates,omitempty"`
+	*across.Report
+
+	ends []matchedNode
 }
 
 const (
 	defaultPathMaxNodes = 1_000
 	defaultPathMaxEdges = 5_000
 )
+
+const pathBoundsHint = "No path was found within the configured hop/node/edge bounds; increase the relevant limit if a wider static search is acceptable."
 
 type pathLimits struct{ maxNodes, maxEdges int }
 
@@ -58,7 +65,7 @@ func newPathCmd() *cobra.Command {
 	var jsonOut bool
 	var format, sourceMode, pathFlag, scope string
 	var maxHops, maxNodes, maxEdges int
-	var refresh bool
+	var refresh, acrossRepos bool
 
 	cmd := &cobra.Command{
 		Use:   "path <start-symbol-or-id> <target-symbol-or-id>",
@@ -85,6 +92,9 @@ func newPathCmd() *cobra.Command {
 			if err := idx.WithConsistentRead(func() error {
 				var readErr error
 				result, readErr = findCallPathWithLimits(idx.Indexer, splitCSV(scope), args[0], args[1], maxHops, pathLimits{maxNodes: maxNodes, maxEdges: maxEdges}, sourceMode != "", fresh)
+				if readErr == nil && acrossRepos && result.Status != "ok" && len(result.StartCandidates) < 2 && len(result.TargetCandidates) < 2 {
+					result, readErr = findCallPathAcross(idx.Indexer, splitCSV(scope), result, sourceMode != "")
+				}
 				return readErr
 			}); err != nil {
 				return err
@@ -99,6 +109,13 @@ func newPathCmd() *cobra.Command {
 				}
 			} else if err := printPathMarkdown(cmd.OutOrStdout(), result, sourceMode == "inline"); err != nil {
 				return err
+			}
+			if !wantsJSON(format, jsonOut) {
+				if acrossRepos && result.Report != nil && sourceMode != "footer" {
+					writeReport(cmd.OutOrStdout(), result.Report, "")
+				} else if !acrossRepos {
+					hintAcross(cmd.OutOrStdout(), idx.Indexer, idx.StoresFiltered(splitCSV(scope)), result.ends)
+				}
 			}
 			if result.Status != "ok" {
 				return errors.New("no unambiguous call path found")
@@ -115,6 +132,7 @@ func newPathCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&pathFlag, "path", "p", "", "Project path")
 	cmd.Flags().StringVar(&scope, "scope", "", "Comma-separated scope keys to query (default: all scopes)")
 	addRefreshFlag(cmd, &refresh)
+	addAcrossReposFlag(cmd, &acrossRepos)
 	return cmd
 }
 
@@ -155,6 +173,7 @@ func findCallPathWithLimits(idx *indexer.Indexer, scopes []string, startQuery, t
 	if err != nil {
 		return result, err
 	}
+	result.ends = append(slices.Clone(starts), targets...)
 	if len(starts) != 1 || len(targets) != 1 {
 		result.Status = "ambiguous"
 		if len(starts) == 0 || len(targets) == 0 {
@@ -229,7 +248,7 @@ func findCallPathWithLimits(idx *indexer.Indexer, scopes []string, startQuery, t
 	if !found {
 		result.Status = "not_found"
 		if result.Truncated {
-			result.Hint = "No path was found within the configured hop/node/edge bounds; increase the relevant limit if a wider static search is acceptable."
+			result.Hint = pathBoundsHint
 		} else {
 			result.Hint = "No directed calls edge connects the selected symbols."
 		}
@@ -313,13 +332,22 @@ func addPathSources(idx *indexer.Indexer, scopes []string, result PathResult, wa
 	return result, nil
 }
 
+// inRepo is the path of a symbol, after the name of the repository it lies in
+// when that is another one.
+func inRepo(s BriefSymbol) string {
+	if s.Repo == "" {
+		return s.FilePath
+	}
+	return s.Repo + ": " + s.FilePath
+}
+
 func printPathMarkdown(w io.Writer, result PathResult, inline bool) error {
 	if result.Status != "ok" {
 		if _, err := fmt.Fprintf(w, "## %s path `%s` → `%s`\n\n%s\n", result.Status, result.Start, result.Target, result.Hint); err != nil {
 			return err
 		}
 		for _, c := range append(result.StartCandidates, result.TargetCandidates...) {
-			if _, err := fmt.Fprintf(w, "- `%s` — `%s` (%s) — %s:%d\n", c.ID, c.QualifiedName, c.Kind, c.FilePath, c.StartLine); err != nil {
+			if _, err := fmt.Fprintf(w, "- `%s` — `%s` (%s) — %s:%d\n", c.ID, c.QualifiedName, c.Kind, inRepo(c), c.StartLine); err != nil {
 				return err
 			}
 		}
@@ -341,7 +369,7 @@ func printPathMarkdown(w io.Writer, result PathResult, inline bool) error {
 			}
 		}
 		s := step.Symbol
-		if _, err := fmt.Fprintf(w, "- `%s` (%s) — %s:%d", s.QualifiedName, s.Kind, s.FilePath, s.StartLine); err != nil {
+		if _, err := fmt.Fprintf(w, "- `%s` (%s) — %s:%d", s.QualifiedName, s.Kind, inRepo(s), s.StartLine); err != nil {
 			return err
 		}
 		if s.Signature != "" {

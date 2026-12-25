@@ -143,6 +143,14 @@ func (q *StoreQuerier) storesForSymbol(symbol string) ([]*store.Store, error) {
 	return q.stores, nil
 }
 
+func matchesIn(s *store.Store, nodes []model.Node) []matchedNode {
+	out := make([]matchedNode, len(nodes))
+	for i, n := range nodes {
+		out[i] = matchedNode{node: n, store: s}
+	}
+	return out
+}
+
 func (q *StoreQuerier) Callers(symbol string) (*CallersResult, error) {
 	out := &CallersResult{Symbol: symbol, Callers: []SymbolRef{}}
 	seen := make(map[SymbolRef]struct{})
@@ -158,6 +166,7 @@ func (q *StoreQuerier) Callers(symbol string) (*CallersResult, error) {
 		if out.Symbol == "" {
 			out.Symbol = r.Symbol
 		}
+		out.targets = append(out.targets, matchesIn(s, r.Targets)...)
 		for _, ref := range r.Callers {
 			if _, dup := seen[ref]; dup {
 				continue
@@ -185,6 +194,7 @@ func (q *StoreQuerier) Callees(symbol string) (*CalleesResult, error) {
 		if out.Symbol == "" {
 			out.Symbol = r.Symbol
 		}
+		out.targets = append(out.targets, matchesIn(s, r.Targets)...)
 		for _, ref := range r.Callees {
 			if _, dup := seen[ref]; dup {
 				continue
@@ -216,6 +226,7 @@ func (q *StoreQuerier) Impact(symbol string, depth int) (*ImpactResult, error) {
 		}
 		out.NodeCount += r.NodeCount
 		out.EdgeCount += r.EdgeCount
+		out.targets = append(out.targets, matchesIn(s, r.Targets)...)
 		for _, ref := range r.Affected {
 			if _, dup := seen[ref]; dup {
 				continue

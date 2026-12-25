@@ -19,8 +19,8 @@ func isTestRef(r SymbolRef) bool {
 	return path.Ext(r.FilePath) != ".md" && IsTestCode(r.FilePath)
 }
 
-// Bound puts production code before tests, orders both by position, and cuts
-// refs to limit (0 keeps all). The order does not depend on how the index was
+// Bound puts production code before tests, orders both by repository and
+// position, and cuts refs to limit (0 keeps all). The order does not depend on how the index was
 // built, so repeated questions get the same answer.
 func Bound(refs []SymbolRef, limit int) ([]SymbolRef, Totals) {
 	t := Totals{Total: len(refs)}
@@ -37,6 +37,7 @@ func Bound(refs []SymbolRef, limit int) ([]SymbolRef, Totals) {
 			return 1
 		}
 		return cmp.Or(
+			strings.Compare(a.Repo, b.Repo), // this repository first
 			strings.Compare(path.Dir(a.FilePath), path.Dir(b.FilePath)),
 			strings.Compare(a.FilePath, b.FilePath),
 			cmp.Compare(a.StartLine, b.StartLine),

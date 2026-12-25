@@ -32,8 +32,8 @@
   "worktreeMismatch": null,
   "index": {
     "builtWithVersion": "0.9.9",
-    "builtWithExtractionVersion": 17,
-    "currentExtractionVersion": 17,
+    "builtWithExtractionVersion": 18,
+    "currentExtractionVersion": 18,
     "reindexRecommended": false
   }
 }

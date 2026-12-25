@@ -252,11 +252,35 @@ type UnresolvedReference struct {
 	Candidates    []string `json:"candidates,omitempty"`
 }
 
+// ExternalReference is a use of a declaration that another module holds. It is
+// kept with the index, so that the index can answer "who calls X" for an X it
+// does not contain.
+type ExternalReference struct {
+	FromNodeID string
+	// Package identifies the declaring package across repositories; for Go it
+	// is the import path.
+	Package string
+	// PackageName is the name the package must go by for this reference to
+	// denote it, or "" when the source leaves no doubt.
+	PackageName string
+	// Receiver is the type a method is called on, "" for a package-level
+	// declaration, or UnknownReceiver.
+	Receiver string
+	Name     string
+	Kind     EdgeKind
+	Line     int
+}
+
+// UnknownReceiver marks a method call on a value that comes from Package, but
+// whose type the calling file does not state.
+const UnknownReceiver = "?"
+
 // ExtractionResult is the outcome of parsing one source file.
 type ExtractionResult struct {
 	Nodes                []Node
 	Edges                []Edge
 	UnresolvedReferences []UnresolvedReference
+	ExternalReferences   []ExternalReference
 	Errors               []ExtractionError
 	DurationMs           int64
 }

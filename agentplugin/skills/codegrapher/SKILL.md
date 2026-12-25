@@ -159,6 +159,12 @@ first, and state the total: when it says more exist, `--limit 0` shows all.
 under a directory continues that directory. JSON has `total` and `truncated`;
 `impact --format json` is complete, so give it `--limit` for shared symbols.
 
+In Go, `callers`, `callees`, `impact` and `path` accept `--across-repos` to
+include other repositories cloned nearby, each through its own index. Use it
+before changing an exported symbol, instead of searching each clone. Run it in
+the repository that declares the symbol. A `Skipped` line names an index that
+could not be read and the command that fixes it.
+
 Treat the graph as investigation evidence. `node --source` is the preferred
 source read for indexed symbols; use ordinary file reads for docs, configs, or
 when CodeGrapher reports a freshness error.

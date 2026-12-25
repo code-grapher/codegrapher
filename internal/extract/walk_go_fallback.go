@@ -45,6 +45,7 @@ func (e *extractor) walkGoFallback(src []byte, fullFallback bool) {
 			e.fallbackGenDecl(d, src, fset, existingIDs)
 		}
 	}
+	e.externalRefs = goExternalRefs(f, fset, e.unresolvedRefs)
 }
 
 // fallbackFunc extracts a single top-level function or method declaration.

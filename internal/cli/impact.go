@@ -17,7 +17,7 @@ func newImpactCmd() *cobra.Command {
 	var pathFlag string
 	var scope string
 
-	var refresh bool
+	var refresh, acrossRepos bool
 
 	cmd := &cobra.Command{
 		Use:   "impact <symbol>",
@@ -47,11 +47,18 @@ func newImpactCmd() *cobra.Command {
 			}
 			defer func() { _ = idx.Close() }()
 
-			q := NewStoreQuerier(idx.StoresFiltered(splitCSV(scope))...)
+			stores := idx.StoresFiltered(splitCSV(scope))
+			q := NewStoreQuerier(stores...)
 			result, err := q.Impact(symbol, depth)
 			if err != nil {
 				printError(fmt.Sprintf("impact failed: %s", err))
 				os.Exit(1)
+			}
+
+			if acrossRepos {
+				if err := impactAcross(idx.Indexer, stores, result, depth); err != nil {
+					return err
+				}
 			}
 
 			if wantsJSON(format, jsonOut) {
@@ -64,10 +71,16 @@ func newImpactCmd() *cobra.Command {
 
 			if result.NodeCount == 0 {
 				printInfo(fmt.Sprintf("No affected symbols found for %q", symbol))
+				if acrossRepos {
+					writeReport(cmd.OutOrStdout(), result.Report, result.Note)
+				}
 				return nil
 			}
 
 			writeImpactAnswer(cmd.OutOrStdout(), result, limit, all)
+			if !acrossRepos {
+				hintAcross(cmd.OutOrStdout(), idx.Indexer, stores, result.targets)
+			}
 			return nil
 		},
 	}
@@ -79,5 +92,6 @@ func newImpactCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&pathFlag, "path", "p", "", "Project path")
 	cmd.Flags().StringVar(&scope, "scope", "", "Comma-separated scope keys to query (default: all scopes)")
 	addRefreshFlag(cmd, &refresh)
+	addAcrossReposFlag(cmd, &acrossRepos)
 	return cmd
 }

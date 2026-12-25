@@ -107,7 +107,7 @@ func TestOpenReadOnly_StaleSchema(t *testing.T) {
 	_ = idx.Close()
 
 	// Re-stamping the version makes the index current again.
-	rawExec(t, dbPath, "INSERT INTO schema_versions (version, applied_at, description) VALUES (9, 0, 'x')")
+	rawExec(t, dbPath, "INSERT INTO schema_versions (version, applied_at, description) VALUES (10, 0, 'x')")
 	ro, err := OpenReadOnly(root, Options{})
 	if err != nil {
 		t.Fatalf("after upgrade: %v", err)
