@@ -180,6 +180,13 @@ func (idx *Indexer) indexAllLocked(opts Options) IndexResult {
 		idx.resolveAll(opts, &resolved)
 		result.Errors = append(result.Errors, resolved.Errors...)
 	}
+	if result.FilesErrored == 0 { // else the coverage of an unread file waits for its nodes
+		for _, s := range idx.Stores() {
+			if err := s.DropOrphanCoverage(); err != nil {
+				result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "warning", Code: "coverage_error"})
+			}
+		}
+	}
 	if !hasSevereError(resolved.Errors) {
 		if err := idx.completeUpdate(func(string) bool { return true }, opts); err != nil {
 			result.Errors = append(result.Errors, *err)

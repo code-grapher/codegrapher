@@ -79,7 +79,9 @@ func WithAllowStale() Option {
 // mid-transaction cannot be rolled back. That is acceptable here because the
 // index is derived, rebuildable data: a corrupt index is reported as a
 // *CorruptError telling the user to delete it (`codegrapher uninit`) and
-// rebuild it (`codegrapher init`).
+// rebuild it (`codegrapher init`). Coverage is not derived from the source, so a
+// store that holds any is written with the durable defaults; see
+// ProtectCoverage.
 func WithFastWrites() Option {
 	return func(s *Store) { s.fastWrites = true }
 }
@@ -439,6 +441,10 @@ func Open(path string, opts ...Option) (*Store, error) {
 			_ = s.db.Close()
 			return nil, err
 		}
+	}
+	if err := s.ProtectCoverage(); err != nil {
+		_ = s.db.Close()
+		return nil, classify(path, err)
 	}
 	return s, nil
 }

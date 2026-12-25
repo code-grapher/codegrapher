@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
@@ -113,17 +114,39 @@ func (s *Store) GetAllMetadata() (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// Clear deletes all graph data (nodes, edges, files, unresolved refs).
-func (s *Store) Clear() error {
+// Clear deletes all graph data (nodes, edges, files, unresolved refs). Coverage
+// stays, because the source tree cannot recreate it: the rows of a function wait
+// for the node with their ID to be inserted again. DropOrphanCoverage removes
+// those that wait in vain.
+func (s *Store) Clear() (err error) {
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, conn.Close()) }()
+	// Deleting nodes would cascade to node_coverage. The pragma has no effect
+	// inside a transaction.
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+		return err
+	}
+	defer func() {
+		_, onErr := conn.ExecContext(ctx, `PRAGMA foreign_keys=ON`)
+		err = errors.Join(err, onErr)
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
 	for _, stmt := range []string{
 		`DELETE FROM unresolved_refs`,
 		`DELETE FROM edges`,
 		`DELETE FROM nodes`,
 		`DELETE FROM files`,
 	} {
-		if _, err := s.db.Exec(stmt); err != nil {
-			return err
+		if _, err := tx.Exec(stmt); err != nil {
+			return errors.Join(err, tx.Rollback())
 		}
 	}
-	return nil
+	return tx.Commit()
 }

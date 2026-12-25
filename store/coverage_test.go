@@ -176,3 +176,94 @@ func TestReplaceCoverageClearsPreviousNodeRows(t *testing.T) {
 		t.Fatalf("stale node rows %+v: %v", rows, err)
 	}
 }
+
+func TestClearKeepsCoverageForSameNodes(t *testing.T) {
+	s := newTestStore(t)
+	files := []model.FileRecord{{Path: "a.go", ContentHash: "h", Language: "go"}, {Path: "b.go", ContentHash: "h", Language: "go"}}
+	nodes := []model.Node{testNode("function:same", "same", "a.go", 1), testNode("function:gone", "gone", "a.go", 5), testNode("function:edited", "edited", "b.go", 1)}
+	insert := func() {
+		t.Helper()
+		if err := s.InsertNodes(nodes); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if err := s.UpsertFile(f); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	insert()
+	if err := s.PutCoverage([]CoverageRow{{FilePath: "a.go", ContentHash: "h"}, {FilePath: "b.go", ContentHash: "h"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes {
+		if err := s.PutNodeCoverage([]NodeCoverageRow{{NodeID: n.ID, ContentHash: "h", LinesCovered: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Twice, as after an interrupted rebuild.
+	for range 2 {
+		if err := s.Clear(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rows, err := s.GetAllNodeCoverage(); err != nil || len(rows) != 3 {
+		t.Fatalf("after Clear: %+v, %v", rows, err)
+	}
+	nodes = []model.Node{nodes[0], nodes[2]}
+	files[1].ContentHash = "h2"
+	insert()
+	if err := s.DropOrphanCoverage(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.GetAllNodeCoverage()
+	if err != nil || len(rows) != 1 || rows[0].NodeID != "function:same" {
+		t.Errorf("after the rebuild: %+v, %v", rows, err)
+	}
+	if rows, err := s.GetAllCoverage(); err != nil || len(rows) != 2 {
+		t.Errorf("per-file rows: %+v, %v", rows, err)
+	}
+
+	// Foreign keys are enforced again.
+	if err := s.DeleteNode("function:same"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := s.GetAllNodeCoverage(); len(rows) != 0 {
+		t.Errorf("deleting a node no longer cascades: %+v", rows)
+	}
+}
+
+// With its journal in memory, a killed writer can corrupt the database.
+func TestStoreWithCoverageKeepsJournalOnDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DatabaseFilename)
+	s, err := Initialize(path, WithFastWrites())
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := func(s *Store) (mode string) {
+		if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+			t.Fatal(err)
+		}
+		return mode
+	}
+	if err := s.ProtectCoverage(); err != nil || live(s) != "memory" {
+		t.Errorf("without coverage: journal %q, %v", live(s), err)
+	}
+	if err := s.PutCoverage([]CoverageRow{{FilePath: "a.go", ContentHash: "h"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ProtectCoverage(); err != nil || live(s) != "delete" {
+		t.Errorf("with coverage: journal %q, %v", live(s), err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = Open(path, WithFastWrites()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if live(s) != "delete" {
+		t.Errorf("reopened: journal %q", live(s))
+	}
+}

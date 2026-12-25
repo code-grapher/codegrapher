@@ -102,8 +102,8 @@ coverprofiles do not themselves contain a source hash, so copying an old
 profile and changing its timestamp cannot be detected. After production source
 changes, regenerate profiles and ingest without `--merge` to reset affected
 files. `codegrapher sync` marks earlier coverage stale when its file hash no
-longer matches. A full re-index, such as `codegrapher index`, drops the ingested
-coverage; ingest the profiles again afterwards.
+longer matches. `codegrapher index` does the same and keeps the coverage of
+unchanged files, even if it is interrupted.
 
 The ranked inventory and percentages use Go `NumStmt`, not measured line
 counts. `context --coverage` leaves source text copyable and puts the statement

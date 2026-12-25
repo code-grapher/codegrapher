@@ -17,6 +17,9 @@ func (idx *Indexer) beginUpdate() error {
 		return nil
 	}
 	for _, s := range idx.Stores() {
+		if err := s.ProtectCoverage(); err != nil {
+			return err
+		}
 		if err := s.SetMetadata(updateIncompleteKey, "1"); err != nil {
 			return err
 		}
