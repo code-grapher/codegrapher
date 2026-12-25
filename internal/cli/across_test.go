@@ -99,8 +99,33 @@ func contains(t *testing.T, out string, want ...string) {
 	}
 }
 
+// realTempDir returns a temporary directory without symlinks in its path,
+// because answers name repositories by their real paths.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// A path that leads through a symlink gives the same answer, with real paths.
+func TestAcrossReposThroughSymlink(t *testing.T) {
+	dir := realTempDir(t)
+	coreRepo(t, filepath.Join(dir, "real", "core"))
+	app := appRepo(t, filepath.Join(dir, "real", "app"))
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(filepath.Join(dir, "real"), link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	core := filepath.Join(link, "core")
+	wantRefs(t, runAcross(t, "callers", "Greet", "-p", core).Callers, "app:app.go:5:Run")
+	contains(t, mustRun(t, "callers", "Greet", "-p", core, "--across-repos"), app)
+}
+
 func TestAcrossRepos(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core, app := coreRepo(t, filepath.Join(dir, "core")), appRepo(t, filepath.Join(dir, "app"))
 
 	t.Run("AC caller-in-other-repo", func(t *testing.T) {
@@ -154,7 +179,7 @@ func TestAcrossRepos(t *testing.T) {
 		if err := os.WriteFile(goDB(t, app), []byte("not a database"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		alone := t.TempDir()
+		alone := realTempDir(t)
 		coreRepo(t, filepath.Join(alone, "core"))
 		for _, args := range [][]string{{"callers", "Greet"}, {"callees", "Greet"}, {"impact", "Greet"}} {
 			beside := mustRun(t, append(args, "-p", core)...)
@@ -202,7 +227,7 @@ var sharedModules = map[string]map[string]string{
 }
 
 func TestAcrossReposAgreesWithSharedIndex(t *testing.T) {
-	shared, apart := t.TempDir(), t.TempDir()
+	shared, apart := realTempDir(t), realTempDir(t)
 	for name, files := range sharedModules {
 		repo(t, filepath.Join(apart, name), files)
 		writeFiles(t, filepath.Join(shared, name), files)
@@ -328,7 +353,7 @@ func interruptIndex(t *testing.T, root string) {
 
 // An interrupted index can hold all files and still lack links.
 func TestAcrossReposSkipsIncompleteIndex(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core, app := coreRepo(t, filepath.Join(dir, "core")), appRepo(t, filepath.Join(dir, "app"))
 	interruptIndex(t, app)
 	r := runAcross(t, "callers", "Greet", "-p", core)
@@ -382,7 +407,7 @@ func leaveJournal(t *testing.T, db string) {
 }
 
 func TestAcrossReposKilledWriter(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core, app := coreRepo(t, filepath.Join(dir, "core")), appRepo(t, filepath.Join(dir, "app"))
 	leaveJournal(t, goDB(t, app))
 	before := filesBelow(t, dir, core)
@@ -398,7 +423,7 @@ func TestAcrossReposKilledWriter(t *testing.T) {
 // An update of a neighbour, or of this repository, can start and end while an
 // answer is being read.
 func TestAcrossReposNoticesUpdateDuringRead(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core, app := coreRepo(t, filepath.Join(dir, "core")), appRepo(t, filepath.Join(dir, "app"))
 	idx, err := indexer.OpenReadOnly(core, indexer.Options{})
 	if err != nil {
@@ -443,7 +468,7 @@ func TestAcrossReposNoticesUpdateDuringRead(t *testing.T) {
 }
 
 func TestAcrossReposNeighborUntouched(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core := coreRepo(t, filepath.Join(dir, "core"))
 	appRepo(t, filepath.Join(dir, "app"))
 	bad := func(name string) string {
@@ -514,7 +539,7 @@ func gitOutput(t *testing.T, dir string, args ...string) string {
 }
 
 func TestAcrossReposStatesTheVersion(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core, app := coreRepo(t, filepath.Join(dir, "core")), appRepo(t, filepath.Join(dir, "app"))
 	requirement := func() across.Requirement {
 		t.Helper()
@@ -581,7 +606,7 @@ func TestAcrossReposStatesTheVersion(t *testing.T) {
 // not asked, or was asked with an old index.
 func TestAcrossReposNamesWhatMayBeMissing(t *testing.T) {
 	setup := func(t *testing.T) (dir, core string) {
-		dir = t.TempDir()
+		dir = realTempDir(t)
 		return dir, coreRepo(t, filepath.Join(dir, "core"))
 	}
 	quiet := map[string]string{"go.mod": requireCore("example.com/acme/app", "v1.0.0"), "app.go": "package app\n"}
@@ -679,7 +704,7 @@ func TestAcrossReposNamesWhatMayBeMissing(t *testing.T) {
 // Calls that are not listed are counted when the calling file shows where the
 // receiver comes from, and the count is never presented as complete.
 func TestAcrossReposCountsUnlinkedCalls(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core := coreRepo(t, filepath.Join(dir, "core"))
 	app := repo(t, filepath.Join(dir, "app"), map[string]string{
 		"go.mod": requireCore("example.com/acme/app", "v1.0.0"),
@@ -741,7 +766,7 @@ var shared *core.Client
 
 // Callees are only called incomplete when a method call could be missing.
 func TestAcrossReposCalleesWithoutMethodCalls(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	coreRepo(t, filepath.Join(dir, "core"))
 	app := repo(t, filepath.Join(dir, "app"), map[string]string{
 		"go.mod": requireCore("example.com/acme/app", "v1.0.0"),
@@ -813,7 +838,7 @@ func result(func()) int { return 0 }
 
 // Most commands of a cobra program are variables that hold function literals.
 func TestAcrossReposCommandVariable(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core := coreRepo(t, filepath.Join(dir, "core"))
 	app := repo(t, filepath.Join(dir, "app"), map[string]string{
 		"go.mod": requireCore("example.com/acme/app", "v1.0.0"),
@@ -842,7 +867,7 @@ func TestAcrossReposVersionTagOfASubdirectory(t *testing.T) {
 	} {
 		dir, module := tt.dir, tt.module
 		t.Run(dir, func(t *testing.T) {
-			root := t.TempDir()
+			root := realTempDir(t)
 			multi := repo(t, filepath.Join(root, "multi"), map[string]string{
 				dir + "/go.mod": "module " + module + "\n\ngo 1.24\n",
 				dir + "/m.go":   "package multi\n\nfunc Greet() {}\n",
@@ -862,7 +887,7 @@ func TestAcrossReposVersionTagOfASubdirectory(t *testing.T) {
 
 func TestAcrossReposFindsClones(t *testing.T) {
 	t.Run("AC two-clones", func(t *testing.T) {
-		dir, far := t.TempDir(), t.TempDir()
+		dir, far := realTempDir(t), realTempDir(t)
 		app := appRepo(t, filepath.Join(dir, "app"))
 		core := coreRepo(t, filepath.Join(dir, "core"))
 		copied := coreRepo(t, filepath.Join(dir, "a-copy"))
@@ -890,7 +915,7 @@ func TestAcrossReposFindsClones(t *testing.T) {
 	})
 
 	t.Run("folder of clones", func(t *testing.T) {
-		here, far := t.TempDir(), t.TempDir()
+		here, far := realTempDir(t), realTempDir(t)
 		core := coreRepo(t, filepath.Join(here, "core"))
 		app := appRepo(t, filepath.Join(far, "work", "app"))
 		fresh := filepath.Join(far, "work", "fresh")
@@ -915,7 +940,7 @@ func TestAcrossReposFindsClones(t *testing.T) {
 	})
 
 	t.Run("beside a clone in an indexed folder", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := realTempDir(t)
 		core, app := coreRepo(t, filepath.Join(dir, "core")), appRepo(t, filepath.Join(dir, "app"))
 		indexProject(t, dir, nil)
 		if r := runAcross(t, "callers", "Greet", "-p", core); len(r.Repositories) != 2 || r.Repositories[1].Path != app {
@@ -924,7 +949,7 @@ func TestAcrossReposFindsClones(t *testing.T) {
 	})
 
 	t.Run("host layout", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := realTempDir(t)
 		app := appRepo(t, filepath.Join(dir, "example.com", "one", "app"))
 		core := coreRepo(t, filepath.Join(dir, "example.org", "two", "core"))
 		if r := runAcross(t, "callees", "Run", "-p", app); len(r.Repositories) != 2 || r.Repositories[1].Path != core {
@@ -933,7 +958,7 @@ func TestAcrossReposFindsClones(t *testing.T) {
 	})
 
 	t.Run("AC from-a-worktree", func(t *testing.T) {
-		dir, elsewhere := t.TempDir(), filepath.Join(t.TempDir(), "worktree")
+		dir, elsewhere := realTempDir(t), filepath.Join(realTempDir(t), "worktree")
 		app := appRepo(t, filepath.Join(dir, "app"))
 		core := coreRepo(t, filepath.Join(dir, "core"))
 		gitRun(t, app, "worktree", "add", "-q", elsewhere)
@@ -949,7 +974,7 @@ func TestAcrossReposFindsClones(t *testing.T) {
 }
 
 func TestAcrossReposCombinedLimit(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core := repo(t, filepath.Join(dir, "core"), map[string]string{
 		"go.mod": coreMod, "core.go": coreSrc,
 		"zz.go": goFuncs("core", "Here", 15, func(int) string { return "Greet()" }),
@@ -982,7 +1007,7 @@ func TestAcrossReposCombinedLimit(t *testing.T) {
 
 // A replace directive decides what its module imports, as inside one index.
 func TestAcrossReposFollowsReplace(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core := coreRepo(t, filepath.Join(dir, "core"))
 	fork := repo(t, filepath.Join(dir, "fork"), map[string]string{"go.mod": coreMod, "core.go": coreSrc})
 	renamed := repo(t, filepath.Join(dir, "renamed"), map[string]string{
@@ -1054,14 +1079,14 @@ func pathNames(t *testing.T, root string) []string {
 // Neighbouring files are untrusted: a go.mod or an index must not lead out of
 // its repository.
 func TestAcrossReposDistrustsNeighbors(t *testing.T) {
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	core := coreRepo(t, filepath.Join(dir, "core"))
 	app := appRepo(t, filepath.Join(dir, "app"))
 	rawExec(t, goDB(t, app), `UPDATE nodes SET file_path = '../core/core.go' WHERE name = 'Run'`)
 	wantRefs(t, runAcross(t, "callers", "Greet", "-p", core).Callers)
 
 	// An index behind a link is refused, and the answer says so.
-	moved := filepath.Join(t.TempDir(), "index")
+	moved := filepath.Join(realTempDir(t), "index")
 	if err := os.Rename(filepath.Join(app, ".codegraph"), moved); err != nil {
 		t.Fatal(err)
 	}
