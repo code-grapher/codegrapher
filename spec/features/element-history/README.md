@@ -1,21 +1,41 @@
 ---
 format: https://specscore.org/feature-specification
-status: Amending
+status: Rejected
 ---
 
 # Feature: History of an element
 
 > [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=request-change) |
-**Status:** Amending
+**Status:** Rejected
 **Source Ideas:** —
 
 ## Summary
 
 For a function, type or other symbol, CodeGrapher shows when it appeared, changed, moved or disappeared: in the CLI, the API and the browser.
 
-## Needs another base
+## Parked
 
-**State on 2026-12-25:** this Feature relies on [several versions in one index](../versions-in-one-index/README.md), which is [parked](../versions-in-one-index/README.md#parked). It MUST NOT be built as written. A smaller form would read the history of one symbol from Git when asked, without stored versions. It first has to show that it finds something that `git log -L` and `git log -S` do not.
+**Decision, owner, 2026-12-25:** not built. The text below stays as it was approved.
+
+**Why:** functions that still exist rarely moved, and Git can show where most of the moved ones came from.
+
+**What was found:** we followed 23,700 Go functions through 1,016 steps of the main branches of 12 repositories.
+
+| Functions | Count |
+|---|---|
+| Moved to another file, not counting files that were renamed as a whole | 40 (0.2%) |
+| Of these, edited before the move, which `git log -L` no longer shows | 4 |
+| Of the 40, renamed as well, so searching Git for the name does not find the origin | 3 |
+
+`git log -L` follows a file that was renamed as a whole. A move counted if the function had the same name and at least 70% equal tokens, or another name and the same text of 50 tokens or more. For a function, `git log -S 'func Name('` finds where a name appeared. A method needs `git log -S ') Name('`, which can also find other methods with that name.
+
+Only functions that still exist were counted. Another 3,972 disappeared without a match: they were deleted, or changed too much to recognise. Not measured: types and other symbols, other languages, old code bases, and code that moved between repositories.
+
+**It also lost its base:** it relies on [several versions in one index](../versions-in-one-index/README.md#parked), which is parked.
+
+**What would bring it back:** a code base where functions often move between files and people need what happened before. A smaller form would then read the history of one symbol from Git when asked, without stored versions.
+
+There is no code to keep, so no `parked/` branch.
 
 ## Problem
 
