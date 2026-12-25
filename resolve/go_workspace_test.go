@@ -866,7 +866,7 @@ func Run() { db.Open() }
 
 // A module path that is a string prefix of an import, but not a segment
 // prefix, does not own it.
-func TestGoImportLocator(t *testing.T) {
+func TestGoModulesImportDir(t *testing.T) {
 	root := t.TempDir()
 	mods := map[string]string{"lib/go.mod": "example.com/lib", "root/go.mod": "example.com/x", "root/nested/go.mod": "example.com/x/nested"}
 	var files []string
@@ -880,7 +880,7 @@ func TestGoImportLocator(t *testing.T) {
 		}
 		files = append(files, file)
 	}
-	locate := resolve.NewGoImportLocator(root, files)
+	modules := resolve.NewGoModules(root, files)
 	for importPath, want := range map[string]string{
 		"example.com/lib":          "lib",
 		"example.com/lib/a/b":      "lib/a/b",
@@ -890,11 +890,11 @@ func TestGoImportLocator(t *testing.T) {
 		"example.com":              "",
 		"fmt":                      "",
 	} {
-		if dir, ok := locate("lib/a.go", importPath); dir != want || ok != (want != "") {
-			t.Errorf("locate(%q) = %q, %v; want %q", importPath, dir, ok, want)
+		if dir, ok := modules.ImportDir("lib/a.go", importPath); dir != want || ok != (want != "") {
+			t.Errorf("ImportDir(%q) = %q, %v; want %q", importPath, dir, ok, want)
 		}
 	}
-	if resolve.NewGoImportLocator(root, nil) != nil {
-		t.Error("locator for an index without modules is not nil")
+	if resolve.NewGoModules(root, nil) != nil {
+		t.Error("GoModules of an index without modules is not nil")
 	}
 }

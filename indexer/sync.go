@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -90,6 +91,7 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 	// the filesystem directly — `git ls-files` still lists a file deleted
 	// from disk but not yet staged.
 	goModRemoved := false
+	var removed []string
 	for _, rec := range tracked {
 		exists := true
 		if _, err := os.Stat(filepath.Join(idx.root, filepath.FromSlash(rec.Path))); err != nil {
@@ -109,6 +111,7 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 				result.FilesRemoved++
 				// The files below a removed go.mod now belong to the enclosing
 				// module, and its module path no longer resolves here.
+				removed = append(removed, rec.Path)
 				goModRemoved = goModRemoved || filepath.Base(rec.Path) == "go.mod"
 			}
 		}
@@ -133,6 +136,7 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 				if deleteErr != nil {
 					result.Errors = append(result.Errors, model.ExtractionError{Message: deleteErr.Error(), FilePath: filePath, Severity: "error", Code: "delete_error"})
 				} else if deleted {
+					removed = append(removed, filePath)
 					result.FilesRemoved++
 					result.ChangedFilePaths = append(result.ChangedFilePaths, filePath)
 				}
@@ -178,7 +182,7 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 		return idx.fullRebuildLocked(opts, start, now)
 	}
 
-	idx.syncChangedFiles(filesToIndex, opts, &result)
+	idx.syncChangedFiles(filesToIndex, removed, opts, &result)
 	// Keep the cross-scope trace projection aligned with the exact working tree
 	// revision even when only directives or spec files changed.
 	if err := idx.indexTrace(); err != nil {
@@ -307,7 +311,11 @@ func (idx *Indexer) SyncFiles(changed []string, opts Options) SyncResult {
 		}
 	}
 
-	idx.syncChangedFiles(filesToIndex, opts, &result)
+	// Everything reported as changed but not re-extracted was deleted above.
+	removed := slices.DeleteFunc(slices.Clone(result.ChangedFilePaths), func(p string) bool {
+		return slices.Contains(filesToIndex, p)
+	})
+	idx.syncChangedFiles(filesToIndex, removed, opts, &result)
 	if err := idx.indexTrace(); err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "trace_error"})
 	}
@@ -494,17 +502,14 @@ func requiresScopeRebuild(paths []string) bool {
 // references they recorded. Resolution is naturally scoped: the unresolved
 // table only ever holds refs from files (re-)extracted since the last
 // resolution pass, matching the original's changed-file scoping.
-func (idx *Indexer) syncChangedFiles(filesToIndex []string, opts Options, result *SyncResult) {
-	if len(filesToIndex) == 0 {
+//
+// removed lists the files whose nodes the caller has already deleted. They only
+// matter to a multi-module Go index, where other files may now link elsewhere.
+func (idx *Indexer) syncChangedFiles(filesToIndex, removed []string, opts Options, result *SyncResult) {
+	if len(filesToIndex) == 0 && len(removed) == 0 {
 		return
 	}
 	sort.Strings(filesToIndex)
-	goBefore, err := idx.goAPIOf(filesToIndex)
-	if err != nil {
-		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "go_dependents_error"})
-		return
-	}
-
 	backups, err := idx.captureIncomingEdges(filesToIndex)
 	if err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "edge_backup_error"})
@@ -517,7 +522,8 @@ func (idx *Indexer) syncChangedFiles(filesToIndex []string, opts Options, result
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "edge_restore_error"})
 		return
 	}
-	if err := idx.requeueGoDependents(goBefore, filesToIndex); err != nil {
+	requeued, err := idx.requeueGoDependents(slices.Concat(filesToIndex, removed), opts)
+	if err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "go_dependents_error"})
 	}
 	// nodesUpdated is the sum of nodes now stored for the changed files
@@ -531,7 +537,7 @@ func (idx *Indexer) syncChangedFiles(filesToIndex []string, opts Options, result
 	}
 	result.NodesUpdated = nodesUpdated
 
-	if ir.FilesIndexed > 0 {
+	if ir.FilesIndexed > 0 || requeued > 0 {
 		var dummy IndexResult
 		idx.resolveAll(opts, &dummy)
 		result.Errors = append(result.Errors, dummy.Errors...)

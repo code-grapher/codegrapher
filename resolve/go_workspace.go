@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"path"
@@ -110,9 +111,15 @@ type goOwnModuleNodes struct {
 
 func (l goOwnModuleNodes) GetNodesByName(name string) ([]model.Node, error) {
 	nodes, err := l.s.GetNodesByName(name)
-	return slices.DeleteFunc(nodes, func(n model.Node) bool {
+	nodes = slices.DeleteFunc(nodes, func(n model.Node) bool {
 		return !l.ws.sameModule(n.FilePath, l.file)
-	}), err
+	})
+	// Rows come in insertion order, which a sync changes. The heuristics take
+	// the first of equals, so give them an order that depends on the tree only.
+	slices.SortFunc(nodes, func(a, b model.Node) int {
+		return cmp.Or(strings.Compare(a.FilePath, b.FilePath), cmp.Compare(a.StartLine, b.StartLine), strings.Compare(a.ID, b.ID))
+	})
+	return nodes, err
 }
 
 // warnings reports each ambiguous module path that an import ran into.

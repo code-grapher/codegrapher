@@ -164,16 +164,32 @@ func goDirOf(p string) string {
 	return ""
 }
 
-// NewGoImportLocator returns a function mapping an import path, as written in
-// a project-relative Go file, to the project-relative directory of the indexed
-// package it denotes. It returns nil when the index is not a multi-module one.
-func NewGoImportLocator(projectRoot string, goModFiles []string) func(file, importPath string) (dir string, ok bool) {
-	modules := loadGoModules(projectRoot, goModFiles)
-	if modules.rootOnly() {
+// GoModules answers which module owns a file and what an import denotes in an
+// index that covers several Go modules.
+type GoModules struct{ index *goModuleIndex }
+
+// NewGoModules reads the given project-relative go.mod files. It returns nil
+// when the index is not a multi-module one.
+func NewGoModules(projectRoot string, goModFiles []string) *GoModules {
+	index := loadGoModules(projectRoot, goModFiles)
+	if index.rootOnly() {
 		return nil
 	}
-	return func(file, importPath string) (string, bool) {
-		dir, ok, _ := modules.resolveImport(importPath, modules.owner(goDirOf(file)))
-		return dir, ok
+	return &GoModules{index}
+}
+
+// ModuleOf returns the project-relative directory of the module owning file;
+// ok is false when no go.mod encloses it.
+func (m *GoModules) ModuleOf(file string) (dir string, ok bool) {
+	if owner := m.index.owner(goDirOf(file)); owner != nil {
+		return owner.dir, true
 	}
+	return "", false
+}
+
+// ImportDir returns the project-relative directory of the package that
+// importPath denotes when a file imports it.
+func (m *GoModules) ImportDir(file, importPath string) (dir string, ok bool) {
+	dir, ok, _ = m.index.resolveImport(importPath, m.index.owner(goDirOf(file)))
+	return dir, ok
 }
