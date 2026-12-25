@@ -27,7 +27,7 @@ Feature specifications for this project.
 | [Cross-module Go references](cross-module-go-references/README.md) | Draft | Link Go references between the modules of one index, and keep those links equal to a fresh index after every sync. |
 | [Several versions in one index](versions-in-one-index/README.md) | Rejected | One index answers for the current code and for chosen earlier versions, such as releases. Each stored symbol and link says from which version to which it existed, so what did not change is stored once. |
 | [Upgrade report for a library](upgrade-report/README.md) | Implementing | Before I upgrade a library, CodeGrapher lists which of its functions I use are gone, changed or deprecated in the other version. A library author gets the reverse: who uses a function, in which version. |
-| [History of an element](element-history/README.md) | Amending | For a function, type or other symbol, CodeGrapher shows when it appeared, changed, moved or disappeared: in the CLI, the API and the browser. |
+| [History of an element](element-history/README.md) | Rejected | For a function, type or other symbol, CodeGrapher shows when it appeared, changed, moved or disappeared: in the CLI, the API and the browser. |
 
 ## Open Questions
 
