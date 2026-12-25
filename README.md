@@ -211,16 +211,23 @@ Repositories:
   15 this repository, indexed at 1a2b3c4d5
   90 app (/src/app), indexed at 9f8e7d6c5; it requires example.com/core v1.2.0, not the indexed one (1a2b3c4d5)
 Skipped /src/old: its index has another format version; fix: codegrapher sync /src/old
-Not listed: 3 calls that may belong here; their receiver type is not written in the calling file
+Not asked: /src/app-copy; /src/app is used for example.com/app
 ```
 
 It looks in the folders listed in `CODEGRAPHER_REPOS` (separated like `PATH`;
 repositories or folders of them), then beside this repository and, in a linked
 worktree, beside its canonical clone, then in a `<host>/<owner>/<repo>` layout.
-The nearest clone of a module wins. Package-qualified names are followed, and
-methods when the calling file states the receiver type; other calls are counted,
-not guessed. JSON adds `repo` to results, and `repositories`, `skipped` and
-`unlinkedCalls`.
+Clones are found up to two folders below those places. A link to a clone directly
+in such a place is followed; other links, and an index behind a link, are not.
+The nearest clone of a module wins, and `replace` directives are followed.
+Every clone that may hold more of the answer is named: one that was skipped, not
+asked, or asked through an index older than its files.
+
+Package-qualified names are followed, and methods when the calling file states
+the receiver type. Other method calls are not guessed. The answer says "at least
+N method calls" for them, because a type declared in another file cannot be
+traced. JSON adds `repo` to results, and `repositories`, `skipped`, `notAsked`
+and `unlinkedCallsAtLeast`.
 
 ### Read-only reads, `--refresh`, and index upgrades
 

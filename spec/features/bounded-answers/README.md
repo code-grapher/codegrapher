@@ -29,7 +29,7 @@ A cut list that looks complete is worse than a long one. An agent that trusts it
 
 #### REQ: total-stated
 
-`callers`, `callees` and `impact` MUST state how many results exist and how many they show, in text and in JSON. When results are left out, text output MUST name the flag that shows them. JSON output MUST carry `total`, `tests` and `truncated`. `--limit 0` MUST show all results, and a negative limit MUST be refused. These fields are additions. No existing JSON field changes.
+`callers`, `callees` and `impact` MUST state how many results exist and how many they show, in text and in JSON. When results are left out, text output MUST name the flag that shows them. JSON output MUST carry `total`, `tests` and `truncated`. `--limit 0` MUST show all results, and a negative limit MUST be refused. These fields are additions, and no JSON field is removed or renamed. The order of results changes, and so do counts that were too low; [the migration notes](../../../MIGRATION.md#json-output-of-callers-callees-and-impact) list both.
 
 #### REQ: production-first
 

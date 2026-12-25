@@ -195,6 +195,25 @@ and E. Short summary:
 - **Blank-identifier skip:** `_` declarations are never emitted as nodes; the
   original silently indexes them.
 
+### JSON output of `callers`, `callees` and `impact`
+
+No field was removed or renamed, but programs that read this output can notice:
+
+- **Order:** production code comes before tests, then by directory, file and
+  line. It was the order in which the graph was walked.
+- **Higher `impact` counts:** `nodeCount`, `edgeCount` and `affected` include
+  dependents that the walk used to drop when it met them first at the maximum
+  depth.
+- **All definitions of a name:** more than 50 definitions of one name are now
+  covered. Before, the rest was left out silently.
+- **An exact name without callers or callees gives none.** It used to fall back
+  to the best search result, which could be another symbol.
+- **A negative `--limit` is an error.** It used to return all results, which is
+  what `--limit 0` is for.
+- **New fields:** `total`, `tests`, `truncated`, and `direct` for `impact`. With
+  `--across-repos` also `repo`, `repositories`, `skipped`, `notAsked` and
+  `unlinkedCallsAtLeast`.
+
 ### Deliberately reproduced upstream bugs
 
 - **UB-2:** Exported TS/JS declarations lose their doc comments (export wrapper

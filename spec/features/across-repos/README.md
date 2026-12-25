@@ -33,11 +33,11 @@ CodeGrapher MUST find other clones without a network call and without searching 
 2. folders beside this repository;
 3. the `<host>/<owner>/<repo>` layout, when this repository is in one.
 
-A folder counts only if it holds a `go.mod`, at its root or up to two folders below. A clone with a CodeGrapher index goes before one without; one without is only named, as [skipped](#req-read-only-neighbor), when it could hold a part of the answer. A linked worktree MUST look beside its canonical clone as well. Two clones of one module MUST NOT both be used: the nearest one wins, and the answer names it. Within one folder, a clone named after its module goes before other copies, and a clone before its linked worktrees.
+A clone is a folder with a CodeGrapher index or a `.git`, or with a `go.mod` outside of any clone. It lies in one of these places or up to two folders below, and counts only if it holds a `go.mod`, at its root or up to two folders below. A symbolic link to a clone is followed directly in one of these places, not deeper. An index behind a link is refused. A clone with a CodeGrapher index goes before one without; one without is only named, as [skipped](#req-read-only-neighbor), when it could hold a part of the answer. A linked worktree MUST look beside its canonical clone as well. Two clones of one module MUST NOT both be used: the nearest one wins, and the answer names it. Within one folder, a clone named after its module goes before other copies, and a clone before its linked worktrees.
 
 #### REQ: match-by-module
 
-Repositories MUST be linked by the module path in `go.mod`, not by folder or symbol name. Longest path wins, as inside one index. A repository without a matching module path is ignored.
+Repositories MUST be linked by the module path in `go.mod`, not by folder or symbol name. Longest path wins, as inside one index. A repository without a matching module path is ignored. An import follows the `replace` directives of its `go.mod`, to nothing when no clone holds the replacement. A replacement folder of this repository that no clone holds MUST be named.
 
 #### REQ: read-only-neighbor
 
@@ -45,11 +45,11 @@ CodeGrapher MUST open another repository's index read-only. It MUST NOT build, s
 
 #### REQ: state-the-version
 
-`go.mod` may require a different version than the clone has. For each repository used, the answer MUST give the commit that was indexed and say whether it is the required version, a different one or unknown, such as when the clone lacks the tag. It MUST also say when that index is older than the files.
+`go.mod` may require a different version than the clone has. For each repository used, the answer MUST give the commit that was indexed and say whether it is the required version, a different one or unknown, such as when the clone lacks the tag. It MUST also say when that index is older than the files. An answer MUST NOT look complete when it may not be: a neighbour that was asked through an old index, and a clone left out for another one of the same module, MUST be named even when they give no results.
 
 #### REQ: only-proven-links
 
-A link between repositories MUST come from an import path and a declared name, including methods whose receiver type is declared in the source. It MUST NOT come from matching names alone. A call whose receiver type needs inference across repositories MUST NOT be guessed. The answer MUST count such calls when it can, and also calls of methods promoted from an embedded type.
+A link between repositories MUST come from an import path and a declared name, including methods whose receiver type is declared in the source. It MUST NOT come from matching names alone. A call whose receiver type needs inference across repositories MUST NOT be guessed. The answer MUST count such calls when the calling file shows which module the receiver comes from, and also calls of methods promoted from an embedded type. It MUST present the count as a lower bound, and say that such calls are left out even when it is 0, since a field or variable of another file cannot be traced.
 
 #### REQ: bounded-cost
 
@@ -72,6 +72,12 @@ These are choices for the implementer to confirm in code, not requirements.
 | First answer across 22 repositories that are already indexed | About 3 minutes to build the shared index | under 1 second |
 | Extra disk space | 435 MB | at most 5% more per index |
 | Indexing one repository | baseline | at most 5% slower |
+
+Measured on 2026-12-25, on six Go repositories with 4 shared cores:
+
+- **Answer:** 0.1 seconds across the six. 22 repositories were not measured.
+- **Disk space:** 2.5 to 4.7% more per index, within the target.
+- **Indexing:** 2 to 7% slower. **The target is missed** for some repositories.
 
 ## Acceptance Criteria
 
