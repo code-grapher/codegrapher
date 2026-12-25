@@ -129,7 +129,8 @@ func TestReaderEndsWithItsInput(t *testing.T) {
 	}
 	_ = in.Close()
 	select {
-	case <-ended:
+	case err := <-ended:
+		t.Logf("the reader ended with: %v", err)
 	case <-time.After(10 * time.Second):
 		_ = cmd.Process.Kill()
 		t.Error("still running")
