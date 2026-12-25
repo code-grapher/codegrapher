@@ -61,6 +61,9 @@ func newCallersCmd() *cobra.Command {
 
 			if len(result.Callers) == 0 {
 				printInfo(fmt.Sprintf("No callers found for %q", symbol))
+				if idx.VersionStale() {
+					printWarn(oldFormatNotice)
+				}
 				return nil
 			}
 			fmt.Println(bold(fmt.Sprintf("\nCallers of %q (%d):\n", symbol, len(result.Callers))))

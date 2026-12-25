@@ -109,6 +109,15 @@ func (idx *Indexer) IndexAll(opts Options) IndexResult {
 	}
 	observedHead, gitRepo := gitHead(idx.root)
 	dirtyBefore := workingTreeDirty(idx.root)
+	if idx.indexVersionStale() {
+		// Unchanged files are skipped below, and a finished run stamps the
+		// current version, so start over instead of certifying old data.
+		for _, s := range idx.Stores() {
+			if err := s.Clear(); err != nil {
+				return IndexResult{Success: false, Errors: []model.ExtractionError{{Message: err.Error(), Severity: "error", Code: "clear_error"}}}
+			}
+		}
+	}
 	result := idx.indexAllLocked(opts)
 	if gitRepo && result.Success {
 		// Record the base commit the full build matches (see Sync).
@@ -138,6 +147,10 @@ func (idx *Indexer) indexVersionStale() bool {
 	}
 	return false
 }
+
+// VersionStale reports whether another version of codegrapher built the index.
+// Its answers may then miss or misplace links until a sync rebuilds it.
+func (idx *Indexer) VersionStale() bool { return idx.indexVersionStale() }
 
 // indexAllLocked indexes every source file. The caller MUST already hold
 // idx.mu and the cross-process file lock: IndexAll acquires them, and Sync's

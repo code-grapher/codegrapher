@@ -77,8 +77,14 @@ func openIndexForReadResult(projectPath string, refresh bool) (*indexer.Indexer,
 	if err != nil {
 		return nil, res, err
 	}
+	if idx.VersionStale() {
+		_, _ = fmt.Fprintln(os.Stderr, "warn: "+oldFormatNotice)
+	}
 	return idx, res, nil
 }
+
+// oldFormatNotice tells the reader why an answer may be incomplete.
+const oldFormatNotice = "The index was built by a different version of codegrapher and may miss relationships; run \"codegrapher sync\" to rebuild it"
 
 // failOpen reports a failed read-only open and exits: with ExitNeedsUpgrade
 // when the index needs `codegrapher sync`, else 1.

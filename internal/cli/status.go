@@ -193,6 +193,9 @@ func printStatusFooter(status *StatusResult) {
 		// Pending changes describe the other tree; never call it current here.
 		printWarn("Not current for this worktree: the index belongs to a different git working tree")
 		fmt.Println()
+	} else if status.Index.ReindexRecommended {
+		printWarn(oldFormatNotice)
+		fmt.Println()
 	} else if status.PendingChanges == nil {
 		printInfo("Pending changes not checked (--no-pending)")
 		fmt.Println()

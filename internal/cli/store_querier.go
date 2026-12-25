@@ -261,6 +261,8 @@ func (q *StoreQuerier) Status(projectPath string) (*StatusResult, error) {
 			}
 			first = false
 		}
+		// One outdated scope is enough to need a rebuild.
+		out.Index.ReindexRecommended = out.Index.ReindexRecommended || r.Index.ReindexRecommended
 		out.FileCount += r.FileCount
 		out.NodeCount += r.NodeCount
 		out.EdgeCount += r.EdgeCount
