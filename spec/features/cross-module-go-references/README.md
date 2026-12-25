@@ -46,8 +46,10 @@ the two packages imports the other, directly or through indexed packages.
 
 ### REQ: sync-equals-fresh-index
 
-After a sync, whether of the whole tree or of reported paths, the edges MUST
-equal those of a fresh index of the same tree.
+After a sync, whether of the whole tree or of reported paths, and after
+`codegrapher index`, the edges MUST equal those of a fresh index of the same
+tree. This holds too when an earlier update was interrupted at any step: the
+next one then rebuilds the index.
 
 ### REQ: sync-requeues-only-affected-files
 
@@ -116,6 +118,26 @@ Tests: `TestSyncMatchesFreshIndexAfterRandomEdits`, `TestSyncGoModules`, `TestSy
 **Then** the links to the remaining copy appear.
 
 Tests: `TestSyncFilesRemovedModuleDirectory`.
+
+### AC: index-resolves-unchanged-files
+
+**Requirements:** cross-module-go-references#req:sync-equals-fresh-index
+
+**Given** an index whose stores include one for another language
+**When** the result type of a function changes and `codegrapher index` runs, with or without `--force`
+**Then** an unchanged caller in another module links to the method of the new type.
+
+Tests: `TestIndexRebuildsEveryStore`, `TestIndexAllResolvesUnchangedFiles`.
+
+### AC: interrupted-update-loses-no-links
+
+**Requirements:** cross-module-go-references#req:sync-equals-fresh-index
+
+**Given** a sync or index that was interrupted at any of its steps
+**When** a sync reports an edit of another file
+**Then** every edge equals that of a fresh index.
+
+Tests: `TestUpdateAfterInterruption`, `TestSyncMatchesFreshIndexAfterRandomEdits`.
 
 ### AC: body-edit-requeues-nothing
 
