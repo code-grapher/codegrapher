@@ -46,6 +46,7 @@ var indexReaders = map[string]struct {
 	"intel task":          {args: []string{"store", "ROOT"}},
 	"intel expand":        {args: []string{"none", "ROOT"}},
 	"intel review-packet": {args: []string{"ROOT", "--target", "New"}},
+	"upgrade-report":      {args: []string{"example.com/lib@v1.0.0", "--path", "ROOT"}, refuses: true},
 	"export":              {args: []string{"ROOT", "--out", "ROOT/out"}, refuses: true},
 	"coverage":            {args: []string{"ROOT/cover.out", "--root", "ROOT"}, refuses: true},
 }
@@ -257,10 +258,16 @@ func TestEveryCommandReportsDamagedTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cache := moduleCache(t)
+	for _, version := range []string{"v1.0.0", "v1.1.0"} {
+		inCache(t, cache, "example.com/lib", version, map[string]string{"lib.go": "package lib\n\nfunc Do() {}\n"})
+	}
 	for name, content := range map[string]string{
-		"trace.txt":  "\tat New (internal/store/store.go:10:1)\n",
-		"cover.out":  "mode: set\nexample.com/go-small/internal/store/store.go:1.1,40.2 1 0\n",
-		".gitignore": "/out/\n",
+		"tool/go.mod":  "module example.com/tool\n\ngo 1.24\n\nrequire example.com/lib v1.0.0\n",
+		"tool/tool.go": "package tool\n\nimport \"example.com/lib\"\n\nfunc Tool() { lib.Do() }\n",
+		"trace.txt":    "\tat New (internal/store/store.go:10:1)\n",
+		"cover.out":    "mode: set\nexample.com/go-small/internal/store/store.go:1.1,40.2 1 0\n",
+		".gitignore":   "/out/\n",
 		"spec/features/shop/README.md": "---\nformat: https://specscore.org/feature-specification\nstatus: Implementing\n---\n\n" +
 			"# Feature: Shop\n\n**Status:** Implementing\n\n## Behavior\n\n#### REQ: totals\n\nThe total is calculated.\n",
 		"shop/shop.go": "package shop\n\n// specscore:" + "implements feature/shop#REQ:totals\nfunc Total() {}\n",
@@ -282,6 +289,7 @@ func TestEveryCommandReportsDamagedTables(t *testing.T) {
 	// More telling arguments than those of indexReaders, which suit any index.
 	args := map[string][]string{
 		"path":                {"main", "New", "--path", "ROOT"},
+		"upgrade-report":      {"example.com/lib@v1.1.0", "--path", "ROOT"},
 		"trace":               {"feature/shop#REQ:totals", "--root", "ROOT"},
 		"intel expand":        {node, "ROOT"},
 		"intel review-packet": {"ROOT", "--target", "New", "--base", "HEAD"},
