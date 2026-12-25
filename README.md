@@ -267,7 +267,9 @@ lists every unchecked name.
 It works for a repository that does not build, and changes nothing. Both versions
 are read from Go's module cache, or else from a clone found as above; nothing is
 downloaded or run. If a version is missing, the answer names the
-`go mod download` command and the exit code is 1. A new major version is given by
+`go mod download` command and the exit code is 1. A second process reads the
+sources, for at most one minute and with at most 3 GiB of memory; if that does
+not do, the answer says so and compares nothing. A new major version is given by
 its own path, such as `example.com/lib/v2@v2.0.0`.
 
 The report cannot know about changed behaviour, uses through reflection or in
@@ -288,7 +290,8 @@ older one they name the command and give no answer.
 Read commands (`status`, `query`, `node`, `callers`, `callees`, `impact`, `path`,
 `files`, `affected`, `context`, `stacktrace`, `trace`, `coverage targets`,
 `upgrade-report`, `usage`) open the index **read-only**: they never migrate, convert, re-index, or create
-`-wal`/`-shm` files, and they do not scan the tree for changes. (The one
+`-wal`/`-shm` files, and they do not scan the tree for changes, except that `upgrade-report` counts
+the Go files that changed since. (The one
 exception is a linked Git worktree with no index yet, which gets a seeded one
 first; see below.) The index uses
 SQLite's default rollback journal (no WAL), so an idle reader holds no lock and

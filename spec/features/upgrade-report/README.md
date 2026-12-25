@@ -44,7 +44,7 @@ A name that is both changed and deprecated is under changed, with the deprecatio
 
 #### REQ: prove-absence
 
-A missing name is **gone** only if every Go file of its package in the other version was read completely: no size limit, skipped folder such as `build/`, or parse error in between. A method that is declared on another name for a type (`type hidden = T`, `func (hidden) M()`) belongs to the type. If the type embeds others, or is declared through another one, as in `type T = other.T` or `type T other.T`, a missing method is gone only if [all of these are known](#req-resolve-types) and none has it; if the type itself is gone, so are its methods. A package that is missing altogether is never gone, because a module of its own may provide it now. Everything else that is missing is *unchecked*, with the reason.
+A missing name is **gone** only if every Go file of its package in the other version was read completely: no size limit, skipped folder such as `build/`, or parse error in between. A method that is declared on another name for a type (`type hidden = T`, `func (hidden) M()`) belongs to the type. If the type embeds others, or is another name for one, a missing method is gone only if every type on the way, at any depth, is declared in the library itself or in Go's standard library, those packages were read completely, and none has it. A type of any other module on the way makes the method unchecked, with that type as the reason: which version of that module applies after the upgrade is not certain. So does a type declared through another one, as in `type T other.T`. If the type itself is gone, so are its methods. A package that is missing altogether is never gone, because a module of its own may provide it now. Everything else that is missing is *unchecked*, with the reason.
 
 A declaration counts only where a normal build uses its file. One that is left in files which need a build tag, such as `ignore`, or that no longer exists on a platform for which my code is built, is unchecked, with that reason.
 
@@ -52,13 +52,13 @@ Declarations in `_test.go` files do not count in either version, since no other 
 
 #### REQ: say-what-is-unknown
 
-The report MUST count the uses that it could not check, by reason: names from an import with a dot, fields that are gone or declared in another way, the fields of a changed type that is written without field names, names not found in the version in use, members of values [whose type is not known](#req-resolve-types), and those above. It MUST state that count as a lower bound, and say what can be missing from it: modules that are not on this machine, files that changed since they were indexed, and files that a build on this machine leaves out. Text output shows, for each reason, the total and the names with most uses; `--limit 0` and JSON show all. It MUST NOT say that an upgrade is safe, and it MUST end with the command that proves it: a build and the tests. The command MUST also name what has to go first: imports of an older major version, or a `replace` directive for the library.
+The report MUST count the uses that it could not check, by reason: names from an import with a dot, fields that are gone or declared in another way, the fields of a changed type that is written without field names, names not found in the version in use, members of values [whose type is not known](#req-resolve-types), and those above. It MUST state that count as a lower bound, and say what can be missing from it: modules that are not on this machine, and files that a build on this machine leaves out. If Go files were added, changed or removed since the index was built, it MUST say how many, and name the command that updates the index. Text output shows, for each reason, the total and the names with most uses; `--limit 0` and JSON show all. It MUST NOT say that an upgrade is safe, and it MUST end with the command that proves it: a build and the tests. The command MUST also name what has to go first: imports of an older major version, or a `replace` directive for the library.
 
 It cannot know about changed behaviour, uses through reflection or generated files that are not indexed, new methods in an interface that I implement, or upgrades that the library's own requirements force. The documentation MUST say so. When the other version requires a newer Go than mine, the report MUST say that.
 
 #### REQ: resolve-types
 
-Which method or field a use means MUST be resolved with Go's type checker over the sources on this machine: the consumer, the library in both versions, the other modules in the versions that `go.mod` selects, and Go itself. So a method called on a value whose type another file declares counts as a use of that type, and one that the library promotes from an embedded type counts for the type that declares it, as long as the other version still promotes it from there. Errors in the sources MUST NOT stop it.
+Which method or field a use means MUST be resolved with Go's type checker over the sources on this machine: the consumer, the library in the version in use, the other modules in the versions that `go.mod` selects, and Go itself. So a method called on a value whose type another file declares counts as a use of that type, and one that a library type gets from an embedded type counts for the library type. In the other version, the name MUST come from the same declaring type, or it is unchecked. Errors in the sources MUST NOT stop it.
 
 What stays without a type is unchecked, never dropped, if the library declares a method or field of that name in a package that the module uses. Test data and other files that the go command ignores do not count.
 
@@ -68,7 +68,7 @@ An index MUST record every use of an exported name through its package: function
 
 #### REQ: local-sources
 
-A library version MUST be read from Go's module cache, or else from a clone that [across-repos](../across-repos/README.md#req-find-clones) finds, through its tag or commit. The report MUST name the source, and say of a clone that its tag may not be published. A `replace` with a folder is read from that folder. CodeGrapher MUST NOT download, check out, build or run anything. When a version is in neither, the report MUST name the command that fetches it, contain no groups, not even empty ones, and exit with code 1. Both sources are untrusted input, as neighbours are: the memory for a package and the time for resolving types MUST be bounded, and what is beyond the bounds is unchecked.
+A library version MUST be read from Go's module cache, or else from a clone that [across-repos](../across-repos/README.md#req-find-clones) finds, through its tag or commit. The report MUST name the source, and say of a clone that its tag may not be published. A `replace` with a folder is read from that folder. CodeGrapher MUST NOT download, check out, build or run anything. When a version is in neither, the report MUST name the command that fetches it, contain no groups, not even empty ones, and exit with code 1. Both sources are untrusted input, as neighbours are: a process of its own MUST read them, with a limit on its memory and one on the time for the whole report. If it goes over one or dies, the report MUST say so and give every use as unchecked. No process may be left behind, even if the one that asked is killed.
 
 #### REQ: author-view
 
@@ -85,13 +85,17 @@ Both commands MUST accept `--json`, with the groups, the unknown uses and the sk
 | Report for a library of 500 Go files, on 4 cores | under 3 seconds |
 | `usage` over 6 indexed repositories | under 1 second |
 | Extra index size for the added uses | at most 5% |
+| Slow cases: a program that imports most of Kubernetes, compared with another version of `k8s.io/client-go` or `k8s.io/api` | under 10 seconds |
+| Any report, hostile libraries included | at most 1 minute and 3 GiB for the process that reads |
 
 Measured on 2026-12-25, against v0.27.1 on 4 cores. All targets are met:
 
 | Case | Result |
 |---|---|
-| Report for a library of 500 files (284,000 lines) in one package, of which 3,600 names are used | 1.0 s from the module cache |
+| Report for a library of 500 files (284,000 lines) in one package, of which 3,600 names are used | 0.9 s from the module cache |
 | Report for real consumers, from a small tool to rclone (2.0 s), k9s (2.5 s) and kubevela (4.1 s) | 1 s to 4 s; most of it resolves types |
+| k9s and kubevela, with another version of `k8s.io/client-go` or `k8s.io/api` | 5.1 s to 6.1 s, and at most 1.8 GB |
+| A library of 2 KB with a type whose name takes 2^39 bytes | ends at the memory limit, after 19 s and with 2.6 GB in use |
 | `usage` for all names of a library, over 8 indexed repositories | 0.1 s |
 | Size of the index of seven Go repositories, compacted | 0.3% to 1.5% more; the table of uses holds 26% to 80% more entries |
 | Time to index them | within 3% of v0.27.1 at the best of three runs, which is noise |
@@ -106,7 +110,9 @@ Without resolved types, the index left the receiver open in 13% of the uses of o
 - A name declared in several files with build constraints counts as changed if any of them changed.
 - Types are resolved when the report is asked for, not when the index is built: they depend on what `go.mod` selects, and on modules that may arrive later. Bodies of functions are checked only in the consumer.
 - Before Go 1.17, `go.mod` does not list all dependencies. Their versions then follow from the `go.mod` files in the module cache, as for the go command.
-- A type checker cannot be stopped from outside. After one minute the report goes on with what the index knows, and says so. A package has at most 64 MiB, a file 32 MiB, and both together three million punctuation marks and lines, because syntax takes memory by those: a hostile file of 15 MB needs up to 1.9 GB.
+- Go's parser and type checker cannot be stopped from outside, and a tiny file can make them take all memory or overflow the stack. So a second process of the same program reads the sources: at most 32 MiB a file and 64 MiB a package. The first one ends it after a minute. The second one ends itself when Go's runtime holds more than 3 GiB, which it checks every 5 ms, or when a stack grows beyond an eighth of that. It also ends when its input closes, and so with the first one. All of this is the same on Linux, macOS and Windows, because macOS cannot limit the memory of a process from outside. It is not a limit of the kernel: a single large allocation can go over it for a few milliseconds.
+- If the second process fails, nothing is compared, not even names that a simple look at the declarations would settle: that would need the same parser.
+- A field or method that a library type gets from another module is unchecked even if nothing changed. For `k8s.io/api` that is one reason for all uses of `ObjectMeta`.
 - Go only at first, as `across-repos`.
 
 **Considered:** checking the consumer against the new version, to decide which changed calls break. That is what the compiler does, after the upgrade.
@@ -118,16 +124,18 @@ Checked on 2026-12-25 with Go's type checker on the upgraded consumer, tests inc
 | Consumer | Upgrade | Gone | of them compile | Changed | Unchecked uses | Lines with errors |
 |---|---|---|---|---|---|---|
 | glow v1.5.1 | glamour v0.6.0 to v1.0.0 | 1 | 0 | 0 | 0 | 1 |
-| lazydocker v0.23.1 | docker v20.10.27 (a commit after it) to v28.5.2 | 10 | 0 | 23 | 75 | 23 |
+| lazydocker v0.23.1 | docker v20.10.27 (a commit after it) to v28.5.2 | 10 | 0 | 23 | 102 | 23 |
 | git-chglog v0.15.4 | urfave/cli v2.24.3 to v3.6.0 | 9 | 0 | 7 | 16 | 10 |
 | a small program | cue v0.3.2 to v0.4.0 | 0 | 0 | 2 | 0 | 0 |
 | conftest v0.25.0 | OPA v0.28.0 to v0.44.0 | 0 | 0 | 5 | 0 | 0 |
 | umoci v0.4.7 | urfave/cli v1.22.4 to v2.25.7 | 5 | 0 | 6 | 19 | 53 |
 | glow v1.4.0 | bubbles v0.7.6 to v0.18.0 | 3 | 0 | 11 | 11 | 23 |
 | caddy v2.3.0 | certmagic v0.12.1 (a commit after it) to v0.17.0 | 8 | 0 | 11 | 17 | 26 |
-| k9s v0.24.0 | tview v0.4.7 to v0.8.5 (a fork) | 1 | 0 | 46 | 22 | 225 |
+| k9s v0.24.0 | tview v0.4.7 to v0.8.5 (a fork) | 1 | 0 | 65 | 22 | 225 |
 | scany v1.2.1 | pgx v4.10.1 to v5.5.0 | 1 | 0 | 6 | 0 | 9 |
 | viper v1.8.1 | go-toml v1.9.3 to v2.0.6 | 4 | 0 | 0 | 0 | 2 |
+
+The names that docker and urfave/cli moved to another type, leaving the old name for it, are unchecked. A method of tview that several types of k9s get by embedding counts once for each of tview's types that they name.
 
 Every function, type, method or field that the compiler does not find after an upgrade is in the report: gone, changed or unchecked. The lines with errors that the report does not name have these causes:
 
@@ -155,6 +163,12 @@ Every function, type, method or field that the compiler does not find after an u
 **When** the report finds no other change
 **Then** it counts at least one unchecked use, names that module, does not say that the upgrade is safe, and names the build command.
 
+### AC: old-index (verifies REQ:say-what-is-unknown)
+
+**Given** a consumer with a new file that calls a removed method, and a changed one, neither indexed yet
+**When** I run the report
+**Then** it says that the index is older than two files, and names `codegrapher sync`.
+
 ### AC: promoted-method (verifies REQ:four-groups, REQ:say-what-is-unknown)
 
 **Given** a library that replaces a method by one of an embedded type, and moves a second type to another package, leaving `type T = other.T`
@@ -171,7 +185,7 @@ Every function, type, method or field that the compiler does not find after an u
 
 **Given** a consumer whose dependency is not on this machine, and code that calls a method through one of its types
 **When** I run the report for a library that declares a method of that name
-**Then** the call is counted as unchecked, and one with a name that the library does not declare is not.
+**Then** the call is counted as unchecked, also next to a call of a function with the same name in the library, and one with a name that the library does not declare is not.
 
 ### AC: checked-members (verifies REQ:resolve-types, REQ:say-what-is-unknown)
 
@@ -183,13 +197,13 @@ Every function, type, method or field that the compiler does not find after an u
 
 **Given** a library type that becomes another name for one of a second package
 **When** I run the report for a consumer that uses its fields
-**Then** a field with the same type and tag has no change found, and the others are unchecked.
+**Then** they are unchecked, and the type is changed.
 
 ### AC: promoted-from-other-module (verifies REQ:resolve-types)
 
-**Given** a library type that embeds one of another module, and a next version that requires a newer version of that module
-**When** I run the report for a consumer that calls a promoted method
-**Then** the call is unchecked if that newer version lacks the method, or is not on this machine.
+**Given** a library type that embeds one of another module, and a next version that drops the type's own method. The other module has it after the upgrade: through a third module in a newer version, in a version that a `replace` no longer covers, in a large file, or in a linked one.
+**When** I run the report for a consumer that calls the method
+**Then** the call is unchecked, not gone, with the embedded type as the reason.
 
 ### AC: old-go-mod (verifies REQ:resolve-types, REQ:report-command)
 
@@ -301,9 +315,9 @@ Every function, type, method or field that the compiler does not find after an u
 
 ### AC: hostile-library (verifies REQ:local-sources)
 
-**Given** a library clone with links out of its folder, a content filter and a hook, and libraries made to exhaust the parser's memory, its depth, or the type checker's time
+**Given** a library clone with links out of its folder, a content filter and a hook, and libraries made to exhaust memory, the stack or the time
 **When** I run the report
-**Then** no file outside the clone is read as part of it, no program of the clone runs, memory and time stay bounded, and what was not read is unchecked.
+**Then** no file outside the clone is read as part of it, no program of the clone runs, memory and time stay bounded, what was not read is unchecked with the reason, and no process is left, even if the one that asked is killed.
 
 ### AC: author-sees-versions (verifies REQ:author-view)
 
