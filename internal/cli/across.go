@@ -99,7 +99,9 @@ func clonesToName(limit int) int {
 
 // writeReport writes what an answer across repositories rests on.
 func writeReport(w io.Writer, r *across.Report, note string) {
-	_, _ = fmt.Fprintln(w, "Repositories:")
+	if len(r.Repositories) > 0 {
+		_, _ = fmt.Fprintln(w, "Repositories:")
+	}
 	for _, repo := range r.Repositories {
 		_, _ = fmt.Fprintf(w, "  %d %s\n", repo.Results, describeRepo(repo))
 	}

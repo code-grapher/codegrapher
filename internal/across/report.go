@@ -57,6 +57,7 @@ type RepoReport struct {
 
 // Report describes the repositories that hold refs, and all that may hold more:
 // those asked through an old index, those not asked and those that could not be.
+// After Usage it describes every repository asked, with or without a use.
 // Requirements are listed with the neighbour they concern. At most maxClones
 // clones that were not asked are named; 0 names all, with all their modules.
 func (s *Set) Report(refs []query.SymbolRef, maxClones int) *Report {
@@ -75,7 +76,7 @@ func (s *Set) Report(refs []query.SymbolRef, maxClones int) *Report {
 	why := map[*Repo]string{}
 	var used []*Repo
 	for i, r := range asked {
-		if r == s.here || count[r.Name] > 0 || stale[i] != "" {
+		if r == s.here || s.users || count[r.Name] > 0 || stale[i] != "" {
 			used = append(used, r)
 			why[r] = stale[i]
 		}
@@ -109,6 +110,9 @@ func (s *Set) Report(refs []query.SymbolRef, maxClones int) *Report {
 		rep.Requires = slices.Compact(rep.Requires)
 		out.Repositories[i] = rep
 	})
+	if s.users && stale[0] == "" {
+		out.Repositories = out.Repositories[1:] // it is not one of its users
+	}
 	for _, r := range s.neighbors {
 		if r.failure != nil {
 			out.Skipped = append(out.Skipped, *r.failure)

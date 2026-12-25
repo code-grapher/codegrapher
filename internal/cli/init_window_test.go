@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,11 @@ import (
 	"github.com/specscore/codegrapher/store"
 )
 
-const initHelperRoot = "CODEGRAPHER_TEST_INIT_ROOT"
+const (
+	initHelperRoot = "CODEGRAPHER_TEST_INIT_ROOT"
+	initWindowEnd  = "CODEGRAPHER_TEST_INIT_END"    // see TestInitWindowLeavesNoProcess
+	initWindowPIDs = "CODEGRAPHER_TEST_INIT_SCRIPT" // the file for the script's process ids
+)
 
 // TestInitHelperProcess is the `init` that TestInitIsIncompleteUntilFilled kills.
 func TestInitHelperProcess(t *testing.T) {
@@ -57,15 +62,18 @@ func TestInitIsIncompleteUntilFilled(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(root, ".codegraph")); err != nil {
 		t.Fatal(err)
 	}
-	bin, waiting, release := filepath.Join(dir, "bin"), filepath.Join(dir, "waiting"), filepath.Join(dir, "release")
+	bin, waiting := filepath.Join(dir, "bin"), filepath.Join(dir, "waiting")
 	if err := os.Mkdir(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// This git waits once the index has a store.
+	// This git waits once the index has a store, until the test removes its
+	// folder or is gone itself.
 	script := `#!/bin/sh
 if [ -n "$(find '` + root + `/.codegraph' -name '*.db' 2>/dev/null)" ]; then
 	: >'` + waiting + `'
-	while [ ! -e '` + release + `' ]; do sleep 0.05; done
+	[ -z "$` + initWindowPIDs + `" ] || echo $$ >>"$` + initWindowPIDs + `"
+	while [ -e "$0" ] && kill -0 ` + strconv.Itoa(os.Getpid()) + ` 2>/dev/null; do sleep 0.05; done
+	exit 1
 fi
 exec '` + git + `' "$@"
 `
@@ -85,10 +93,7 @@ exec '` + git + `' "$@"
 			_ = writer.Wait()
 		}
 	}
-	defer func() {
-		kill()
-		_ = os.WriteFile(release, nil, 0o644) // ends the script
-	}()
+	defer kill()
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if _, err := os.Stat(waiting); err == nil {
 			break
@@ -96,6 +101,13 @@ exec '` + git + `' "$@"
 		if time.Now().After(deadline) {
 			t.Fatal("init never asked git with a store in place")
 		}
+	}
+
+	switch os.Getenv(initWindowEnd) {
+	case "failure":
+		t.Fatal("as asked")
+	case "killed":
+		time.Sleep(time.Minute)
 	}
 
 	check := func(state indexer.ReadState, text string) {
@@ -122,6 +134,61 @@ exec '` + git + `' "$@"
 	mustRun(t, "sync", root)
 	if out := mustRun(t, "callers", "Run", "-p", root, "--json"); strings.Contains(out, "indexWarning") || !strings.Contains(out, `"main"`) {
 		t.Errorf("sync did not repair the index:\n%s", out)
+	}
+}
+
+// However the test above ends, the git that waits in it ends too.
+func TestInitWindowLeavesNoProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the slow git is a shell script")
+	}
+	for _, name := range []string{"git", "ps"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skip("needs " + name)
+		}
+	}
+	for _, end := range []string{"pass", "failure", "killed"} {
+		t.Run(end, func(t *testing.T) {
+			pids := filepath.Join(t.TempDir(), "pids")
+			inner := exec.Command(os.Args[0], "-test.run=^TestInitIsIncompleteUntilFilled$")
+			inner.Env = append(os.Environ(), initWindowEnd+"="+end, initWindowPIDs+"="+pids, "TMPDIR="+t.TempDir())
+			if err := inner.Start(); err != nil {
+				t.Fatal(err)
+			}
+			started := func() bool {
+				data, _ := os.ReadFile(pids)
+				return bytes.HasSuffix(data, []byte("\n"))
+			}
+			if end == "killed" {
+				eventually(t, "the script to start", started)
+				_ = inner.Process.Kill()
+			}
+			if err := inner.Wait(); (err == nil) != (end == "pass") {
+				t.Errorf("the test ended with %v", err)
+			}
+			if !started() {
+				t.Fatal("the script never waited")
+			}
+			data, err := os.ReadFile(pids)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, pid := range strings.Fields(string(data)) {
+				eventually(t, "the script to end", func() bool {
+					stat, _ := exec.Command("ps", "-o", "stat=", "-p", pid).Output()
+					return len(bytes.TrimSpace(stat)) == 0 || stat[0] == 'Z' // ended, but nobody asked
+				})
+			}
+		})
+	}
+}
+
+func eventually(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("waited in vain for %s", what)
+		}
 	}
 }
 

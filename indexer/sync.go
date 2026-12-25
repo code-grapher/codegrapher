@@ -683,11 +683,13 @@ const indexedGitHeadKey = "indexed_git_head"
 // catching clean commits made after indexing. Non-git projects, and old
 // indexes without a revision stamp, retain the filesystem/hash fallback.
 func (idx *Indexer) GetChangedFiles() ChangedFiles {
-	changes, _ := idx.changedFilesForRead()
+	changes, _ := idx.ChangedFilesForRead()
 	return changes
 }
 
-func (idx *Indexer) changedFilesForRead() (ChangedFiles, error) {
+// ChangedFilesForRead is GetChangedFiles for callers that must not take a failure
+// for "nothing changed".
+func (idx *Indexer) ChangedFilesForRead() (ChangedFiles, error) {
 	if tracked, err := idx.allTrackedFiles(); err == nil && idx.hasEmbeddedRepository(tracked) {
 		return idx.getChangedFilesByScan(true)
 	} else if err != nil {
@@ -780,7 +782,7 @@ func (idx *Indexer) refreshForRead(opts Options) (SyncResult, error) {
 	// candidate). Dirtiness is therefore sticky here: only a whole-tree build
 	// or sync may record "clean" from scratch.
 	dirtyBefore := stickyDirty(idx.recordedDirty(), workingTreeDirty(idx.root))
-	changes, err := idx.changedFilesForRead()
+	changes, err := idx.ChangedFilesForRead()
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("inspect index freshness: %w", err)
 	}

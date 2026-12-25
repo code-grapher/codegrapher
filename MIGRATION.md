@@ -214,6 +214,15 @@ No field was removed or renamed, but programs that read this output can notice:
   `--across-repos` also `repo`, `repositories`, `skipped`, `notAsked`,
   `notAskedTotal` and `unlinkedCallsAtLeast`.
 
+### Index rebuild for `upgrade-report` and `usage`
+
+Extraction version 20 records every use of another module's names; before, only
+calls, composite literals and types in signatures were. Run `codegrapher sync`
+once in each repository: it rebuilds the index. Until then other commands answer
+as before, with a warning; `upgrade-report` and `usage` refuse; and with
+`--across-repos`, a clone whose index has another version is `skipped`, with the
+command. `callers`, `callees` and `impact` give the same answers as before.
+
 ### JSON output from an incomplete index
 
 While an update of the index runs, or after one was interrupted, JSON answers of

@@ -38,8 +38,9 @@ type goExternalTarget struct {
 }
 
 // goExternalRefs returns those of refs that denote declarations of other
-// packages. refs must have been extracted from f.
-func goExternalRefs(f *ast.File, fset *token.FileSet, refs []model.UnresolvedReference) []model.ExternalReference {
+// packages, and the uses in f that refs does not hold. refs must have been
+// extracted from f; node returns the ID of the node that a declaration belongs to.
+func goExternalRefs(f *ast.File, fset *token.FileSet, refs []model.UnresolvedReference, node func(ast.Decl, ast.Spec) string) []model.ExternalReference {
 	x := &goExternalScope{cases: map[ast.Node][]ast.Expr{}}
 	external := false
 	for _, spec := range f.Imports {
@@ -128,7 +129,76 @@ func goExternalRefs(f *ast.File, fset *token.FileSet, refs []model.UnresolvedRef
 			})
 		}
 	}
-	return out
+	return x.addUses(out, f, fset, node)
+}
+
+// addUses adds the uses of declarations of other packages that refs lacks, once
+// per node: names of a package anywhere, calls of methods in declarations that
+// have no node of their own, and the types whose fields are used.
+func (x *goExternalScope) addUses(refs []model.ExternalReference, f *ast.File, fset *token.FileSet, node func(ast.Decl, ast.Spec) string) []model.ExternalReference {
+	type use struct {
+		from   string
+		fields bool
+		goExternalTarget
+	}
+	seen := map[use]bool{}
+	for _, r := range refs {
+		seen[use{r.FromNodeID, false, goExternalTarget{r.Package, r.PackageName, r.Receiver, r.Name}}] = true
+	}
+	visit := func(from string, root ast.Node) {
+		add := func(pos token.Pos, kind model.EdgeKind, targets []goExternalTarget) {
+			for _, t := range targets {
+				u := use{from, kind == model.EdgeFields, t}
+				if seen[u] {
+					continue
+				}
+				seen[u] = true
+				refs = append(refs, model.ExternalReference{FromNodeID: from, Package: t.pkg, PackageName: t.pkgName,
+					Receiver: t.receiver, Name: t.name, Kind: kind, Line: fset.Position(pos).Line})
+			}
+		}
+		called := map[*ast.SelectorExpr]bool{}
+		ast.Inspect(root, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				if sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok {
+					called[sel] = true
+				}
+			case *ast.CompositeLit:
+				if n.Type != nil && len(n.Elts) > 0 {
+					add(n.Pos(), model.EdgeFields, x.namedType(n.Type, 0))
+				}
+			case *ast.SelectorExpr:
+				if t := x.packageMember(n); t != nil {
+					add(n.Pos(), model.EdgeUses, t)
+					return false
+				}
+				targets := x.selected(n)
+				if called[n] {
+					add(n.Pos(), model.EdgeUses, targets)
+					break
+				}
+				for i, t := range targets {
+					targets[i] = goExternalTarget{t.pkg, t.pkgName, "", t.receiver}
+				}
+				add(n.Pos(), model.EdgeFields, targets)
+			}
+			return true
+		})
+	}
+	for _, decl := range f.Decls {
+		group, ok := decl.(*ast.GenDecl)
+		if !ok {
+			visit(node(decl, nil), decl)
+			continue
+		}
+		for _, spec := range group.Specs {
+			if _, ok := spec.(*ast.ImportSpec); !ok {
+				visit(node(decl, spec), spec)
+			}
+		}
+	}
+	return refs
 }
 
 // goDecl returns the syntax that declares id in this file, or nil. The parser
@@ -190,7 +260,7 @@ func (x *goExternalScope) packageMember(sel *ast.SelectorExpr) []goExternalTarge
 		if imp.alias != "" {
 			continue
 		}
-		if goImportBaseName(imp.path) == id.Name {
+		if GoImportBaseName(imp.path) == id.Name {
 			return member(imp, id.Name)
 		}
 		candidates = append(candidates, member(imp, id.Name)...)
@@ -454,8 +524,8 @@ func (x *goExternalScope) packagesIn(typ ast.Expr, depth int) []goExternalTarget
 
 var goMajorVersionSegment = regexp.MustCompile(`^v[0-9]+$`)
 
-// goImportBaseName is the package name an import path suggests.
-func goImportBaseName(importPath string) string {
+// GoImportBaseName is the package name an import path suggests.
+func GoImportBaseName(importPath string) string {
 	name := path.Base(importPath)
 	if goMajorVersionSegment.MatchString(name) {
 		name = path.Base(path.Dir(importPath))
@@ -480,7 +550,7 @@ func GoMayCallMethods(src []byte, startLine, endLine int) bool {
 		if spec.Name != nil {
 			packages[spec.Name.Name] = true
 		} else if p, err := strconv.Unquote(spec.Path.Value); err == nil {
-			packages[goImportBaseName(p)] = true
+			packages[GoImportBaseName(p)] = true
 		}
 	}
 	found := false
