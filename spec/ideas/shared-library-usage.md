@@ -1,11 +1,11 @@
 ---
 format: https://specscore.org/idea-specification
-status: Approved
+status: Rejected
 ---
 
 # Idea: Shared usage of libraries
 
-**Status:** Approved
+**Status:** Rejected
 **Date:** 2026-12-25
 **Owner:** alex
 **Promotes To:** —
@@ -68,6 +68,26 @@ No cloud, no CI step. Two tests, after the upgrade report exists:
 - Fewer than three of the eight agree to send the preview as it is.
 
 The numbers are judgement, not statistics. They are fixed here so that they cannot be moved afterwards.
+
+## Result of test 1
+
+**Stopped on 2026-12-25 by the first stop rule.** The report found nothing useful that a build did not. No cloud part is built, and test 2 is not run.
+
+The library was `sneat-go-core`, the version of CodeGrapher v0.28.0. The six repositories were contactus, calendarius, listus, assetus, trackus and togethered: 70 upgrades, namely the last ones and every earlier one whose commit also changed Go code. One is left out, as its code failed `go vet` before the upgrade.
+
+| | Upgrades | What the report said |
+|---|---|---|
+| `go vet` failed afterwards | 11 | It named the cause in 3. The other 8 failed because the upgrade raised other libraries, which the report does not read. |
+| `go vet` passed | 58 | It listed a change in 8. None needed action. One was not visible to a build: a capital letter in an error text. |
+
+- **Time, median:** 2.1 seconds for the report and 2.0 for the first index, against 2.3 for `go get` and `go vet` with the libraries already downloaded.
+- **Not tested:** deprecated names, as these upgrades had none, and `codegrapher usage`.
+- **Limits:** one library, one owner, and versions before v1.0.0, whose repositories are updated together.
+- **Learned:** an upgrade breaks more often through the libraries that it raises than through the one that was named.
+
+The scripts and all results are on the branch [`parked/multi-version-code-index-prototype`](https://github.com/code-grapher/codegrapher/tree/parked/multi-version-code-index-prototype/prototypes/upgrade-report-test).
+
+**What would reopen it:** a library whose upgrades often break its users, where the report names the cause before they build, or an author who decides differently after seeing `codegrapher usage`.
 
 ## Not Doing (and Why)
 
