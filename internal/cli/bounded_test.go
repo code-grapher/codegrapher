@@ -215,3 +215,24 @@ func TestWriteRefsGroupsDirectories(t *testing.T) {
 		t.Errorf("got\n%swant\n%s", b.String(), want)
 	}
 }
+
+// An exact name is looked up as such: the size of a search result page does not
+// limit how many definitions an answer covers.
+func TestAnswersCoverEveryDefinitionOfAName(t *testing.T) {
+	const n = 70
+	root := t.TempDir()
+	files := map[string]string{"go.mod": "module example.com/dup\n\ngo 1.24\n"}
+	for i := range n {
+		files[fmt.Sprintf("p%02d/p.go", i)] = fmt.Sprintf("package p\n\nfunc Dup() { leaf() }\n\nfunc leaf() {}\n\nfunc Use%02d() { Dup() }\n", i)
+	}
+	indexProject(t, root, files)
+	for verb, want := range map[string]int{"callers": n, "callees": n, "impact": 2 * n} {
+		r := runJSON(t, verb, "Dup", "-p", root, "--limit", "0")
+		if got := len(r.Callers) + len(r.Callees) + len(r.Affected); got != want || r.Total != want {
+			t.Errorf("%s: %d results, total %d; want %d", verb, got, r.Total, want)
+		}
+	}
+	if r := runJSON(t, "impact", "Dup", "-p", root); r.Total != 2*n || *r.Truncated {
+		t.Errorf("impact: total %d, truncated %v; want %d, false", r.Total, *r.Truncated, 2*n)
+	}
+}

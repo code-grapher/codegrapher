@@ -232,33 +232,20 @@ func SearchNodes(s *store.Store, rawQuery string, opts SearchOptions) ([]model.S
 // Symbol matching (CLI verb assembly)
 // -----------------------------------------------------------------------
 
-// verbMatches mirrors the CLI verbs' symbol resolution: a full searchNodes
-// pipeline call with limit 50 (src/bin/codegraph.ts callers/callees/impact).
-func verbMatches(s *store.Store, symbol string) ([]model.SearchResult, error) {
-	return SearchNodes(s, symbol, SearchOptions{Limit: 50})
-}
-
-// isExactVerbMatch mirrors the CLI's exact-match filter:
-// node.name === symbol || name.endsWith("."+symbol) || name.endsWith("::"+symbol).
-func isExactVerbMatch(name, symbol string) bool {
-	return name == symbol ||
-		strings.HasSuffix(name, "."+symbol) ||
-		strings.HasSuffix(name, "::"+symbol)
-}
-
-// targetsOf returns the definitions a verb answers for: the exact matches, or
-// the best match when there is none.
-func targetsOf(matches []model.SearchResult, symbol string) []model.Node {
-	var out []model.Node
-	for _, m := range matches {
-		if isExactVerbMatch(m.Node.Name, symbol) {
-			out = append(out, m.Node)
-		}
+// verbTargets returns the definitions that callers, callees and impact answer
+// for: every node named symbol, or `x.symbol` or `x::symbol`; without one, the
+// best search result. The original took them from one page of 50 search results,
+// which left definitions out without saying so.
+func verbTargets(s *store.Store, symbol string) ([]model.Node, error) {
+	exact, err := s.GetNodesByNameEnding(symbol)
+	if err != nil || len(exact) > 0 {
+		return exact, err
 	}
-	if len(out) == 0 && len(matches) > 0 {
-		out = append(out, matches[0].Node)
+	matches, err := SearchNodes(s, symbol, SearchOptions{Limit: 50})
+	if err != nil || len(matches) == 0 {
+		return nil, err
 	}
-	return out
+	return []model.Node{matches[0].Node}, nil
 }
 
 // HasExactMatch reports whether s contains a symbol whose name exactly matches
@@ -268,16 +255,8 @@ func targetsOf(matches []model.SearchResult, symbol string) []model.Node {
 // substring hit from a scope where the symbol appears only as a substring
 // (e.g. "get" matching "Widget").
 func HasExactMatch(s *store.Store, symbol string) (bool, error) {
-	matches, err := verbMatches(s, symbol)
-	if err != nil {
-		return false, err
-	}
-	for _, m := range matches {
-		if isExactVerbMatch(m.Node.Name, symbol) {
-			return true, nil
-		}
-	}
-	return false, nil
+	exact, err := s.GetNodesByNameEnding(symbol)
+	return len(exact) > 0, err
 }
 
 // verbLimit is the default number of callers/callees returned.
@@ -295,14 +274,11 @@ func Callers(s *store.Store, symbol string) (*CallersResult, error) {
 
 // CallersWithLimit is Callers returning at most limit nodes; 0 returns all.
 func CallersWithLimit(s *store.Store, symbol string, limit int) (*CallersResult, error) {
-	matches, err := verbMatches(s, symbol)
+	targets, err := verbTargets(s, symbol)
 	if err != nil {
 		return nil, err
 	}
 	refs := []SymbolRef{}
-	if len(matches) == 0 {
-		return &CallersResult{Symbol: symbol, Callers: refs}, nil
-	}
 
 	seen := make(map[string]struct{})
 	collect := func(nodeID string) error {
@@ -320,22 +296,13 @@ func CallersWithLimit(s *store.Store, symbol string, limit int) (*CallersResult,
 		return nil
 	}
 
-	for _, m := range matches {
-		if !isExactVerbMatch(m.Node.Name, symbol) && len(matches) > 1 {
-			continue
-		}
-		if err := collect(m.Node.ID); err != nil {
-			return nil, err
-		}
-	}
-	// Fallback: if the exact filter removed everything, use the top match.
-	if len(refs) == 0 {
-		if err := collect(matches[0].Node.ID); err != nil {
+	for _, n := range targets {
+		if err := collect(n.ID); err != nil {
 			return nil, err
 		}
 	}
 	refs, totals := Bound(refs, limit)
-	return &CallersResult{Symbol: symbol, Callers: refs, Totals: totals, Targets: targetsOf(matches, symbol)}, nil
+	return &CallersResult{Symbol: symbol, Callers: refs, Totals: totals, Targets: targets}, nil
 }
 
 // Callees returns the set of nodes called by any definition matching symbol.
@@ -345,14 +312,11 @@ func Callees(s *store.Store, symbol string) (*CalleesResult, error) {
 
 // CalleesWithLimit is Callees returning at most limit nodes; 0 returns all.
 func CalleesWithLimit(s *store.Store, symbol string, limit int) (*CalleesResult, error) {
-	matches, err := verbMatches(s, symbol)
+	targets, err := verbTargets(s, symbol)
 	if err != nil {
 		return nil, err
 	}
 	refs := []SymbolRef{}
-	if len(matches) == 0 {
-		return &CalleesResult{Symbol: symbol, Callees: refs}, nil
-	}
 
 	seen := make(map[string]struct{})
 	collect := func(nodeID string) error {
@@ -370,21 +334,13 @@ func CalleesWithLimit(s *store.Store, symbol string, limit int) (*CalleesResult,
 		return nil
 	}
 
-	for _, m := range matches {
-		if !isExactVerbMatch(m.Node.Name, symbol) && len(matches) > 1 {
-			continue
-		}
-		if err := collect(m.Node.ID); err != nil {
-			return nil, err
-		}
-	}
-	if len(refs) == 0 {
-		if err := collect(matches[0].Node.ID); err != nil {
+	for _, n := range targets {
+		if err := collect(n.ID); err != nil {
 			return nil, err
 		}
 	}
 	refs, totals := Bound(refs, limit)
-	return &CalleesResult{Symbol: symbol, Callees: refs, Totals: totals, Targets: targetsOf(matches, symbol)}, nil
+	return &CalleesResult{Symbol: symbol, Callees: refs, Totals: totals, Targets: targets}, nil
 }
 
 // -----------------------------------------------------------------------
@@ -403,15 +359,12 @@ func ImpactDepth(depth int) int {
 // Mirrors the impact verb assembly in src/bin/codegraph.ts.
 func Impact(s *store.Store, symbol string, depth int) (*ImpactResult, error) {
 	depth = ImpactDepth(depth)
-	matches, err := verbMatches(s, symbol)
+	targets, err := verbTargets(s, symbol)
 	if err != nil {
 		return nil, err
 	}
-	if len(matches) == 0 {
-		return &ImpactResult{Symbol: symbol, Depth: depth, Affected: []SymbolRef{}}, nil
-	}
 
-	// Merge impact subgraphs across all exact-matching symbols.
+	// Merge impact subgraphs across all the definitions.
 	mergedNodes := make(map[string]model.Node)
 	direct := make(map[string]model.Node)
 	seenEdges := make(map[string]struct{})
@@ -436,18 +389,8 @@ func Impact(s *store.Store, symbol string, depth int) (*ImpactResult, error) {
 		return nil
 	}
 
-	for _, m := range matches {
-		if !isExactVerbMatch(m.Node.Name, symbol) && len(matches) > 1 {
-			continue
-		}
-		if err := merge(m.Node); err != nil {
-			return nil, err
-		}
-	}
-
-	// Fallback to top match if the exact filter removed everything.
-	if len(mergedNodes) == 0 {
-		if err := merge(matches[0].Node); err != nil {
+	for _, n := range targets {
+		if err := merge(n); err != nil {
 			return nil, err
 		}
 	}
@@ -463,7 +406,7 @@ func Impact(s *store.Store, symbol string, depth int) (*ImpactResult, error) {
 		Totals:     totals,
 		Direct:     len(directRefs),
 		DirectRefs: directRefs,
-		Targets:    targetsOf(matches, symbol),
+		Targets:    targets,
 	}, nil
 }
 

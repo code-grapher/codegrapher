@@ -162,6 +162,19 @@ func (s *Store) GetNodesByName(name string) ([]model.Node, error) {
 	return scanNodes(rows)
 }
 
+// GetNodesByNameEnding returns nodes named name, or whose name ends with it
+// after a "." or "::".
+func (s *Store) GetNodesByNameEnding(name string) ([]model.Node, error) {
+	rows, err := s.db.Query(`SELECT `+nodeColumns+` FROM nodes WHERE rowid IN (
+			SELECT rowid FROM nodes WHERE name = ?1
+			OR substr(name, -length(?1) - 1) = '.' || ?1 OR substr(name, -length(?1) - 2) = '::' || ?1)
+		ORDER BY file_path, start_line, id`, name)
+	if err != nil {
+		return nil, err
+	}
+	return scanNodes(rows)
+}
+
 // GetNodesByQualifiedNameExact returns nodes whose qualified name matches exactly.
 func (s *Store) GetNodesByQualifiedNameExact(qualifiedName string) ([]model.Node, error) {
 	rows, err := s.db.Query(
