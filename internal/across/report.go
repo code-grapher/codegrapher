@@ -59,7 +59,7 @@ func (s *Set) Report(refs []query.SymbolRef) *Report {
 			// A link between two neighbours is listed with the one that asks.
 			if l.user.repo == r && r != s.here || l.used.repo == r && l.user.repo == s.here {
 				if l.used.repo == s.here || slices.Contains(used, l.used.repo) {
-					rep.Requires = append(rep.Requires, requirement(l.user, l.used))
+					rep.Requires = append(rep.Requires, requirement(l))
 				}
 			}
 		}
@@ -81,5 +81,9 @@ func (s *Set) Report(refs []query.SymbolRef) *Report {
 			out.Skipped = append(out.Skipped, *r.failure)
 		}
 	}
+	for m := range s.missing {
+		out.Skipped = append(out.Skipped, m)
+	}
+	slices.SortFunc(out.Skipped, func(a, b Skipped) int { return strings.Compare(a.Path, b.Path) })
 	return out
 }

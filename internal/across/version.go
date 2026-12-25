@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -32,31 +31,19 @@ const (
 	MatchUnknown   = "unknown"
 )
 
-// requirement compares what user asks for with the indexed state of used.
-func requirement(user, used *mod) Requirement {
-	r := Requirement{By: user.repo.Name, Module: used.path, Indexed: used.repo.commit, Match: MatchUnknown}
-	r.Version, _ = user.requires(used.path)
+// requirement compares what the user of a link asks for with the indexed state
+// of what it uses.
+func requirement(l link) Requirement {
+	user, used := l.user, l.used
+	r := Requirement{By: user.repo.Name, Module: l.as, Indexed: used.repo.commit, Match: MatchUnknown}
+	r.Version, _ = user.requires(l.as)
 	if !printable(r.Version) {
 		r.Version = ""
 	}
-	for _, rep := range user.file.Replaces {
-		if rep.OldPath != used.path || (rep.OldVersion != "" && rep.OldVersion != r.Version) || !printable(rep.NewPath+rep.NewVersion) {
-			continue
-		}
+	if rep, ok := user.replaces[l.as]; ok {
 		r.Replace = strings.TrimSpace(rep.NewPath + " " + rep.NewVersion)
-		if rep.NewVersion == "" { // a folder: the go command uses its files as they are
-			dir := filepath.FromSlash(rep.NewPath)
-			if !filepath.IsAbs(dir) {
-				dir = filepath.Join(user.repo.Root, filepath.FromSlash(user.dir), dir)
-			}
-			r.Match = MatchDifferent
-			if realPath(dir) == realPath(filepath.Join(used.repo.Root, filepath.FromSlash(used.dir))) {
-				r.Match = MatchSame
-			}
-			return r
-		}
-		if rep.NewPath != used.path {
-			r.Match = MatchDifferent
+		if rep.NewVersion == "" { // the go command uses the files in the folder as they are
+			r.Match = MatchSame
 			return r
 		}
 		r.Version = rep.NewVersion

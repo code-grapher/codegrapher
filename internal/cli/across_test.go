@@ -422,11 +422,10 @@ func TestAcrossReposStatesTheVersion(t *testing.T) {
 		reindex(t, core)
 		head := gitOutput(t, core, "rev-parse", "HEAD")
 		for version, want := range map[string]string{
-			"v0.0.0-20260101000000-" + head[:12]:                                 across.MatchSame,
-			"v0.0.0-20260101000000-0123456789ab":                                 across.MatchDifferent,
-			"v1.0.0\n\nreplace example.com/acme/core => ../core":                 across.MatchSame,
-			"v1.0.0\n\nreplace example.com/acme/core => ../fork":                 across.MatchDifferent,
-			"v1.0.0\n\nreplace example.com/acme/core => example.com/fork v1.1.0": across.MatchDifferent,
+			"v0.0.0-20260101000000-" + head[:12]:                                      across.MatchSame,
+			"v0.0.0-20260101000000-0123456789ab":                                      across.MatchDifferent,
+			"v1.0.0\n\nreplace example.com/acme/core => ../core":                      across.MatchSame,
+			"v1.0.0\n\nreplace example.com/acme/core => example.com/acme/core v1.0.1": across.MatchUnknown,
 		} {
 			writeFiles(t, app, map[string]string{"go.mod": requireCore("example.com/acme/app", version)})
 			if r := requirement(); r.Match != want {
@@ -554,6 +553,77 @@ func TestAcrossReposCombinedLimit(t *testing.T) {
 			t.Errorf("JSON: total %d, %d shown, %+v", r.Total, len(r.Callers), r.Repositories)
 		}
 	})
+}
+
+// A replace directive decides what its module imports, as inside one index.
+func TestAcrossReposFollowsReplace(t *testing.T) {
+	dir := t.TempDir()
+	core := coreRepo(t, filepath.Join(dir, "core"))
+	fork := repo(t, filepath.Join(dir, "fork"), map[string]string{"go.mod": coreMod, "core.go": coreSrc})
+	renamed := repo(t, filepath.Join(dir, "renamed"), map[string]string{
+		"go.mod": "module example.net/renamed\n\ngo 1.24\n", "core.go": coreSrc})
+	app := appRepo(t, filepath.Join(dir, "app"))
+	for _, tt := range []struct {
+		replace string
+		want    string // the repository that app's calls lead to; "" for none
+	}{
+		{"", core},
+		{"example.com/acme/core => ../fork", fork},
+		{"example.com/acme/core v1.0.0 => ../fork", fork},
+		{"example.com/acme/core v0.9.0 => ../fork", core},
+		{"example.com/acme/core => ../core", core},
+		{"example.com/acme/core => ../renamed", renamed},
+		{"example.com/acme/core => example.net/renamed v1.1.0", renamed},
+		{"example.com/acme/core => example.com/acme/core v1.1.0", core},
+		{"example.com/acme/core => ../missing", ""},
+		{"example.com/acme/core => example.net/unknown v1.0.0", ""},
+	} {
+		t.Run(tt.replace, func(t *testing.T) {
+			mod := requireCore("example.com/acme/app", "v1.0.0")
+			if tt.replace != "" {
+				mod += "\nreplace " + tt.replace + "\n"
+			}
+			writeFiles(t, app, map[string]string{"go.mod": mod})
+			var want []string
+			if tt.want != "" {
+				want = []string{filepath.Base(tt.want) + ":core.go:9:Greet"}
+			}
+			r := runAcross(t, "callees", "Run", "-p", app)
+			wantRefs(t, r.Callees, want...)
+			if missing := strings.HasSuffix(tt.replace, "missing"); missing != (len(r.Skipped) == 1) {
+				t.Errorf("skipped %+v, want an entry only for a folder without a clone", r.Skipped)
+			}
+			for _, provider := range []string{core, fork, renamed} {
+				var callers []string
+				// Unless a directive picks a folder, the repository asked stands for
+				// its own module.
+				if provider == tt.want || provider == fork && tt.want == core && !strings.HasSuffix(tt.replace, "../core") {
+					callers = []string{"app:app.go:5:Run"}
+				}
+				if got := refStrings(runAcross(t, "callers", "Greet", "-p", provider).Callers); !slices.Equal(got, callers) {
+					t.Errorf("callers in %s = %q, want %q", filepath.Base(provider), got, callers)
+				}
+			}
+			if steps := pathNames(t, app); (len(steps) == 3) != (tt.want != "") {
+				t.Errorf("path = %v, want one only with a replacement that is cloned", steps)
+			}
+		})
+	}
+}
+
+// pathNames returns the names on the path from Run in root to inner.
+func pathNames(t *testing.T, root string) []string {
+	t.Helper()
+	out, _ := runCmd(t, NewRootCmd(), "path", "Run", "inner", "-p", root, "--across-repos", "--json")
+	var r acrossJSON
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var names []string
+	for _, s := range r.Steps {
+		names = append(names, s.Symbol.Name)
+	}
+	return names
 }
 
 // Neighbouring files are untrusted: a go.mod or an index must not lead out of

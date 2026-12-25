@@ -32,22 +32,16 @@ func (s *Set) Reachable(users bool) []*Repo {
 	for queue := []*Repo{s.here}; len(queue) > 0; queue = queue[1:] {
 		var next []*Repo
 		if users {
-			provided := map[*mod]bool{}
-			for _, m := range queue[0].modules {
-				if s.owners[m.path] == m {
-					provided[m] = true
-				}
-			}
 			for _, r := range s.neighbors {
-				if s.mayUse(r, provided) {
+				if s.mayUse(r, map[*Repo]bool{queue[0]: true}) {
 					next = append(next, r)
 				}
 			}
 		} else {
 			for _, m := range queue[0].modules {
 				for _, req := range m.file.Requires {
-					if used := s.owners[req.Path]; used != nil {
-						next = append(next, used.repo)
+					if l, _, ok := s.importOf(req.Path, m); ok {
+						next = append(next, l.used.repo)
 					}
 				}
 			}
@@ -174,13 +168,30 @@ func (s *Set) DeclaredElsewhere(name string) (root string, ok bool) {
 		if err != nil {
 			return "", false
 		}
+		var ids []string
 		for _, ref := range refs {
-			used := s.resolve(ref.Package)
-			if used == nil || used.repo == s.here || ref.Receiver == model.UnknownReceiver || !used.repo.open() {
+			ids = append(ids, ref.FromNodeID)
+		}
+		nodes, err := st.GetNodesByIDs(ids)
+		if err != nil {
+			return "", false
+		}
+		for _, ref := range refs {
+			n, ok := nodes[ref.FromNodeID]
+			if !ok || ref.Receiver == model.UnknownReceiver {
 				continue
 			}
-			if _, ok := used.repo.declaration(ref); ok {
-				return used.repo.Root, true
+			user := s.here.owner(dirOf(n.FilePath))
+			if user == nil {
+				continue
+			}
+			l, pkg, ok := s.importOf(ref.Package, user)
+			if !ok || l.used.repo == s.here || !l.used.repo.open() {
+				continue
+			}
+			ref.Package = pkg
+			if _, ok := l.used.repo.declaration(ref); ok {
+				return l.used.repo.Root, true
 			}
 		}
 	}

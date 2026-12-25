@@ -3,8 +3,11 @@ package across
 import (
 	"maps"
 	"path"
+	"path/filepath"
 	"slices"
+	"strings"
 
+	"github.com/specscore/codegrapher/gomod"
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/query"
@@ -17,14 +20,20 @@ type Set struct {
 	neighbors []*Repo
 	owners    map[string]*mod     // module path → the clone used for it
 	others    map[string][]string // module path → clones of it that are not used
+	byFolder  map[string]*mod     // folder → the module whose go.mod it holds
+	missing   map[Skipped]bool    // folders that a go.mod names, but no clone holds
 
 	links    map[link]bool
 	results  map[*Repo]int
 	unlinked map[unlinkedCall]bool
 }
 
-// link says that an answer used a declaration of used in user.
-type link struct{ user, used *mod }
+// link says that an answer used a declaration of used in user, which imports it
+// by the module path as.
+type link struct {
+	user, used *mod
+	as         string
+}
 
 // unlinkedCall is a method call that may be a result, but whose receiver type
 // would have to be inferred.
@@ -54,12 +63,14 @@ func Open(idx *indexer.Indexer, stores []*store.Store) (*Set, error) {
 	s := &Set{
 		here: here, neighbors: findNeighbors(here.Root),
 		owners: map[string]*mod{}, others: map[string][]string{},
+		byFolder: map[string]*mod{}, missing: map[Skipped]bool{},
 		links: map[link]bool{}, results: map[*Repo]int{}, unlinked: map[unlinkedCall]bool{},
 	}
 	for _, m := range here.bounds {
 		if m != nil {
 			here.modules = append(here.modules, m)
 			s.owners[m.path] = m
+			s.addFolder(m)
 		}
 	}
 	taken := map[string]bool{"": true}
@@ -70,6 +81,7 @@ func Open(idx *indexer.Indexer, stores []*store.Store) (*Set, error) {
 				continue
 			}
 			for _, m := range r.modules {
+				s.addFolder(m)
 				switch used := s.owners[m.path]; {
 				case used == nil:
 					s.owners[m.path] = m
@@ -79,7 +91,20 @@ func Open(idx *indexer.Indexer, stores []*store.Store) (*Set, error) {
 			}
 		}
 	}
-	for _, r := range s.neighbors {
+	owns := func(r *Repo) bool {
+		return slices.ContainsFunc(r.modules, func(m *mod) bool { return s.owners[m.path] == m })
+	}
+	byUse := slices.Clone(s.neighbors)
+	slices.SortStableFunc(byUse, func(a, b *Repo) int {
+		switch {
+		case owns(a) == owns(b):
+			return 0
+		case owns(a):
+			return -1
+		}
+		return 1
+	})
+	for _, r := range byUse {
 		// Two clones can share a folder name; say more of the path then.
 		if name := r.Name; taken[name] {
 			r.Name = path.Join(path.Base(path.Dir(r.Root)), name)
@@ -87,11 +112,15 @@ func Open(idx *indexer.Indexer, stores []*store.Store) (*Set, error) {
 				r.Name += "'"
 			}
 		}
-		if slices.ContainsFunc(r.modules, func(m *mod) bool { return s.owners[m.path] == m }) {
-			taken[r.Name] = true
-		}
+		taken[r.Name] = true
 	}
 	return s, nil
+}
+
+func (s *Set) addFolder(m *mod) {
+	if dir := realPath(filepath.Join(m.repo.Root, filepath.FromSlash(m.dir))); s.byFolder[dir] == nil {
+		s.byFolder[dir] = m
+	}
 }
 
 // Error reports that this repository's own index cannot be used.
@@ -109,13 +138,41 @@ func (s *Set) Close() {
 // Here returns the repository the question is asked in.
 func (s *Set) Here() *Repo { return s.here }
 
-// resolve returns the module an import path belongs to: the longest module path
-// that is the import path or a parent of it.
-func (s *Set) resolve(importPath string) *mod {
+// importOf returns the link that an import in module from makes, and the path by
+// which the module it leads to knows the package. The longest module path that
+// is the import path or a parent of it decides: a module imports itself, then
+// what a replace directive of its go.mod says, then the clone of that module.
+// It must agree with how one index resolves imports.
+func (s *Set) importOf(importPath string, from *mod) (l link, pkg string, ok bool) {
 	for p := importPath; p != "." && p != "/"; p = path.Dir(p) {
-		if m := s.owners[p]; m != nil {
-			return m
+		used := s.owners[p]
+		if r, replaced := from.replaces[p]; from.path == p {
+			used = from
+		} else if replaced && (r.NewVersion == "" || r.NewPath != p) {
+			if used = s.replacement(from, p, r); used == nil {
+				return link{}, "", false
+			}
 		}
+		if used != nil {
+			return link{from, used, p}, path.Join(used.path, strings.TrimPrefix(importPath, p)), true
+		}
+	}
+	return link{}, "", false
+}
+
+// replacement returns the module that directive r of from puts in place of
+// module as.
+func (s *Set) replacement(from *mod, as string, r gomod.Replace) *mod {
+	dir := from.replacementDir(r)
+	if dir == "" {
+		return s.owners[r.NewPath]
+	}
+	if m := s.byFolder[realPath(dir)]; m != nil {
+		return m
+	}
+	if from.repo == s.here && printable(dir) {
+		s.missing[Skipped{Path: dir, Reason: "go.mod replaces " + as + " with it, but no clone was found there",
+			Fix: "clone it, or add its folder to " + EnvRepos}] = true
 	}
 	return nil
 }
@@ -124,25 +181,18 @@ func (s *Set) resolve(importPath string) *mod {
 // of the targets, nearest repository first. Methods whose receiver type would
 // have to be inferred are counted instead.
 func (s *Set) Users(targets []Located) []Located {
-	type wanted struct {
-		target Located
-		module *mod
-	}
-	bySymbol := map[symbol][]wanted{}
+	bySymbol := map[symbol][]Located{}
 	var names []string
-	usedIn := map[*mod]bool{}
+	declaring := map[*Repo]bool{}
 	methods := map[string]map[*Repo]bool{} // method name → repositories of the targets
 	for _, t := range targets {
 		sym, m := t.Repo.symbolOf(t.Node)
 		if m == nil {
 			continue
 		}
-		if owner := s.resolve(sym.pkg); owner == nil || owner.repo != t.Repo {
-			continue
-		}
-		bySymbol[sym] = append(bySymbol[sym], wanted{t, m})
+		bySymbol[sym] = append(bySymbol[sym], t)
 		names = append(names, sym.name)
-		usedIn[m] = true
+		declaring[t.Repo] = true
 		if sym.receiver != "" {
 			if methods[sym.name] == nil {
 				methods[sym.name] = map[*Repo]bool{}
@@ -155,60 +205,55 @@ func (s *Set) Users(targets []Located) []Located {
 	}
 	var out []Located
 	for _, r := range append([]*Repo{s.here}, s.neighbors...) {
-		if !s.mayUse(r, usedIn) || !r.open() {
+		if !s.mayUse(r, declaring) || !r.open() {
 			continue
 		}
-		out = append(out, s.usersIn(r, names, func(ref model.ExternalReference) (Located, *mod, bool) {
-			sym := symbol{ref.Package, ref.Receiver, ref.Name}
-			for _, w := range bySymbol[sym] {
-				if w.target.Repo != r && w.target.Repo.declares(w.target.Node, ref) {
-					return w.target, w.module, true
+		out = append(out, s.usersIn(r, names, func(ref model.ExternalReference, l link) (Located, bool) {
+			for _, t := range bySymbol[symbol{ref.Package, ref.Receiver, ref.Name}] {
+				if t.Repo == l.used.repo && t.Repo.declares(t.Node, ref) {
+					return t, true
 				}
 			}
-			if s.mayMean(r, ref, methods) {
+			if methods[ref.Name][l.used.repo] && mayMean(ref, l.used) {
 				s.unlinked[unlinkedCall{r, ref.FromNodeID, ref.Name}] = true
 			}
-			return Located{}, nil, false
+			return Located{}, false
 		})...)
 	}
 	return out
 }
 
-// mayMean reports whether ref, a reference of r that denotes no target, can
-// still call one of the methods: when its receiver type is not stated, or gets
-// the method from an embedded type.
-func (s *Set) mayMean(r *Repo, ref model.ExternalReference, methods map[string]map[*Repo]bool) bool {
-	if ref.Receiver == "" {
-		return false
+// mayMean reports whether ref, which denotes no known declaration of used, can
+// still call a method of it: when the receiver type is not stated, or gets the
+// method from an embedded type.
+func mayMean(ref model.ExternalReference, used *mod) bool {
+	if ref.Receiver == "" || ref.Receiver == model.UnknownReceiver {
+		return ref.Receiver != ""
 	}
-	m := s.resolve(ref.Package)
-	if m == nil || m.repo == r || !methods[ref.Name][m.repo] {
-		return false
-	}
-	if ref.Receiver == model.UnknownReceiver {
-		return true
-	}
-	_, declared := m.repo.declaration(ref)
+	_, declared := used.repo.declaration(ref)
 	return !declared
 }
 
-// mayUse reports whether a go.mod of r requires one of the modules.
-func (s *Set) mayUse(r *Repo, modules map[*mod]bool) bool {
-	for m := range modules {
-		if m.repo == r {
-			continue
-		}
-		for _, user := range r.modules {
-			if _, ok := user.requires(m.path); ok && (r == s.here || s.owners[user.path] == user) {
-				return true
-			}
-		}
-	}
-	return false
+// asks reports whether the answer takes module m of r from r. Another clone may
+// be used for it instead.
+func (s *Set) asks(r *Repo, m *mod) bool {
+	owner := s.owners[m.path]
+	return owner == nil || owner.repo == r
 }
 
-// usersIn returns the nodes of r whose references match accepts.
-func (s *Set) usersIn(r *Repo, names []string, match func(model.ExternalReference) (Located, *mod, bool)) []Located {
+// mayUse reports whether a go.mod of r requires a module of the repositories.
+func (s *Set) mayUse(r *Repo, repos map[*Repo]bool) bool {
+	return slices.ContainsFunc(r.modules, func(user *mod) bool {
+		return s.asks(r, user) && slices.ContainsFunc(user.file.Requires, func(req gomod.Require) bool {
+			l, _, ok := s.importOf(req.Path, user)
+			return ok && l.used.repo != r && repos[l.used.repo]
+		})
+	})
+}
+
+// usersIn returns the nodes of r whose references by one of the names match
+// accepts. It gets the reference with the package path that its target goes by.
+func (s *Set) usersIn(r *Repo, names []string, match func(model.ExternalReference, link) (Located, bool)) []Located {
 	var out []Located
 	for _, st := range r.stores {
 		refs, err := st.ExternalRefsByName(names)
@@ -216,40 +261,35 @@ func (s *Set) usersIn(r *Repo, names []string, match func(model.ExternalReferenc
 			r.failWith(err)
 			return nil
 		}
-		type use struct {
-			ref  model.ExternalReference
-			used *mod
-			kind model.EdgeKind
-		}
-		var uses []use
-		var ids []string
-		for _, ref := range refs {
-			target, used, ok := match(ref)
-			if !ok {
-				continue
-			}
-			uses = append(uses, use{ref, used, edgeKind(ref.Kind, target.Node)})
-			ids = append(ids, ref.FromNodeID)
+		ids := make([]string, len(refs))
+		for i, ref := range refs {
+			ids[i] = ref.FromNodeID
 		}
 		nodes, err := st.GetNodesByIDs(ids)
 		if err != nil {
 			r.failWith(err)
 			return nil
 		}
-		for _, u := range uses {
-			n, ok := nodes[u.ref.FromNodeID]
+		for _, ref := range refs {
+			n, ok := nodes[ref.FromNodeID]
 			if !ok {
 				continue
 			}
 			user := r.owner(dirOf(n.FilePath))
-			if _, valid := r.ref(n); !valid || user == nil {
+			if _, valid := r.ref(n); !valid || user == nil || !s.asks(r, user) {
 				continue
 			}
-			if owner := s.owners[user.path]; owner != nil && owner.repo != r {
-				continue // another clone answers for this module
+			l, pkg, ok := s.importOf(ref.Package, user)
+			if !ok || l.used.repo == r {
+				continue
 			}
-			s.links[link{user, u.used}] = true
-			out = append(out, Located{Repo: r, Store: st, Node: n, Line: u.ref.Line, Kind: u.kind})
+			ref.Package = pkg
+			target, ok := match(ref, l)
+			if !ok {
+				continue
+			}
+			s.links[l] = true
+			out = append(out, Located{Repo: r, Store: st, Node: n, Line: ref.Line, Kind: edgeKind(ref.Kind, target.Node)})
 		}
 	}
 	return out
@@ -279,25 +319,27 @@ func (s *Set) Used(r *Repo, st *store.Store, nodes []model.Node) []Located {
 	}
 	var out []Located
 	for _, ref := range refs {
-		used := s.resolve(ref.Package)
-		if used == nil || used.repo == r || !used.repo.open() {
+		user := r.owner(dirOf(files[ref.FromNodeID]))
+		if user == nil {
 			continue
 		}
-		if ref.Receiver == model.UnknownReceiver {
-			s.unlinked[unlinkedCall{r, ref.FromNodeID, ref.Name}] = true
+		l, pkg, ok := s.importOf(ref.Package, user)
+		if !ok || l.used.repo == r || !l.used.repo.open() {
 			continue
 		}
-		target, ok := used.repo.declaration(ref)
+		ref.Package = pkg
+		target, ok := Located{}, false
+		if ref.Receiver != model.UnknownReceiver {
+			target, ok = l.used.repo.declaration(ref)
+		}
 		if !ok {
-			if ref.Receiver != "" && used.repo.failure == nil {
-				// Declared by an embedded type, perhaps of a third module.
+			if ref.Receiver != "" && l.used.repo.failure == nil {
+				// Not stated, or declared by an embedded type, perhaps of a third module.
 				s.unlinked[unlinkedCall{r, ref.FromNodeID, ref.Name}] = true
 			}
 			continue
 		}
-		if user := r.owner(dirOf(files[ref.FromNodeID])); user != nil {
-			s.links[link{user, used}] = true
-		}
+		s.links[l] = true
 		target.Line, target.Kind = ref.Line, edgeKind(ref.Kind, target.Node)
 		out = append(out, target)
 	}
