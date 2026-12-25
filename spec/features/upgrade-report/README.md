@@ -23,7 +23,7 @@ To learn what an upgrade breaks, people upgrade, compile, run a linter for depre
 
 No. It needs what the consumer uses, which its index already records for [answers across repositories](../across-repos/README.md), and the declarations of the library in two versions. Declarations come from single files, so they can be extracted on demand, as `compare` does, without links and without storing anything. Not even a second index is needed; the consumer's own must be rebuilt once, to record [more uses](#req-record-all-package-uses).
 
-**Recommendation:** ship this first. [Several versions in one index](../versions-in-one-index/README.md) would only make repeated reports faster.
+**Recommendation:** ship this first. [Several versions in one index](../versions-in-one-index/README.md) would only make repeated reports faster; it is [parked](../versions-in-one-index/README.md#parked).
 
 ## Behavior
 

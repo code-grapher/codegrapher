@@ -77,13 +77,14 @@ The library was `sneat-go-core`, the version of CodeGrapher v0.28.0. The six rep
 
 | | Upgrades | What the report said |
 |---|---|---|
-| `go vet` failed afterwards | 11 | It named the cause in 3. The other 8 failed because the upgrade raised other libraries, which the report does not read. |
+| `go vet` failed afterwards | 11 | It named the cause in 3. Another 7 failed because the upgrade raised other libraries, which the report does not read. In 1, `sneat-go-core` had dropped a field that only another library used, which the report does not show either. |
 | `go vet` passed | 58 | It listed a change in 8. None needed action. One was not visible to a build: a capital letter in an error text. |
 
 - **Time, median:** 2.1 seconds for the report and 2.0 for the first index, against 2.3 for `go get` and `go vet` with the libraries already downloaded.
 - **Not tested:** deprecated names, as these upgrades had none, and `codegrapher usage`.
 - **Limits:** one library, one owner, and versions before v1.0.0, whose repositories are updated together.
-- **Learned:** an upgrade breaks more often through the libraries that it raises than through the one that was named.
+- **Few causes:** the 11 failures have four. One raised library accounts for 6 of them, in six repositories. Four of the 11, among them the three named ones, failed only in tests.
+- **Learned:** an upgrade can also break through a library that nobody named. A report about one library cannot show that.
 
 The scripts and all results are on the branch [`parked/multi-version-code-index-prototype`](https://github.com/code-grapher/codegrapher/tree/parked/multi-version-code-index-prototype/prototypes/upgrade-report-test).
 
