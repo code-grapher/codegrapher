@@ -128,7 +128,8 @@ work; dependencies outside the index are never fetched or read.
   They link to the replacement if it is indexed, and to nothing if it is not.
   `replace` directives in a `go.work` file are ignored.
 - A module whose go.mod has no `go` directive is stored separately and is not
-  linked with the others. Neither are separate indexes.
+  linked with the others. Separate indexes are linked only
+  on request; see [`--across-repos`](#answers-across-cloned-repositories).
 - A method call links across modules only when the receiver's type can be
   followed through the indexed source.
 

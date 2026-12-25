@@ -37,7 +37,7 @@ A clone is a folder with a CodeGrapher index or a `.git`, or with a `go.mod` out
 
 #### REQ: match-by-module
 
-Repositories MUST be linked by the module path in `go.mod`, not by folder or symbol name. Longest path wins, as inside one index. A repository without a matching module path is ignored. An import follows the `replace` directives of its `go.mod`, to nothing when no clone holds the replacement. A replacement folder of this repository that no clone holds MUST be named.
+Repositories MUST be linked by the module path in `go.mod`, not by folder or symbol name. Longest path wins, as inside one index. A repository without a matching module path is ignored. An import follows the `replace` directives of its `go.mod`, by the same code as inside one index, to nothing when no clone holds the replacement. A replacement folder of this repository that no clone holds MUST be named.
 
 #### REQ: read-only-neighbor
 
@@ -49,7 +49,7 @@ CodeGrapher MUST open another repository's index read-only. It MUST NOT build, s
 
 #### REQ: only-proven-links
 
-A link between repositories MUST come from an import path and a declared name, including methods whose receiver type is declared in the source. It MUST NOT come from matching names alone. A call whose receiver type needs inference across repositories MUST NOT be guessed. The answer MUST count such calls when the calling file shows which module the receiver comes from, and also calls of methods promoted from an embedded type. It MUST present the count as a lower bound, and say that such calls are left out even when it is 0, since a field or variable of another file cannot be traced.
+A link between repositories MUST come from an import path and a declared name, including methods whose receiver type is declared in the source. It MUST NOT come from matching names alone. A call whose receiver type needs inference across repositories MUST NOT be guessed. The built-in inference that [ADR-003](../../../docs/adr/003-parser-strategy.md) turns on by default follows types through the source of one index, so it does not reach a separate one, and a shared index can list more method calls. The answer MUST count such calls when the calling file shows which module the receiver comes from, and also calls of methods promoted from an embedded type. It MUST present the count as a lower bound, and say that such calls are left out even when it is 0, since a field or variable of another file cannot be traced.
 
 #### REQ: bounded-cost
 
@@ -59,7 +59,7 @@ The order, totals and limits of [short answers](../bounded-answers/README.md) MU
 
 These are choices for the implementer to confirm in code, not requirements.
 
-- `callees` needs the target's declaration in the other index. `callers` needs the reverse: each index must record which names it uses from modules outside it. Store the import path, receiver type, name, calling symbol and line when indexing. This raised `ExtractionVersion` to 18: version 17 was never released, but an index already stamped 17 would silently lack the records.
+- `callees` needs the target's declaration in the other index. `callers` needs the reverse: each index must record which names it uses from modules outside it. Store the import path, receiver type, name, calling symbol and line when indexing. This raised `ExtractionVersion` to 19. Versions 17 and 18 were never released, but indexes that development builds stamped with them lack some or all of the records and must rebuild.
 - A repository then answers for itself, and nothing has to be copied or merged between indexes.
 - Go comes first. The stored record should not assume Go, so that other languages can follow.
 
