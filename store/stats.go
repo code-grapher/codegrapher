@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/specscore/codegrapher/model"
 )
@@ -85,6 +86,21 @@ func (s *Store) GetMetadata(key string) (string, error) {
 		return "", err
 	}
 	return v, nil
+}
+
+// MetadataStamp identifies the last write of a project metadata key. It is "" if
+// the key is absent.
+func (s *Store) MetadataStamp(key string) (string, error) {
+	var value string
+	var updatedAt int64
+	err := s.db.QueryRow(`SELECT value, updated_at FROM project_metadata WHERE key = ?`, key).Scan(&value, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) || isMissingTable(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", classify(s.path, err)
+	}
+	return fmt.Sprintf("%s@%d", value, updatedAt), nil
 }
 
 // SetMetadata upserts a project metadata key-value pair.

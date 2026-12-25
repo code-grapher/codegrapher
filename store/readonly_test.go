@@ -296,8 +296,8 @@ func TestWithFastWrites_TunesWriteHandleOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	var live string
-	if err := w.db.QueryRow("PRAGMA journal_mode").Scan(&live); err != nil || live != "memory" {
-		t.Errorf("live connection journal mode = %q, %v; want memory", live, err)
+	if err := w.db.QueryRow("PRAGMA journal_mode").Scan(&live); err != nil || live != "delete" {
+		t.Errorf("live connection journal mode = %q, %v; want delete", live, err)
 	}
 	if got := w.JournalMode(); got != "delete" {
 		t.Errorf("reported (file-level) journal mode = %q, want delete", got)
@@ -359,7 +359,7 @@ func TestWithFastWrites_OpenConvertsLegacyWALThenTunes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var live string
-	if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&live); err != nil || live != "memory" {
+	if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&live); err != nil || live != "delete" {
 		t.Errorf("live journal mode = %q, %v", live, err)
 	}
 	_ = s.Close()
@@ -531,5 +531,65 @@ func TestJournalModeReportsFileLevelModeForTunedHandle(t *testing.T) {
 	defer func() { _ = s.db.Close() }()
 	if got := s.JournalMode(); got != "wal" {
 		t.Errorf("JournalMode = %q, want wal", got)
+	}
+}
+
+// A copy made in the middle of a transaction is what a killed writer leaves.
+func TestKilledWriterIsReportedAndRepaired(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DatabaseFilename)
+	w, err := Initialize(path, WithFastWrites())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = w.Close() }()
+	if err := w.InsertNode(testNode("kept", "Kept", "a.go", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Exec("PRAGMA cache_size=1"); err != nil { // write pages before the commit
+		t.Fatal(err)
+	}
+	killed := filepath.Join(t.TempDir(), DatabaseFilename)
+	err = w.Transaction(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE nodes SET name = 'Lost'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 2000)
+			INSERT INTO project_metadata (key, value, updated_at) SELECT 'k' || i, hex(zeroblob(200)), 0 FROM n`); err != nil {
+			return err
+		}
+		for _, suffix := range []string{"", "-journal"} {
+			data, err := os.ReadFile(path + suffix)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(killed+suffix, data, 0o644); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = OpenReadOnly(killed)
+	if !errors.Is(err, ErrInterrupted) || !strings.Contains(err.Error(), RepairAdvice) {
+		t.Fatalf("read-only open: %v", err)
+	}
+	s, err := Open(killed, WithFastWrites())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	node, err := s.GetNodeByID("kept")
+	if err != nil || node == nil || node.Name != "Kept" {
+		t.Errorf("node = %+v, %v", node, err)
+	}
+	var check string
+	if err := s.db.QueryRow("PRAGMA integrity_check").Scan(&check); err != nil || check != "ok" {
+		t.Errorf("integrity: %q, %v", check, err)
+	}
+	if v, err := s.GetMetadata("k1"); err != nil || v != "" {
+		t.Errorf("the unfinished transaction survived: %q, %v", v, err)
 	}
 }

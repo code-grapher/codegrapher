@@ -234,27 +234,22 @@ func TestClearKeepsCoverageForSameNodes(t *testing.T) {
 	}
 }
 
-// With its journal in memory, a killed writer can corrupt the database.
-func TestStoreWithCoverageKeepsJournalOnDisk(t *testing.T) {
+// Without fsync, a power loss can corrupt the database.
+func TestStoreWithCoverageUsesFsync(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DatabaseFilename)
 	s, err := Initialize(path, WithFastWrites())
 	if err != nil {
 		t.Fatal(err)
 	}
-	live := func(s *Store) (mode string) {
-		if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
-			t.Fatal(err)
-		}
-		return mode
-	}
-	if err := s.ProtectCoverage(); err != nil || live(s) != "memory" {
-		t.Errorf("without coverage: journal %q, %v", live(s), err)
+	const off, normal = 0, 1
+	if err := s.ProtectCoverage(); err != nil || pragmaInt(t, s, "synchronous") != off {
+		t.Errorf("without coverage: synchronous %d, %v", pragmaInt(t, s, "synchronous"), err)
 	}
 	if err := s.PutCoverage([]CoverageRow{{FilePath: "a.go", ContentHash: "h"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ProtectCoverage(); err != nil || live(s) != "delete" {
-		t.Errorf("with coverage: journal %q, %v", live(s), err)
+	if err := s.ProtectCoverage(); err != nil || pragmaInt(t, s, "synchronous") != normal {
+		t.Errorf("with coverage: synchronous %d, %v", pragmaInt(t, s, "synchronous"), err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -263,7 +258,7 @@ func TestStoreWithCoverageKeepsJournalOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	if live(s) != "delete" {
-		t.Errorf("reopened: journal %q", live(s))
+	if got := pragmaInt(t, s, "synchronous"); got != normal {
+		t.Errorf("reopened: synchronous %d", got)
 	}
 }

@@ -114,21 +114,14 @@ func (s *Store) DropOrphanCoverage() error {
 	return err
 }
 
-// ProtectCoverage gives up WithFastWrites on a store that holds coverage: a
-// crash must not corrupt data that no rebuild brings back.
+// ProtectCoverage gives up WithFastWrites on a store that holds coverage: a power
+// loss must not corrupt data that no rebuild brings back.
 func (s *Store) ProtectCoverage() error {
 	if !s.fastWrites {
 		return nil
 	}
 	var held bool
 	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM coverage) OR EXISTS (SELECT 1 FROM node_coverage)`).Scan(&held); err != nil || !held {
-		return err
-	}
-	var mode string
-	if err := s.db.QueryRow(`PRAGMA journal_mode=DELETE`).Scan(&mode); err != nil {
-		return fmt.Errorf("store: protect coverage in %s: %w", s.path, err)
-	}
-	if err := requireJournalMode(s.path, "delete", mode); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`PRAGMA synchronous=NORMAL`); err != nil {
