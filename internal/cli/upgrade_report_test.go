@@ -446,7 +446,7 @@ func TestUpgradeReportSources(t *testing.T) {
 		cache := moduleCache(t)
 		inCache(t, cache, libModule, "v1.1.0", map[string]string{"lib.go": goLibraryNext})
 		goMod := "module example.com/acme/app\n\ngo 1.24\n\nrequire " + libModule + " v1.0.0\n"
-		app := consumer(t, "", map[string]string{"app.go": goConsumer, "go.mod": goMod + "\nreplace " + libModule + " => ./fork\n",
+		app := consumer(t, "", map[string]string{"app.go": goConsumer, "go.mod": goMod + "\nreplace " + libModule + " v1.0.0 => ./fork\n",
 			"fork/go.mod": "module " + libModule + "\n", "fork/lib.go": goLibrary})
 		m := upgradeReport(t, app, libModule+"@v1.1.0")
 		if m.InUse.From != "folder" || m.InUse.Path != filepath.Join(app, "fork") {
@@ -460,7 +460,7 @@ func TestUpgradeReportSources(t *testing.T) {
 			t.Errorf("in use with go.work = %+v", m.InUse)
 		}
 		inCache(t, cache, "example.com/fork/lib", "v0.0.1", map[string]string{"lib.go": goLibrary})
-		writeFiles(t, app, map[string]string{"go.mod": goMod + "\nreplace " + libModule + " => example.com/fork/lib v0.0.1\n", "go.work": "go 1.24\n"})
+		writeFiles(t, app, map[string]string{"go.mod": goMod + "\nreplace " + libModule + " v1.0.0 => example.com/fork/lib v0.0.1\n", "go.work": "go 1.24\n"})
 		reindex(t, app)
 		if m := upgradeReport(t, app, libModule+"@v1.1.0"); m.InUse.Module != "example.com/fork/lib" || m.Gone.Total != 1 {
 			t.Errorf("in use with a fork = %+v", m)

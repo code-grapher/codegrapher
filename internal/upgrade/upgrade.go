@@ -60,7 +60,8 @@ type Module struct {
 	// one in this go.mod, which is Go.
 	RequiresGo string `json:"requiresGo,omitempty"`
 	Go         string `json:"go,omitempty"`
-	// Replaced says which replace directive keeps go.mod from selecting Other.
+	// Replaced names the file with a replace directive that applies to the
+	// version asked about. Then Other is the replacement, which Go would use.
 	Replaced string `json:"replaced,omitempty"`
 
 	// ChangeImports says that the code must first import Other by its own path.
@@ -116,11 +117,13 @@ type Unchecked struct {
 	Group
 }
 
-// Reason is why names could not be compared, with the totals.
+// Reason is why names could not be compared, with the totals. Those of missing
+// names come first.
 type Reason struct {
-	Reason string `json:"reason"`
-	Names  int    `json:"names"`
-	Uses   int    `json:"usesAtLeast"`
+	Reason  string `json:"reason"`
+	Missing bool   `json:"missing,omitempty"`
+	Names   int    `json:"names"`
+	Uses    int    `json:"usesAtLeast"`
 }
 
 // Name is a name of the library, and what became of it.
@@ -139,6 +142,8 @@ type Name struct {
 	Deprecation     string `json:"deprecation,omitempty"`
 	NewlyDeprecated bool   `json:"newlyDeprecated,omitempty"`
 	Reason          string `json:"reason,omitempty"` // why it is unchecked
+	// Missing says that an unchecked name is not declared in the other version.
+	Missing bool `json:"missing,omitempty"`
 	// ChangedFields are the fields that differ, if uses of any are unchecked.
 	ChangedFields []string `json:"changedFields,omitempty"`
 
@@ -357,19 +362,27 @@ func (f *finder) compare(m across.Module, as, modulePath, v string, limits Limit
 		}
 		return cmp.Or(found, &golib.Version{Module: want.Path, Version: want.Version})
 	}
-	inUse := f.selected(m, as)
-	if inUse.folder == "" || unread != "" {
-		out.InUse = get(inUse.Version)
-	} else if out.InUse = golib.Folder(inUse.folder, as); out.InUse == nil {
-		out.InUse = &golib.Version{Module: as, From: golib.FromFolder, Path: inUse.folder}
-		out.Missing = &Missing{Module: as, Fix: "restore the folder " + across.ShellQuote(inUse.folder) + ", which " + inUse.by + " names"}
+	open := func(it inUse, as string) *golib.Version {
+		if it.folder == "" || unread != "" {
+			return get(it.Version)
+		}
+		found := golib.Folder(it.folder, as)
+		if found == nil {
+			found = &golib.Version{Module: as, From: golib.FromFolder, Path: it.folder}
+			out.Missing = cmp.Or(out.Missing, &Missing{Module: as, Fix: "restore the folder " + across.ShellQuote(it.folder) + ", which " + it.by + " names"})
+		}
+		return found
 	}
-	if inUse.by != "" && as == modulePath {
-		out.Replaced = inUse.by
-	}
+	out.InUse = open(f.selected(m, as), as)
+	to := module.Version{Path: modulePath, Version: v}
+	upgraded, alone := f.upgraded(m, to)
+	out.Other, out.Replaced = open(upgraded, modulePath), upgraded.by
 	out.ChangeImports = as != modulePath
-	out.Prove = prove(inUse, as, module.Version{Path: modulePath, Version: v})
-	out.Other = get(module.Version{Path: modulePath, Version: v})
+	env := ""
+	if alone {
+		env = "GOWORK=off "
+	}
+	out.Prove = fmt.Sprintf("%sgo get %s && %sgo build ./... && %sgo test ./...", env, to, env, env)
 	if mod := out.Other.GoMod; mod != nil && mod.Go != "" && newerGo(mod.Go, cmp.Or(m.File.Go, "1.16")) {
 		out.RequiresGo = mod.Go
 	}
@@ -397,21 +410,6 @@ func (f *finder) compare(m across.Module, as, modulePath, v string, limits Limit
 	return out
 }
 
-// prove returns the command that proves an upgrade. A directive that replaces
-// the library has to go first, or the build would not use the new version.
-func prove(now inUse, as string, target module.Version) string {
-	env, drop := "", ""
-	if as == target.Path {
-		switch now.by {
-		case "go.mod":
-			drop = "go mod edit -dropreplace=" + now.replaced + " && "
-		case "go.work": // it would apply to the build too
-			env = "GOWORK=off "
-		}
-	}
-	return fmt.Sprintf("%s%sgo get %s && %sgo build ./... && %sgo test ./...", drop, env, target, env, env)
-}
-
 func newerGo(a, b string) bool { return version.Compare("go"+a, "go"+b) > 0 }
 
 // Reasons for uses that the index does not spell out.
@@ -419,7 +417,7 @@ const (
 	reasonReceiver = "the calling file does not state the receiver type"
 	reasonUnstated = "uses of fields of types that the file does not state"
 	reasonOpen     = "the type of the value is not known, so it can be another library's"
-	reasonValue    = "its type no longer has it, but the value may have another type now"
+	reasonValue    = "missing, but the value may have another type now"
 	reasonDot      = "imported with a dot; which names are used is not recorded"
 )
 
@@ -495,7 +493,7 @@ func (out *Module) group(found *memberFinder, as string, limits Limits) {
 			list = slices.DeleteFunc(slices.Clone(list), func(u across.Use) bool { return u.Kind != kindStated })
 			if len(rest) > 0 {
 				unsure := n
-				unsure.Reason = reasonValue
+				unsure.Reason, unsure.Missing = reasonValue, true
 				unsure.setUses(rest)
 				out.Unchecked.UsesAtLeast += unsure.UsesTotal
 				groups[golib.Unchecked] = append(groups[golib.Unchecked], unsure)
@@ -512,6 +510,7 @@ func (out *Module) group(found *memberFinder, as string, limits Limits) {
 		}
 		n.Kind, n.Before, n.After, n.UnexportedOnly = verdict.Kind, verdict.Before, verdict.After, verdict.UnexportedOnly
 		n.Deprecation, n.NewlyDeprecated, n.Reason = verdict.Deprecated, verdict.New, verdict.Reason
+		n.Missing = verdict.Missing || k.reason != "" && k.reason == out.Other.Package(k.dir).Missing
 		n.setUses(list)
 		if verdict.Outcome == golib.Unchecked {
 			out.Unchecked.UsesAtLeast += n.UsesTotal
@@ -524,6 +523,7 @@ func (out *Module) group(found *memberFinder, as string, limits Limits) {
 		if reasons[n.Reason] == nil {
 			reasons[n.Reason] = &Reason{Reason: n.Reason}
 		}
+		reasons[n.Reason].Missing = reasons[n.Reason].Missing || n.Missing
 		reasons[n.Reason].Names++
 		reasons[n.Reason].Uses += n.UsesTotal
 	}
@@ -531,12 +531,22 @@ func (out *Module) group(found *memberFinder, as string, limits Limits) {
 		out.Unchecked.Reasons = append(out.Unchecked.Reasons, *r)
 	}
 	slices.SortFunc(out.Unchecked.Reasons, func(a, b Reason) int {
-		return cmp.Or(cmp.Compare(b.Uses, a.Uses), strings.Compare(a.Reason, b.Reason))
+		return cmp.Or(missingFirst(a.Missing, b.Missing), cmp.Compare(b.Uses, a.Uses), strings.Compare(a.Reason, b.Reason))
 	})
 	out.Gone = newGroup(groups[golib.Gone], limits)
 	out.Changed = newGroup(groups[golib.Changed], limits)
 	out.Deprecated = newGroup(groups[golib.Deprecated], limits)
 	out.Unchecked.Group = newGroup(groups[golib.Unchecked], Limits{Names: limits.Unchecked, Uses: limits.Uses})
+}
+
+func missingFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
 }
 
 func goesBy(p *golib.Package, name string) bool {
@@ -598,6 +608,9 @@ func newGroup(names []Name, limits Limits) Group {
 		}
 	}
 	slices.SortFunc(g.Names, func(a, b Name) int {
+		if c := missingFirst(a.Missing, b.Missing); c != 0 {
+			return c
+		}
 		if a.inTests() != b.inTests() {
 			if a.inTests() {
 				return 1

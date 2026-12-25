@@ -43,6 +43,7 @@ type memberFinder struct {
 
 	mu    sync.Mutex
 	found map[string]*golib.Version  // module path → what is selected for it
+	vars  map[string]map[string]bool // see varStated
 	fresh map[string]bool            // the files that are as they were indexed
 	on    map[string]golib.Platforms // where those files are built
 
@@ -75,7 +76,7 @@ type declaration struct {
 func (f *finder) members(m across.Module, as string, inUse *golib.Version) *memberFinder {
 	r := &memberFinder{finder: f, m: m, as: as, inUse: inUse,
 		own:     golib.Folder(filepath.Join(f.root, filepath.FromSlash(m.Dir)), m.Path),
-		missing: map[module.Version]bool{}, found: map[string]*golib.Version{}, fresh: map[string]bool{}, on: map[string]golib.Platforms{}}
+		missing: map[module.Version]bool{}, found: map[string]*golib.Version{}, vars: map[string]map[string]bool{}, fresh: map[string]bool{}, on: map[string]golib.Platforms{}}
 	r.checker = golib.NewChecker(r.find)
 
 	declarations := r.declarations()
@@ -438,10 +439,10 @@ func (r *memberFinder) states(e ast.Expr, info *types.Info, written map[types.Ob
 		return true
 	case *ast.Ident:
 		v, ok := info.Uses[e].(*types.Var)
-		return ok && (written[v] || v.Kind() == types.RecvVar || v.Kind() == types.ParamVar || v.Kind() == types.ResultVar)
+		return ok && (written[v] || r.varStated(v) || v.Kind() == types.RecvVar || v.Kind() == types.ParamVar || v.Kind() == types.ResultVar)
 	case *ast.SelectorExpr:
 		v, ok := info.Uses[e.Sel].(*types.Var)
-		return ok && v.IsField() && v.Origin() == v && r.isOwn(v)
+		return ok && (v.IsField() && v.Origin() == v && r.isOwn(v) || r.varStated(v))
 	case *ast.CallExpr:
 		fun := ast.Unparen(e.Fun)
 		if sel, ok := fun.(*ast.SelectorExpr); ok {
@@ -455,6 +456,36 @@ func (r *memberFinder) states(e ast.Expr, info *types.Info, written map[types.Ob
 		return ok && r.isOwn(f) && f.Origin() == f && f.Signature().TypeParams() == nil
 	}
 	return false
+}
+
+// varStated reports whether v is a variable of a package of this module that is
+// declared with its type.
+func (r *memberFinder) varStated(v *types.Var) bool {
+	if v.Kind() != types.PackageVar || !r.isOwn(v) {
+		return false
+	}
+	dir := strings.Trim(strings.TrimPrefix(v.Pkg().Path(), r.m.Path), "/")
+	if strings.HasSuffix(v.Pkg().Name(), "_test") {
+		dir = strings.TrimSuffix(dir, "_test")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.vars[dir] == nil {
+		r.vars[dir] = map[string]bool{}
+		files, _ := r.own.Sources(token.NewFileSet(), dir, true)
+		for _, f := range files {
+			for _, decl := range f.File.Decls {
+				if d, ok := decl.(*ast.GenDecl); ok && d.Tok == token.VAR {
+					for _, spec := range d.Specs {
+						for _, id := range spec.(*ast.ValueSpec).Names {
+							r.vars[dir][f.File.Name.Name+"."+id.Name] = spec.(*ast.ValueSpec).Type != nil
+						}
+					}
+				}
+			}
+		}
+	}
+	return r.vars[dir][v.Pkg().Name()+"."+v.Name()]
 }
 
 func (r *memberFinder) isOwn(o types.Object) bool {

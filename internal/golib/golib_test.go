@@ -53,7 +53,7 @@ func TestCompare(t *testing.T) {
 		{what: "removed", before: "func F() {}", after: "func G() {}", name: "F", outcome: Gone},
 		{what: "a method removed", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T struct{}", name: "T.F", outcome: Gone},
 		{what: "a program in place of the package", before: "func F() {}", after: "MAIN", name: "F", outcome: Gone},
-		{what: "a file with errors", before: "func F() {}", after: "func G( {}", name: "F", outcome: Unchecked, reason: "not proven"},
+		{what: "a file with errors", before: "func F() {}", after: "func G( {}", name: "F", outcome: Unchecked, reason: "missing, but lib.go does not parse"},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			before := library(t, "example.com/lib", map[string]string{"lib.go": "package lib\n\n" + c.before})

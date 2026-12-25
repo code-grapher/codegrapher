@@ -20,9 +20,6 @@ type inUse struct {
 	module.Version
 	folder string // instead of a version
 	by     string // the file with the directive that decided, or ""
-	// replaced is what the replace directive replaces, as the go command
-	// writes it.
-	replaced string
 }
 
 // selected returns the version of the library that applies to m, a module of
@@ -42,36 +39,66 @@ func (f *finder) selected(m across.Module, as string) inUse {
 	if v := f.graph(m)[as]; semver.Compare(v, out.Version.Version) > 0 {
 		out.Version.Version = v
 	}
-	type directives struct {
-		dir, file string
-		list      []gomod.Replace
-	}
-	order := []directives{{dir, "go.mod", m.File.Replaces}}
-	if work := workspace(dir); work != nil {
-		var list []gomod.Replace
-		for _, r := range work.file.Replace {
-			list = append(list, gomod.Replace{OldPath: r.Old.Path, OldVersion: r.Old.Version, NewPath: r.New.Path, NewVersion: r.New.Version})
-		}
-		order = append([]directives{{work.dir, "go.work", list}}, order...)
-		for _, used := range work.modules {
+	w := workspace(dir)
+	if w != nil {
+		for _, used := range w.modules {
 			if used.file.Module == as {
 				return inUse{Version: module.Version{Path: as}, folder: used.dir, by: "go.work"}
 			}
 			require(used.file) // the highest one applies to all
 		}
 	}
-	for _, d := range order {
-		r, ok := replacing(d.list, out.Version)
-		if !ok {
-			continue
-		}
-		replaced := module.Version{Path: as, Version: r.OldVersion}.String()
-		if folder := r.Folder(d.dir); folder != "" {
-			return inUse{Version: out.Version, folder: folder, by: d.file, replaced: replaced}
-		}
-		return inUse{Version: module.Version{Path: r.NewPath, Version: r.NewVersion}, by: d.file, replaced: replaced}
+	return f.replaced(m, w, out.Version)
+}
+
+// upgraded returns what the imports of m lead to once it requires the version
+// to. alone says that this takes a build without the go.work: with it, another
+// module there would decide.
+func (f *finder) upgraded(m across.Module, to module.Version) (out inUse, alone bool) {
+	dir := filepath.Join(f.root, filepath.FromSlash(m.Dir))
+	w := workspace(dir)
+	if w != nil && slices.ContainsFunc(w.modules, func(used workModule) bool {
+		return used.file.Module == to.Path || used.dir != dir && slices.ContainsFunc(used.file.Requires, func(r gomod.Require) bool {
+			return r.Path == to.Path && semver.Compare(r.Version, to.Version) > 0
+		})
+	}) {
+		w, alone = nil, true
 	}
-	return out
+	return f.replaced(m, w, to), alone
+}
+
+// replaced applies the replace directives to a version, as Go does: first those
+// of the go.work, then those of m and of the other modules that it uses.
+func (f *finder) replaced(m across.Module, w *work, v module.Version) inUse {
+	type directives struct {
+		dir, file string
+		list      []gomod.Replace
+	}
+	dir := filepath.Join(f.root, filepath.FromSlash(m.Dir))
+	order := []directives{{dir, "go.mod", m.File.Replaces}}
+	if w != nil {
+		var list []gomod.Replace
+		for _, r := range w.file.Replace {
+			list = append(list, gomod.Replace{OldPath: r.Old.Path, OldVersion: r.Old.Version, NewPath: r.New.Path, NewVersion: r.New.Version})
+		}
+		order = append([]directives{{w.dir, "go.work", list}}, order...)
+		for _, used := range w.modules {
+			file := filepath.Join(used.dir, "go.mod")
+			if rel, err := filepath.Rel(f.root, file); err == nil {
+				file = filepath.ToSlash(rel)
+			}
+			order = append(order, directives{used.dir, file, used.file.Replaces})
+		}
+	}
+	for _, d := range order {
+		if r, ok := replacing(d.list, v); ok {
+			if folder := r.Folder(d.dir); folder != "" {
+				return inUse{Version: v, folder: folder, by: d.file}
+			}
+			return inUse{Version: module.Version{Path: r.NewPath, Version: r.NewVersion}, by: d.file}
+		}
+	}
+	return inUse{Version: v}
 }
 
 // graph returns the versions that Go selects for m's dependencies, by module

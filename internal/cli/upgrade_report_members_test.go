@@ -37,20 +37,20 @@ func TestUpgradeReportTypesAcrossFiles(t *testing.T) {
 		"a.go":        "package app\n\n" + libImport + "type S struct{ c *lib.Client }\n\ntype own struct{ lib.Base }\n\nfunc client() *lib.Client { return nil }\n",
 		"b.go":        "package app\n\nfunc (s *S) Run(o own) string {\n\ts.c.Send()\n\ts.c.Stay()\n\to.Valid()\n\treturn client().Name\n}\n",
 		"a_test.go":   "package app\n\nfunc check(s S) { s.c.Send() }\n",
-		"out_test.go": "package app_test\n\nimport \"example.com/acme/app/deep\"\n\nfunc check() { deep.C.Send() }\n",
-		"deep/d.go":   "package deep\n\n" + libImport + "var C lib.Client\n",
+		"out_test.go": "package app_test\n\nimport \"example.com/acme/app/deep\"\n\nfunc check() { deep.C.Send(); deep.D.Send() }\n",
+		"deep/d.go":   "package deep\n\n" + libImport + "var C lib.Client\n\nvar D = New()\n\nfunc New() (c lib.Client) { return }\n",
 		"other_js.go": "package app\n\nfunc other(s S) { s.c.Send() }\n", "other_plan9.go": "package app\n\nfunc other(s S) { s.c.Send() }\n",
 	})
 	m := upgradeReport(t, app, libModule+"@v1.1.0")
 	wantNames(t, "gone", m.Gone, "lib.Client.Send")
-	// Other types that own embeds could have Valid, and deep.C another type.
+	// Another type that own embeds could have Valid, and deep.D have another type.
 	wantNames(t, "unchecked", m.Unchecked.Group, "lib.Base.Valid", "lib.Client.Send")
 	reasonOf(t, m, "lib.Client.Send", "the value may have another type now")
 	var lines []string
 	for _, u := range nameIn(t, m.Gone, "lib.Client.Send").Uses {
 		lines = append(lines, u.FilePath+" "+u.Name)
 	}
-	if want := []string{"b.go Run", "a_test.go check"}; !slices.Equal(lines, want) {
+	if want := []string{"b.go Run", "a_test.go check", "out_test.go check"}; !slices.Equal(lines, want) {
 		t.Errorf("uses = %q, want %q", lines, want)
 	}
 	if m.NoChangeFound != 4 { // Client, Base, Stay, Name
@@ -367,34 +367,88 @@ func TestUpgradeReportBuildConstraints(t *testing.T) {
 	}
 }
 
-// AC proof-command
-func TestUpgradeReportProof(t *testing.T) {
-	cache := moduleCache(t)
-	inCache(t, cache, libModule, "v1.0.0", map[string]string{"lib.go": goLibrary})
-	inCache(t, cache, libModule, "v1.1.0", map[string]string{"lib.go": goLibrary})
-	inCache(t, cache, "example.com/fork/lib", "v0.0.1", map[string]string{"lib.go": goLibrary, "go.mod": "module " + libModule + "\n"})
-	goMod := "module example.com/acme/app\n\ngo 1.24\n\nrequire " + libModule + " v1.0.0\n"
-	app := consumer(t, "", map[string]string{"app.go": goConsumer, "go.mod": goMod})
-	target := libModule + "@v1.1.0"
-	plain := "go get " + target + " && go build ./... && go test ./..."
-	check := func(files map[string]string, want string) {
-		t.Helper()
-		writeFiles(t, app, files)
-		reindex(t, app)
-		if m := upgradeReport(t, app, target); m.Prove != want || m.ChangeImports {
-			t.Errorf("prove = %q, want %q; change imports: %v", m.Prove, want, m.ChangeImports)
-		}
-		text := mustRun(t, "upgrade-report", target, "-p", app)
-		contains(t, text, "To prove it: "+want+"\n")
+// AC replaced-version, proof-command: the report reads what Go would use after
+// the upgrade, and the command builds the same.
+func TestUpgradeReportReplacedVersion(t *testing.T) {
+	const fork, target = "example.com/fork/lib", libModule + "@v1.1.0"
+	const with, without = "package lib\n\ntype T struct{}\n\nfunc (T) M() {}\n\nfunc F() {}\n", "package lib\n\ntype T struct{}\n"
+	const proof = " && go build ./... && go test ./..."
+	goMod := func(more string) string {
+		return "module example.com/acme/app\n\ngo 1.24\n\nrequire " + libModule + " v1.0.0\n\n" + more
 	}
-	check(nil, plain)
-	fork := " => example.com/fork/lib v0.0.1\n"
-	check(map[string]string{"go.mod": goMod + "\nreplace " + libModule + fork}, "go mod edit -dropreplace="+libModule+" && "+plain)
-	check(map[string]string{"go.mod": goMod + "\nreplace " + libModule + " v1.0.0" + fork}, "go mod edit -dropreplace="+libModule+"@v1.0.0 && "+plain)
-	check(map[string]string{"go.mod": goMod, "go.work": "go 1.24\n\nuse .\n\nreplace " + libModule + fork},
-		"GOWORK=off go get "+target+" && GOWORK=off go build ./... && GOWORK=off go test ./...")
+	work := func(more string) string { return "go 1.24\n\nuse (\n\t.\n\t./tool\n)\n\n" + more }
+	tool := "module example.com/acme/tool\n\ngo 1.24\n\n"
+	const dormant, always = "replace " + libModule + " v1.1.0 => ", "replace " + libModule + " => "
+	for _, c := range []struct {
+		what, goMod, goWork, tool string
+		published                 string // v1.1.0; the forks are the opposite
+		gone                      bool
+		by, env                   string
+	}{
+		{"none", goMod(""), "", "", without, true, "", ""},
+		{"a folder", goMod(dormant + "./fork\n"), "", "", without, false, "go.mod", ""},
+		{"a folder that lacks them", goMod(dormant + "./fork\n"), "", "", with, true, "go.mod", ""},
+		{"a module", goMod(dormant + fork + " v0.0.1\n"), "", "", without, false, "go.mod", ""},
+		{"a module that lacks them", goMod(dormant + fork + " v0.0.1\n"), "", "", with, true, "go.mod", ""},
+		{"another version of the module", goMod(dormant + libModule + " v1.0.0\n"), "", "", without, false, "go.mod", ""},
+		{"only the version in use", goMod("replace " + libModule + " v1.0.0 => " + libModule + " v1.0.0\n"), "", "", without, true, "", ""},
+		{"a directive for the version before one for all", goMod(always + "./same\n\n" + dormant + "./fork\n"), "", "", with, true, "go.mod", ""},
+		{"go.work, a folder", goMod(""), work(dormant + "./fork\n"), tool, without, false, "go.work", ""},
+		{"go.work, a module", goMod(""), work(dormant + fork + " v0.0.1\n"), tool, without, false, "go.work", ""},
+		{"go.work for all before go.mod for the version", goMod(dormant + "./fork\n"), work(always + "./same\n"), tool, with, false, "go.work", ""},
+		{"another module of the go.work", goMod(""), work(""), tool + dormant + "../fork\n", without, false, "tool/go.mod", ""},
+		{"go.work with a module that requires more", goMod(""), work(always + "./fork\n"), tool + "require " + libModule + " v1.2.0\n", without, true, "", "GOWORK=off "},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			forked := with
+			if c.published == with {
+				forked = without
+			}
+			cache := moduleCache(t)
+			inCache(t, cache, libModule, "v1.0.0", map[string]string{"lib.go": with})
+			inCache(t, cache, libModule, "v1.1.0", map[string]string{"lib.go": c.published})
+			inCache(t, cache, libModule, "v1.2.0", map[string]string{"lib.go": with})
+			inCache(t, cache, fork, "v0.0.1", map[string]string{"lib.go": forked, "go.mod": "module " + libModule + "\n"})
+			files := map[string]string{"go.mod": c.goMod, "app.go": "package app\n\n" + libImport + "func Run(t lib.T) { t.M(); lib.F() }\n",
+				"fork/go.mod": "module " + libModule + "\n", "fork/lib.go": forked, "same/go.mod": "module " + libModule + "\n", "same/lib.go": with}
+			if c.goWork != "" {
+				files["go.work"], files["tool/go.mod"], files["tool/t.go"] = c.goWork, c.tool, "package tool\n"
+			}
+			m := upgradeReports(t, consumer(t, "", files), target)[0]
+			var gone []string
+			if c.gone {
+				gone = []string{"lib.F", "lib.T.M"}
+			}
+			wantNames(t, "gone", m.Gone, gone...)
+			want := "go get " + target + proof
+			if c.env != "" {
+				want = "GOWORK=off go get " + target + " && GOWORK=off go build ./... && GOWORK=off go test ./..."
+			}
+			if m.Replaced != c.by || m.Prove != want {
+				t.Errorf("replaced by %q, prove %q; want %q, %q", m.Replaced, m.Prove, c.by, want)
+			}
+		})
+	}
 
-	out, err := runCLI(t, "upgrade-report", libModule+"@v1.9.0", "-p", app, "--json")
+	cache := moduleCache(t)
+	inCache(t, cache, libModule, "v1.0.0", map[string]string{"lib.go": with})
+	inCache(t, cache, libModule+"/v2", "v2.0.0", map[string]string{"lib.go": without})
+	app := consumer(t, "", map[string]string{"go.mod": goMod(dormant + "./fork\n\n" + "replace " + libModule + "/v2 => ./v2\n"),
+		"app.go":    "package app\n\n" + libImport + "func Run(t lib.T) { t.M(); lib.F() }\n",
+		"v2/go.mod": "module " + libModule + "/v2\n", "v2/lib.go": with})
+	m := upgradeReport(t, app, libModule+"/v2@v2.0.0")
+	wantNames(t, "gone in a replaced major version", m.Gone)
+	contains(t, mustRun(t, "upgrade-report", libModule+"/v2@v2.0.0", "-p", app), "v2.0.0 (replaced)", "go.mod replaces v2.0.0, so Go would use, and this report reads, ", filepath.Join(app, "v2"))
+	// The folder is not there.
+	out, err := runCLI(t, "upgrade-report", target, "-p", app)
+	if err == nil || !strings.Contains(out, "restore the folder ") {
+		t.Errorf("a missing folder: %v\n%s", err, out)
+	}
+	writeFiles(t, app, map[string]string{"go.mod": goMod(always + "./fork\n"), "fork/go.mod": "module " + libModule + "\n", "fork/lib.go": without})
+	reindex(t, app)
+	contains(t, mustRun(t, "upgrade-report", target, "-p", app), "changes nothing until that directive is removed")
+
+	out, err = runCLI(t, "upgrade-report", libModule+"/v3@v3.0.0", "-p", app, "--json")
 	if err == nil || !strings.Contains(out, `"missing"`) || !strings.Contains(out, `"prove"`) {
 		t.Errorf("a missing version: %v\n%s", err, out)
 	}
@@ -455,6 +509,17 @@ func TestUpgradeReportUncheckedText(t *testing.T) {
 	}
 	if m := upgradeReport(t, app, libModule+"@v1.1.0", "--limit", "2"); len(m.Unchecked.Names) != 2 || !m.Unchecked.Truncated {
 		t.Errorf("limited = %+v", m.Unchecked)
+	}
+}
+
+// What is missing comes before what is there, but cannot be compared.
+func TestUpgradeReportMissingFirst(t *testing.T) {
+	libraryPair(t, "package lib\n\ntype T struct{ A int }\n\nfunc (T) M() {}\n\nfunc New() T { return T{} }\n", "package lib\n\ntype T struct{ A string }\n\nfunc New() T { return T{} }\n")
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\n" + libImport + "func a(t lib.T) { _ = t.A }\n\nfunc b(t lib.T) { _ = t.A }\n\nfunc c() { lib.New().M() }\n"})
+	m := upgradeReport(t, app, libModule+"@v1.1.0", "--limit", "1")
+	if u := m.Unchecked; len(u.Names) != 1 || u.Names[0].Symbol != "lib.T.M" || !u.Names[0].Missing || len(u.Reasons) != 2 ||
+		!u.Reasons[0].Missing || !strings.HasPrefix(u.Reasons[0].Reason, "missing, ") || u.Reasons[1].Missing {
+		t.Errorf("unchecked = %+v", u)
 	}
 }
 

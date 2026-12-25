@@ -18,6 +18,7 @@ const (
 type Verdict struct {
 	Outcome string
 	Reason  string // why it is unchecked
+	Missing bool   // unchecked, and not declared in the other version
 
 	Kind          string
 	Before, After string // the declarations, unless it is unchecked
@@ -33,7 +34,8 @@ type Verdict struct {
 // one from the caller.
 const (
 	reasonNotInUse = "not found in the version in use"
-	reasonField    = "a field that is gone or declared in another way"
+	reasonField    = "a field that is declared in another way"
+	reasonNoField  = "missing, but the fields of a type are not followed"
 	reasonTagged   = "declared only in files that need a build tag"
 	reasonFields   = "the fields of a type that changed"
 	reasonPromoted = "its type gets it from another one, which is not followed"
@@ -41,7 +43,7 @@ const (
 
 // Reasons why a method that is missing may still be there.
 const (
-	reasonTypeGone    = "its type is gone, so the value may have another one now"
+	reasonTypeGone    = "missing with its type, but the value may have another one now"
 	reasonTwice       = "missing, but its type is declared more than once"
 	reasonAlias       = "missing, but its type is another name for one"
 	reasonThrough     = "missing, but its type is declared through another one"
@@ -81,6 +83,7 @@ func (p *Package) mayHave(receiver, method string) string {
 // the name, 0 for all.
 func Compare(before, after *Package, receiver, name string, where Platforms) Verdict {
 	unchecked := func(reason string) Verdict { return Verdict{Outcome: Unchecked, Reason: reason} }
+	missing := func(reason string) Verdict { return Verdict{Outcome: Unchecked, Reason: reason, Missing: true} }
 	found := before.Lookup(receiver, name)
 	old, on := built(found)
 	if len(old) == 0 {
@@ -94,7 +97,7 @@ func Compare(before, after *Package, receiver, name string, where Platforms) Ver
 	case len(old) == 0:
 		return unchecked(reasonNotInUse)
 	case after.Missing != "":
-		return unchecked(after.Missing)
+		return missing(after.Missing)
 	}
 	all := after.Lookup(receiver, name)
 	now, nowOn := built(all)
@@ -111,12 +114,12 @@ func Compare(before, after *Package, receiver, name string, where Platforms) Ver
 		case len(all) > 0:
 			return unchecked(reasonTagged)
 		case after.Unread != "":
-			return unchecked(after.Unread + ", so its absence is not proven")
+			return missing("missing, but " + after.Unread)
 		case isField:
-			return unchecked(reasonField)
+			return missing(reasonNoField)
 		case receiver != "":
 			if why := after.mayHave(receiver, name); why != "" {
-				return unchecked(why)
+				return missing(why)
 			}
 		}
 		v.Outcome = Gone

@@ -180,8 +180,11 @@ func writeModuleReport(w io.Writer, r *upgrade.Report, m upgrade.Module, limit i
 		_, _ = fmt.Fprintf(w, "Missing: %s; fix: %s\n", strings.TrimSpace(m.Missing.Module+" "+m.Missing.Version), m.Missing.Fix)
 	} else {
 		to := r.Version
-		if m.Other.Module != m.InUse.Module {
-			to = m.Other.Module + " " + to
+		if r.Library != m.InUse.Module {
+			to = r.Library + " " + to
+		}
+		if m.Replaced != "" {
+			to += " (replaced)"
 		}
 		_, _ = fmt.Fprintln(w, bold(fmt.Sprintf("%s to %s: %d gone, %d changed, %d deprecated, %d without a change found, at least %s unchecked",
 			from, to, m.Gone.Total, m.Changed.Total, m.Deprecated.Total, m.NoChangeFound, count(m.Unchecked.UsesAtLeast, "use"))))
@@ -192,7 +195,11 @@ func writeModuleReport(w io.Writer, r *upgrade.Report, m upgrade.Module, limit i
 		_, _ = fmt.Fprintf(w, "Skipped %s: %s; fix: %s\n", s.Path, s.Reason, s.Fix)
 	}
 	if m.Replaced != "" {
-		_, _ = fmt.Fprintf(w, "%s replaces the library, so requiring another version changes nothing until that is removed\n", m.Replaced)
+		with := m.Other.Module + " " + describeVersion(m.Other)
+		_, _ = fmt.Fprintf(w, "%s replaces %s, so Go would use, and this report reads, %s\n", m.Replaced, r.Version, with)
+		if with == m.InUse.Module+" "+describeVersion(m.InUse) {
+			_, _ = fmt.Fprintln(w, "It is in use already: requiring another version changes nothing until that directive is removed")
+		}
 	}
 	if m.RequiresGo != "" {
 		_, _ = fmt.Fprintf(w, "%s requires Go %s; this go.mod has %s\n", r.Version, m.RequiresGo, cmp.Or(m.Go, "none"))
