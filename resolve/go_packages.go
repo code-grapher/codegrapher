@@ -1,9 +1,12 @@
 package resolve
 
 import (
+	"bytes"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
+	"io"
 	"maps"
 	"os"
 	"path"
@@ -23,6 +26,7 @@ type goFile struct {
 	syntax  *ast.File
 	pkg     *goPackage
 	imports []goImport
+	builds  bool // satisfies its build constraints; see goBuilds
 }
 
 type goImport struct {
@@ -145,7 +149,7 @@ func (ps *goPackages) parse(file string, withBodies bool) *goFile {
 	if syntax == nil || syntax.Name == nil {
 		return nil
 	}
-	f := &goFile{path: file, fset: fset, syntax: syntax}
+	f := &goFile{path: file, fset: fset, syntax: syntax, builds: goBuilds(file, src)}
 	for _, spec := range syntax.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
@@ -170,15 +174,27 @@ func (ps *goPackages) parse(file string, withBodies bool) *goFile {
 // packagesIn groups the files of dir selected by tests into packages by
 // package clause.
 func (ps *goPackages) packagesIn(dir string, tests bool) map[string]*goPackage {
-	pkgs := map[string]*goPackage{}
+	var files []*goFile
 	for _, file := range ps.byDir[dir] {
 		if strings.HasSuffix(file, "_test.go") != tests {
 			continue
 		}
-		f := ps.parse(file, false)
-		if f == nil {
-			continue
+		if f := ps.parse(file, false); f != nil {
+			files = append(files, f)
 		}
+	}
+	// The first declaration of a name wins, so files that build come first.
+	slices.SortStableFunc(files, func(a, b *goFile) int {
+		switch {
+		case a.builds == b.builds:
+			return 0
+		case a.builds:
+			return -1
+		}
+		return 1
+	})
+	pkgs := map[string]*goPackage{}
+	for _, f := range files {
 		name := f.syntax.Name.Name
 		p := pkgs[name]
 		if p == nil {
@@ -190,8 +206,24 @@ func (ps *goPackages) packagesIn(dir string, tests bool) map[string]*goPackage {
 	return pkgs
 }
 
+// goBuildContext is the platform on which build constraints are evaluated. It is
+// fixed so that an index does not depend on the machine that built it.
+var goBuildContext = build.Context{
+	GOOS: "linux", GOARCH: "amd64", Compiler: "gc", CgoEnabled: true,
+	ReleaseTags: build.Default.ReleaseTags,
+}
+
+// goBuilds reports whether file is part of its package on goBuildContext, going
+// by its name and its build constraint.
+func goBuilds(file string, src []byte) bool {
+	ctx := goBuildContext
+	ctx.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(src)), nil }
+	ok, err := ctx.MatchFile("", path.Base(file))
+	return err == nil && ok
+}
+
 // add records f's declarations. Build-constrained twins declare a name more
-// than once; the first file in path order wins.
+// than once; the first file added wins.
 func (p *goPackage) add(f *goFile) {
 	f.pkg = p
 	p.files = append(p.files, f)

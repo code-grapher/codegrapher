@@ -647,6 +647,39 @@ func use(t b.T) {
 			"use calls b/b.go:In::Name",
 			"use references b/b.go:T",
 		}},
+		{"files that build win over those that do not", goModLib + `-- lib/db/a.go --
+//go:build ignore
+
+package db
+
+func Open() {}
+-- lib/db/b_windows.go --
+package db
+
+func Open() {}
+-- lib/db/c.go --
+//go:build !windows
+
+package db
+
+func Open() {}
+-- lib/db/only_windows.go --
+package db
+
+func OnlyWindows() {}
+-- app/main.go --
+package app
+
+import "example.com/lib/db"
+
+func Run() {
+	db.Open()
+	db.OnlyWindows()
+}
+`, []string{
+			"Run calls lib/db/c.go:Open",
+			"Run calls lib/db/only_windows.go:OnlyWindows",
+		}},
 		{"unparseable go.mod still bounds its files", goModLib + `-- lib/tmpl/go.mod --
 module {{path}}
 -- lib/tmpl/t.go --
