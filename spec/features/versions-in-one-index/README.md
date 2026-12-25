@@ -45,13 +45,15 @@ The answer for a kept version MUST equal the answer of a fresh index of that ver
 
 #### REQ: stable-identity
 
-A symbol's ID MUST depend on its file path, kind, qualified name and its place among symbols that share these three, counted in source order. It MUST NOT depend on a line or column. Routes, whose IDs hold a line today, follow the same rule. The ID MUST follow from the content of one file alone, never from history; otherwise it would differ from that of a fresh index.
+A symbol's ID MUST depend on its file path, kind, qualified name and its place among symbols that share these three, counted in source order. It MUST NOT depend on a line or column; routes follow the same rule. The ID MUST follow from the content of one file alone, never from history; otherwise it would differ from that of a fresh index.
 
 So overloads, several `init` functions and other duplicates are told apart by order, as `compare` does. Inserting one before the others renumbers them, which costs rows and shows as a change. In the sample this concerns 63 of 6,061 symbols. A symbol moved to another file gets a new ID; [history of an element](../element-history/README.md) connects the two.
 
+Not only extraction builds IDs from lines today. The Go resolver (`resolve/go_members.go`, `resolve/go_packages.go`) and `federation/registry.go` build them again, to point at symbols of other files. All MUST use one function, and every language needs a test that no link points at a missing symbol.
+
 #### REQ: positions-apart
 
-Positions MUST be stored apart from symbols and links, and the line of a link relative to its source symbol. An edit that only shifts lines MUST NOT add a row for any symbol or link.
+The lines and columns of symbols and of links MUST be stored apart from both, with ranges of their own. An edit that only shifts lines MUST NOT add a row for any link, nor for a symbol whose own text is unchanged.
 
 #### REQ: old-ids-end
 
@@ -65,15 +67,15 @@ The line of versions is the first-parent history of the default branch. Versions
 
 #### REQ: branches-as-overlays
 
-A kept commit outside that line, such as the tip of a branch or a release made on one, MUST be stored as what it adds to and removes from its fork point. The fork point is then kept too. The working tree, in the main clone and in linked worktrees, stays what it is today: the current state, with its own complete rows. Worktrees read the versions of the main clone and MUST NOT write them.
+A kept commit outside that line, such as the tip of a branch or a release made on one, MUST be stored as what it adds to and removes from its fork point. The fork point MUST be kept as long as an overlay needs it, whatever retention says. The working tree, in the main clone and in linked worktrees, stays what it is today: the current state, with its own complete rows. Worktrees read the versions of the main clone and MUST NOT write them. A bare repository has no index, so it holds no versions: adding one there MUST fail with that reason, and each worktree of a bare repository keeps its own.
 
 #### REQ: rewritten-history
 
-After a rebase, a force-push or a moved tag, the next `sync` MUST keep the versions that are still in the line. It MUST turn the others into overlays if a tag or a kept branch still holds them, and otherwise drop them. An answer for a dropped version MUST say that it is not indexed. It MUST NOT use a similar one.
+After a rebase, a force-push or a moved tag, the next `sync` MUST keep the versions that are still in the line. It MUST turn the others into overlays if a tag or a kept branch still holds them, and otherwise drop them. It MUST NOT drop or move any version when the local history cannot prove this, as in a shallow clone or without the default branch; it says so instead. A version whose place cannot be told for that reason MUST be refused, with the command that fetches the history. An answer for a dropped version MUST say that it is not indexed. It MUST NOT use a similar one.
 
 #### REQ: retention
 
-The user chooses which versions are kept. The default is the last 20 releases, the last 30 merges to the default branch, and the tips of at most 10 branches with a commit in the last 30 days. Versions outside the rule MUST be pruned, except those added by name. Rows that only a pruned version needed MUST go with it: afterwards the index MUST equal one that never held it.
+The user chooses which versions are kept. The default is the last 10 releases: commits with a version tag, also one with a folder prefix as Go uses for several modules in one repository. On request, the last commits of the line are kept too, and the tips of recent branches. These are commits, not merges, so the rule also fits repositories that squash or rebase. Versions outside the rule MUST be pruned, except those added by name and the fork points of kept overlays. Rows that only a pruned version needed MUST go with it: afterwards the index MUST equal one that never held it.
 
 ### Reading and writing
 
@@ -91,7 +93,9 @@ A version is either complete or absent. After an interruption at any step, answe
 
 #### REQ: one-extractor
 
-All versions in an index MUST come from the same extraction version; otherwise an improved extractor would look like a change of the code. After an upgrade that changes it, earlier versions are not answered until they are indexed again. The current state MUST NOT wait for that.
+All versions in an index MUST come from the same extraction version; otherwise an improved extractor would look like a change of the code. After an upgrade that raises it, kept versions are not answered until they are indexed again. The current state MUST NOT wait for that.
+
+This is a recurring cost: 4 of the 26 releases since October 2026 raised it, on two days. To lower it, the extraction version MUST be kept per language, and only versions with files of a raised language are indexed again. Two of those four raises concerned Go links only, and two only MeaningGraph and ModelSpec files. A test MUST fail when the output for a language changes and its number does not.
 
 #### REQ: current-not-slower
 
@@ -115,6 +119,7 @@ Choices for the implementer to confirm, not requirements.
 
 - Keep today's tables for the current state, and the ranges in a file of their own. This repeats one version, but leaves current queries untouched and makes a damaged history easy to discard. In the prototype, callers of the last version took 7 microseconds with one version in the file and with 13.
 - To add a version, write its files from Git objects to a temporary folder, index them anew, and store only the difference to the neighbouring version. That is exact for every language by construction, needs no change in the resolver, and in the sample `sync` was no faster.
+- To index versions again cheaply, extraction could run once per distinct file content, and only linking once per version. Not measured.
 - Later, `sync` can derive a version from its neighbour. Its rule for finding unedited files whose links change is tested for Go links only. In the sample, 12 consecutive syncs gave the same symbols and links as 13 fresh indexes, in all languages.
 - [Worktree seeding](../../ideas/worktree-index-seeding.md) rejected a shared base with an overlay per worktree. That still holds for the current state.
 
@@ -137,14 +142,20 @@ Choices for the implementer to confirm, not requirements.
 ### AC: shifted-lines-add-nothing (verifies REQ:stable-identity, REQ:positions-apart)
 
 **Given** a kept version
-**When** a version is added in which a comment was inserted at the top of one file
-**Then** no symbol or link row is added, and both versions give their own line numbers.
+**When** a version is added in which one file got a comment above its imports, and another one inside a function
+**Then** no link row is added, a symbol row only for that function, and both versions give their own line numbers.
 
 ### AC: duplicate-names (verifies REQ:stable-identity)
 
 **Given** a file with two `init` functions, and a file with overloads
 **When** a third one is inserted before the others
 **Then** every symbol has its own ID, and both versions equal their fresh index.
+
+### AC: links-meet-symbols (verifies REQ:stable-identity)
+
+**Given** one fixture per supported language, with duplicate names, routes and links between files
+**When** it is indexed before and after blank lines are inserted at the top of every file
+**Then** every link ends at an existing symbol, and all IDs are the same.
 
 ### AC: coverage-survives-new-ids (verifies REQ:old-ids-end)
 
@@ -170,9 +181,33 @@ Choices for the implementer to confirm, not requirements.
 **When** I ask with `--at` there
 **Then** I get the version's answer, and no file of the main clone has changed.
 
+### AC: fork-point-stays (verifies REQ:branches-as-overlays, REQ:retention)
+
+**Given** a kept release on a branch whose fork point is older than every version that retention keeps
+**When** the others are pruned
+**Then** the release still equals its fresh index, and the fork point goes only together with it.
+
+### AC: bare-repository (verifies REQ:branches-as-overlays)
+
+**Given** a bare repository with two linked worktrees
+**When** I add a version in the bare repository and in one worktree
+**Then** the first fails with the reason, and the second is answered in that worktree only.
+
+### AC: shallow-history (verifies REQ:rewritten-history)
+
+**Given** kept versions, and a clone that has since become shallow, so that some of their commits are missing
+**When** I run `sync`, and add a version whose place in the line is unknown
+**Then** nothing is dropped, `sync` says that the history is incomplete, and the new version is refused with the command that fetches the rest.
+
+### AC: squashed-history (verifies REQ:retention)
+
+**Given** a repository without any merge commit, with twelve tagged releases, some tagged as `sub/v1.2.3`
+**When** I turn versions on with the defaults, and then ask for the last three commits as well
+**Then** the ten newest releases are kept, and then also those three commits.
+
 ### AC: force-push (verifies REQ:rewritten-history)
 
-**Given** three kept merges, of which a force-push replaced the last two and a tag still holds one of these
+**Given** three kept commits of the line in a full clone, of which a force-push replaced the last two and a tag still holds one of these
 **When** I run `sync` and ask for each
 **Then** the first and the tagged one equal their fresh index, and the third is reported as not indexed.
 
@@ -206,6 +241,12 @@ Choices for the implementer to confirm, not requirements.
 **When** I ask for the current state and for one of them
 **Then** the first is answered, and the second names the command that indexes it again.
 
+### AC: other-language-raised (verifies REQ:one-extractor)
+
+**Given** a kept version without Go files
+**When** the extraction version of Go is raised
+**Then** the version is answered at once, and equals its fresh index.
+
 ### AC: budgets-hold (verifies REQ:current-not-slower)
 
 **Given** the two repositories of the Targets, indexed by v0.27.1 and by this version with 13 versions and with none
@@ -214,15 +255,15 @@ Choices for the implementer to confirm, not requirements.
 
 ## Open Questions
 
-This list covers all four documents of this proposal: this Feature, [upgrade report](../upgrade-report/README.md), [history of an element](../element-history/README.md) and the Idea [shared usage](../../ideas/shared-library-usage.md).
+This list covers all four documents of this proposal: this Feature, [upgrade report](../upgrade-report/README.md), [history of an element](../element-history/README.md) and the Idea [shared usage](../../ideas/shared-library-usage.md). *(Changed)* marks a recommendation that differs from the first draft.
 
 1. **Order.** Build the upgrade report first? *Recommended: yes. It needs none of the rest and tests whether anyone wants versions.*
 2. **New IDs.** May every symbol ID change once, for exports and API clients too? *Recommended: yes. Today's IDs already change with each shifted line, so nobody can rely on them for longer than one revision. This gives up the ID formula shared with the original project.*
 3. **Opt-in.** Keep versions only when asked? *Recommended: yes, until size and time are measured on more repositories.*
-4. **Retention.** Are 20 releases, 30 merges and 10 branches right? *Recommended: yes as a start. In the sample, consecutive merges were cheap in space, and releases months apart were not.*
-5. **Cost of adding.** May each added version take as long as a full index at first? *Recommended: yes. It is exact by construction. In the sample it took about 5 seconds per version; 50 versions of a large repository would take many minutes once, in the background.*
-6. **Module cache.** May the upgrade report read libraries from Go's local module cache? *Recommended: yes, read-only. People outside rarely have clones of their libraries.*
-7. **More recorded uses.** May each index grow by up to 3% to record uses of constants, variables and types? *Recommended: yes. Otherwise the report must stay silent about them.*
+4. **Retention.** *(Changed)* Which versions are kept by default? *Recommended: the last 10 releases only, instead of 20 releases, 30 merges and 10 branches. Space would allow more, but every kept version is indexed again when the extraction version rises.*
+5. **Cost of adding.** *(Changed)* May each added version take as long as a full index, again after each raise that concerns its languages? *Recommended: yes, but only with the smaller default and an extraction version per language. In the sample, ten versions take about 50 seconds each time, in the background. Raises came in 4 releases within twelve weeks.*
+6. **Module cache.** *(Changed)* May the upgrade report read libraries from Go's local module cache? *Recommended: yes, read-only, and before clones: a tag in a clone may exist only there.*
+7. **More recorded uses.** *(Changed)* May each index grow by up to 5% to record uses of constants, variables and types, and which types' fields are used? *Recommended: yes, 5% instead of 3%. Otherwise the report must stay silent about them. Each raise of the extraction version costs users one rebuild; this is one.*
 8. **Asking outsiders.** May eight outside Go projects be asked to try the report, and who writes to them? *Recommended: yes, by the owner, after the test on your own repositories passes.*
 9. **Shared usage.** Is it right to build no cloud part until that test has passed? *Recommended: yes.*
 

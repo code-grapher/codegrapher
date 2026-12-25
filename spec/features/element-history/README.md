@@ -21,11 +21,15 @@ For a function, type or other symbol, CodeGrapher shows when it appeared, change
 
 In the sample of [several versions in one index](../versions-in-one-index/README.md#evidence), 539 functions and types of three lines or more turned up in another file with the same name and body, apart from whitespace. All 539 are from one step and one refactoring that moved whole files to another folder. No function moved alone between files that existed before and after. So exact matching works for moved files, and its use for single functions is a hypothesis. Moves with an edit were not measured.
 
+Short bodies often agree by chance. Of 602,000 functions of three lines or more in over 400 modules of a Go module cache, 1,455 had the same text as a function with *another* name in another module. Of these, 1,297 had fewer than 50 tokens: 0.5% of the functions of that size, against 0.05% of the longer ones.
+
 ## Behavior
 
 #### REQ: events
 
 `codegrapher history <symbol>` MUST list, newest first, the kept versions in which the symbol appeared, changed, moved, disappeared or came back. A change MUST say whether the signature, the body or the comment differs. A shifted line MUST NOT be an event. A symbol that is gone from the current state MUST be found by its name.
+
+"Disappeared" MUST be said only if the newer version was extracted completely where the symbol was: its file is no longer in that commit, or was read without a size limit, skipped folder or parse error. Otherwise the event is "unchecked" with the reason, and the same holds for "appeared" and the older version. Neither may be part of an exact move.
 
 #### REQ: between-versions
 
@@ -33,9 +37,9 @@ Events are known between two kept versions, not per commit. Each MUST name both.
 
 #### REQ: exact-move
 
-A move is **exact** when a symbol disappears and another appears in the same step, both have the same kind and the same body of at least three lines, and no other symbol that disappeared or appeared has that body. Bodies are compared with the symbol's own name masked and with whitespace outside of string literals normalised, so a renamed symbol counts too. History continues through an exact move.
+A move is **exact** when a symbol disappears and another appears in the same step, both have the same kind and text, and no other symbol that disappeared or appeared has that text. The text MUST have at least 50 tokens, or 20 if the qualified name is the same too. Texts are compared token by token with the symbol's own name masked, so comments and whitespace outside of string literals do not count, and a renamed symbol can match. Shorter ones are only likely moves. History continues through an exact move.
 
-When all symbols of a file move together, the answer MUST show it as one moved file.
+When all symbols of a file turn up in one new file with the same names and texts, 50 tokens or more in total, they are all exact, and the answer MUST show one moved file.
 
 #### REQ: likely-move
 
@@ -63,6 +67,12 @@ It needs [several versions in one index](../versions-in-one-index/README.md): th
 **When** I ask for its history by name
 **Then** I get three events: appeared, body changed, disappeared, each with its two versions.
 
+### AC: unchecked-not-gone (verifies REQ:events)
+
+**Given** a function whose file grows past 1 MiB in a kept version and shrinks again in the next
+**When** I ask for its history
+**Then** the first version is unchecked with the reason, and nothing disappeared, moved or came back.
+
 ### AC: oldest-version (verifies REQ:between-versions)
 
 **Given** a function that the oldest kept version has
@@ -71,25 +81,31 @@ It needs [several versions in one index](../versions-in-one-index/README.md): th
 
 ### AC: moved-unchanged (verifies REQ:exact-move)
 
-**Given** a function that moved to another file, which existed before, with other indentation
+**Given** a function of 60 tokens that moved to another file, which existed before, with other indentation
 **When** I ask for its history
 **Then** one exact move is shown, followed by the events before it.
 
 ### AC: whitespace-in-a-string (verifies REQ:exact-move)
 
-**Given** a function that moved while a string literal in it lost a space
+**Given** the same function, moved while a string literal in it lost a space
 **When** I ask for its history
 **Then** the move is not exact.
 
+### AC: short-functions (verifies REQ:exact-move)
+
+**Given** a getter of 15 tokens that disappears while one with another name and the same text appears elsewhere
+**When** I ask for its history
+**Then** no move is called exact.
+
 ### AC: identical-twins (verifies REQ:exact-move)
 
-**Given** two functions with the same body that disappear while two with that body appear elsewhere
+**Given** two functions of 60 tokens with the same body that disappear while two with that body appear elsewhere
 **When** I ask for the history of one
 **Then** no move is called exact, and the candidates are listed.
 
 ### AC: moved-folder (verifies REQ:exact-move)
 
-**Given** a folder of 20 files that was renamed without edits
+**Given** a folder of 20 files, some with short functions only, that was renamed without edits
 **When** I ask for the history of one of the files
 **Then** I get one moved file, not one event per function.
 

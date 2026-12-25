@@ -29,10 +29,12 @@ What people do today:
 
 Repository owners opt in. On each release, their CI sends to the CodeGrapher cloud, for each library that they listed: the library, its version, each function used, and a count.
 
-- **Never sent:** code, names of the submitter's own files or functions, and uses of libraries that are not on the list. The list starts empty. CodeGrapher cannot tell by itself that a library is public: asking a public service would already give away the name of a private one.
-- **Preview:** a local command prints the exact bytes that would be sent. CI sends nothing else.
-- **Proof:** the CI provider's signed identity shows which repository submits. No key is needed, and pull requests from forks cannot submit.
-- **What authors see:** totals per function and version. A repository is named only if its owner agrees. Totals below five repositories are not shown, because a total of one can be a name.
+- **Never sent:** code, names of the submitter's own files or functions, and uses of libraries that are not on the list. The list starts empty.
+- **Only published names and versions.** Authors register a library, and the cloud publishes one catalogue of them: each published version with its checksum and exported names. Everybody downloads the whole catalogue, so no request names a library. A use is sent only if library, version and name are in it, and the checksum in the submitter's `go.sum` is the published one. Libraries under a `replace` or in a `go.work` are not sent, so a private fork gives away nothing.
+- **Preview:** a local command prints the exact bytes that would be sent, and the claims of the CI identity token. CI sends nothing else.
+- **Proof:** the token shows which repository submits. No key is needed, and pull requests from forks cannot submit. But the token says more than that: also the branch, the commit, the workflow, and the person who started the run. The cloud keeps the repository's ID, its owner and whether it is public, and discards the rest.
+- **What authors see:** totals per function and version. A repository is named only if its owner agrees. There is no minimum number of repositories: an author with a few fake ones would get below any. So the preview says that the author may guess who submitted, and a private repository submits only if its owner accepts that.
+- **Who is the author:** whoever can run CI on the default branch of the repository from which Go's public proxy serves the module. The same signed identity proves it, by repository ID, at each visit. Forks, mirrors and past maintainers do not qualify.
 - **What the cloud knows:** which repository submitted what. It needs that to replace an older submission, so opting out must delete it. The preview has to say so.
 
 ## Stress test
@@ -55,7 +57,7 @@ Repository owners opt in. On each release, their CI sends to the CodeGrapher clo
 No cloud, no CI step. Two tests, after the upgrade report exists:
 
 1. **Own repositories.** Make the report for `sneat-go-core` over the owner's public repositories that use it, for its last three upgrades. Compare it with what a build and a linter for deprecated names say, and with the time that they take.
-2. **Outside projects.** Ask eight outside Go projects, half of them libraries, to run the report on their own code. Show them a preview of what would be sent, and ask whether they would send it.
+2. **Outside projects.** Ask eight outside Go projects, half of them libraries, to run the report on their own code. Show them a preview of what would be sent, with the token's claims and the warning that the author may guess who they are, and ask whether they would send it.
 
 **Stop** if any of these happens:
 
@@ -70,6 +72,7 @@ The numbers are judgement, not statistics. They are fixed here so that they cann
 - Any cloud part before both tests pass — it is the expensive part, and the tests need none of it
 - Collecting anything without an explicit opt-in per repository — trust is the product
 - Naming repositories by default — authors need totals first
+- Promising anonymity — a threshold cannot keep that promise
 - Languages other than Go — recorded uses exist for Go only
 
 ## Key Assumptions to Validate
@@ -78,7 +81,8 @@ The numbers are judgement, not statistics. They are fixed here so that they cann
 |------|------------|-----------------|
 | Must-be-true | The upgrade report tells its user something sooner than compiling does. | Test 1 |
 | Must-be-true | Repository owners submit although the report works without it. | Test 2, the third stop rule |
-| Must-be-true | A submission holds no private names. | A test that puts private names everywhere in a repository and searches the preview for them |
+| Must-be-true | A submission holds no private names. | A test that puts private names everywhere in a repository, forks a library privately with new functions and versions, and searches the preview for them |
+| Must-be-true | Owners of private repositories accept that an author may guess who they are. | Test 2, asked separately. If not, only public repositories remain, and indexing those ourselves is the better way |
 | Should-be-true | Authors decide differently once they see usage per function. | Ask the authors in test 2 which decision it would have changed |
 | Might-be-true | Submissions show more than an index of public repositories would. | Compare both for one library of test 2 |
 
