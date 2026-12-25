@@ -35,7 +35,7 @@ func TestNewSkillsSyncConfigBindsEmbeddedCodeGrapherPlugin(t *testing.T) {
 }
 
 func TestSkillsSyncUsesJSONShortcutAndIsIdempotent(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "skills")
+	dir := filepath.Join(physicalTempDir(t), "skills")
 	first := newSkillsCmd()
 	first.SetArgs([]string{"sync", "--dir", dir, "--json"})
 	var output bytes.Buffer
@@ -93,7 +93,7 @@ func TestSkillsSyncExposesExplicitNewerCompatibleMode(t *testing.T) {
 // single skill), and its frontmatter must be a valid, trigger-shaped skill
 // description.
 func TestTestContextSkillIsSyncedWithValidFrontmatter(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "skills")
+	dir := filepath.Join(physicalTempDir(t), "skills")
 	cmd := newSkillsCmd()
 	cmd.SetArgs([]string{"sync", "--dir", dir, "--json"})
 	var output bytes.Buffer
@@ -146,4 +146,15 @@ func TestTestContextSkillIsSyncedWithValidFrontmatter(t *testing.T) {
 	if strings.Count(descLine, ".") > 1 {
 		t.Fatalf("description must be one sentence: %q", descLine)
 	}
+}
+
+// physicalTempDir is a temporary directory without symlinks in its path: the
+// skills sync refuses a target below one.
+func physicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

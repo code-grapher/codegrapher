@@ -278,6 +278,8 @@ func ApplyHiddenTestsAndGrade(workDir string, task TaskSpec) (bool, string) {
 	}
 	vcmd := exec.Command(task.VerifyCommand[0], task.VerifyCommand[1:]...)
 	vcmd.Dir = workDir
+	// A go.work above the temporary directory must not decide the grade.
+	vcmd.Env = append(os.Environ(), "GOWORK=off")
 	out, err := vcmd.CombinedOutput()
 	outStr := string(out)
 	if len(outStr) > 4000 {
