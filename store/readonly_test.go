@@ -515,7 +515,7 @@ func TestAsCorruptAndLooksCorrupt(t *testing.T) {
 	if !strings.Contains(withPath.Error(), "x.db") {
 		t.Errorf("message = %q", withPath.Error())
 	}
-	if !LooksCorrupt("file is not a database") || LooksCorrupt("no such table") {
+	if !LooksCorrupt("file is not a database") || LooksCorrupt("no such table") || LooksCorrupt("go.mod:1: malformed module path") {
 		t.Error("LooksCorrupt misclassifies")
 	}
 }

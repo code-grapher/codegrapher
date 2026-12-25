@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -144,7 +145,10 @@ func (r *Registry) UpgradeNeeded() error {
 
 // Store returns the store for a scope, creating (and initializing) its database
 // on first request.
-func (r *Registry) Store(sc scope.Scope) (*store.Store, error) {
+func (r *Registry) Store(sc scope.Scope) (*store.Store, error) { return r.createStore(sc) }
+
+// createStore is Store with further options for the database if it is created.
+func (r *Registry) createStore(sc scope.Scope, extra ...store.Option) (*store.Store, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -156,7 +160,7 @@ func (r *Registry) Store(sc scope.Scope) (*store.Store, error) {
 	}
 	// OpenRegistry pre-loads every existing scope DB, so a cache miss means the
 	// scope is new: initialize its database.
-	s, err := store.Initialize(ScopedDatabasePath(r.root, sc), r.opts...)
+	s, err := store.Initialize(ScopedDatabasePath(r.root, sc), slices.Concat(r.opts, extra)...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: create scope %s: %w", sc.Key(), err)
 	}

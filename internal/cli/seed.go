@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/specscore/codegrapher/indexer"
+	"github.com/specscore/codegrapher/store"
 )
 
 // noWorktreeSeed is the root --no-worktree-seed flag.
@@ -99,7 +100,7 @@ func provisionWorktreeIndex(startPath string, forInit bool) bool {
 	res, err := seedIndexFunc(source, target, func() error { return catchUpFunc(target) })
 	if err != nil {
 		if !allowFullInit {
-			fmt.Fprintf(os.Stderr, "codegrapher: could not seed this worktree's index from %s: %s\n", source, err)
+			fmt.Fprintf(os.Stderr, "codegrapher: could not seed this worktree's index from %s: %s\n", source, store.AsCorrupt(err))
 			return false
 		}
 		if indexer.IsInitialized(target) {
@@ -122,7 +123,7 @@ func provisionWorktreeIndex(startPath string, forInit bool) bool {
 func fullInitWorktree(root, why string) bool {
 	fmt.Fprintf(os.Stderr, "codegrapher: building a fresh index for this worktree (%s)\n", why)
 	if err := fullInitFunc(root); err != nil {
-		fmt.Fprintf(os.Stderr, "codegrapher: building the worktree index failed: %s\n", err)
+		fmt.Fprintf(os.Stderr, "codegrapher: building the worktree index failed: %s\n", store.AsCorrupt(err))
 		return false
 	}
 	return true

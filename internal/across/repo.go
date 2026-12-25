@@ -148,7 +148,7 @@ func (r *Repo) failWith(err error) bool {
 	case store.IsBusy(err):
 		return r.fail("its index is locked", "wait until indexing completes")
 	}
-	return r.fail("its index is damaged", "codegrapher uninit --force "+quoted+" && codegrapher init "+quoted)
+	return r.fail("its index is damaged (the fix also deletes coverage ingested into it)", "codegrapher uninit --force "+quoted+" && codegrapher init "+quoted)
 }
 
 func (r *Repo) close() {

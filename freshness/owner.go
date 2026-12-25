@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/specscore/codegrapher/indexer"
+	"github.com/specscore/codegrapher/store"
 	"github.com/specscore/codegrapher/watch"
 )
 
@@ -174,7 +175,7 @@ func MapSyncResult(result indexer.SyncResult) (watch.SyncResult, error) {
 			}
 			messages = append(messages, message)
 		}
-		return mapped, fmt.Errorf("index reconciliation failed: %s", strings.Join(messages, "; "))
+		return mapped, store.AsCorrupt(fmt.Errorf("index reconciliation failed: %s", strings.Join(messages, "; ")))
 	}
 	if result.LockUnavailable {
 		return mapped, watch.NewLockUnavailableError("")

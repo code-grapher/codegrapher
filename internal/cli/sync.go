@@ -104,6 +104,9 @@ func newSyncCmdWithRunner(runSync syncRunner) *cobra.Command {
 				}
 			}
 			if fatalCount > 0 {
+				if msg := corruptMessage(result.Errors); msg != "" {
+					firstFatal = msg
+				}
 				if !quiet {
 					printErrorBreakdown(result.Errors)
 					writeErrorLog(projectPath, result.Errors)

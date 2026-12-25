@@ -22,6 +22,7 @@ import (
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/query"
+	"github.com/specscore/codegrapher/store"
 	"github.com/strongo/buildinfo"
 )
 
@@ -205,6 +206,8 @@ func indexWarning(w http.ResponseWriter) (state, message string) {
 	switch {
 	case warning == nil:
 		return "", ""
+	case warning.State == indexer.ReadFailed && store.LooksCorrupt(warning.Message):
+		return "stale", "index is corrupt; " + store.RebuildAdvice
 	case warning.State == indexer.ReadFailed:
 		return "stale", "index could not be read"
 	case warning.State == indexer.ReadInterrupted:

@@ -13,6 +13,7 @@ import (
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/query"
+	"github.com/specscore/codegrapher/store"
 )
 
 // -----------------------------------------------------------------------
@@ -64,6 +65,12 @@ func errorResult(message string) toolResult {
 		Content: []contentBlock{{Type: "text", Text: "Error: " + message}},
 		IsError: true,
 	}
+}
+
+// failedResult reports that reading the index failed, with the way to recover
+// if the index is damaged.
+func failedResult(err error) toolResult {
+	return errorResult(fmt.Sprintf("Tool execution failed: %s", store.AsCorrupt(err)))
 }
 
 // toolDef is one tools/list entry. InputSchema is raw JSON copied verbatim
@@ -516,7 +523,7 @@ func (h *toolHandlers) handleSearch(args map[string]any) toolResult {
 
 	results, err := h.backend.SearchNodes(queryStr, kinds, limit)
 	if err != nil {
-		return errorResult(fmt.Sprintf("Tool execution failed: %s", err))
+		return failedResult(err)
 	}
 	if len(results) == 0 {
 		return textResultOf(fmt.Sprintf("No results found for %q", queryStr))

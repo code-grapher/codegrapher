@@ -43,12 +43,20 @@ func Init(projectRoot string, opts Options) (*Indexer, IndexResult, error) {
 	if err != nil {
 		return nil, IndexResult{}, err
 	}
-	if _, err := reg.Store(scope.Scope{Language: model.LangUnknown, Version: "1"}); err != nil {
+	idx := newIndexer(root, reg)
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	// Readers find the index as soon as it has a store. That one is therefore
+	// created under the lock and incomplete, so that they never take the empty
+	// index for a complete one, even if this process dies before it is filled.
+	if err := idx.acquireLock(); err != nil {
+		return idx, lockUnavailableResult(), nil
+	}
+	defer idx.lock.Release()
+	if _, err := reg.createStore(scope.Scope{Language: model.LangUnknown, Version: "1"}, store.WithInitialMetadata(updateIncompleteKey, "1")); err != nil {
 		return nil, IndexResult{}, err
 	}
-	idx := newIndexer(root, reg)
-	result := idx.IndexAll(opts)
-	return idx, result, nil
+	return idx, idx.rebuildLocked(opts), nil
 }
 
 // scopeStoreForFile returns the scope store a project-relative file belongs to,
@@ -96,14 +104,23 @@ func (idx *Indexer) IndexAll(opts Options) IndexResult {
 	defer idx.mu.Unlock()
 
 	if err := idx.acquireLock(); err != nil {
-		return IndexResult{
-			Success: false,
-			Errors: []model.ExtractionError{
-				{Message: lockUnavailableMessage, Severity: "error"},
-			},
-		}
+		return lockUnavailableResult()
 	}
 	defer idx.lock.Release()
+	return idx.rebuildLocked(opts)
+}
+
+func lockUnavailableResult() IndexResult {
+	return IndexResult{
+		Success: false,
+		Errors: []model.ExtractionError{
+			{Message: lockUnavailableMessage, Severity: "error"},
+		},
+	}
+}
+
+// rebuildLocked is IndexAll for a caller that holds idx.mu and the file lock.
+func (idx *Indexer) rebuildLocked(opts Options) IndexResult {
 	if err := idx.invalidateGitHead(); err != nil {
 		return IndexResult{Success: false, Errors: []model.ExtractionError{{Message: err.Error(), Severity: "error", Code: "git_head_metadata_error"}}}
 	}
@@ -150,7 +167,7 @@ func (idx *Indexer) VersionStale() bool { return idx.indexVersionStale() }
 
 // indexAllLocked indexes every source file into stores that the caller cleared
 // with clearForRebuild. The caller MUST already hold idx.mu and the cross-process
-// file lock: IndexAll acquires them, and Sync's version-gated escalation already
+// file lock: IndexAll and Init acquire them, and Sync's version-gated escalation already
 // holds them.
 func (idx *Indexer) indexAllLocked(opts Options) IndexResult {
 	now := opts.clock()

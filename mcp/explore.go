@@ -649,7 +649,7 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 		MinScore:       0.2,
 	})
 	if err != nil {
-		return errorResult(fmt.Sprintf("Tool execution failed: %s", err))
+		return failedResult(err)
 	}
 
 	if subgraph.Len() == 0 {

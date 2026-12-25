@@ -20,7 +20,7 @@ import (
 func (h *toolHandlers) handleStatus(_ map[string]any) toolResult {
 	stats, err := h.backend.GetStats()
 	if err != nil {
-		return errorResult(fmt.Sprintf("Tool execution failed: %s", err))
+		return failedResult(err)
 	}
 
 	lines := []string{
@@ -93,7 +93,7 @@ func (h *toolHandlers) handleFiles(args map[string]any) toolResult {
 
 	allFiles, err := h.backend.GetFiles()
 	if err != nil {
-		return errorResult(fmt.Sprintf("Tool execution failed: %s", err))
+		return failedResult(err)
 	}
 	if len(allFiles) == 0 {
 		return textResultOf("No files indexed. Run `codegrapher index` first.")

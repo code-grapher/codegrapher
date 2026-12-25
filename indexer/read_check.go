@@ -44,7 +44,7 @@ func newReadWarning(state ReadState, err error) *ReadWarning {
 		return &ReadWarning{State: state,
 			Message: "The index was updated while this answer was being read, so it may be incomplete; ask again"}
 	}
-	return &ReadWarning{State: ReadFailed, Message: "The index could not be read, so this answer may be incomplete: " + err.Error()}
+	return &ReadWarning{State: ReadFailed, Message: "The index could not be read, so this answer may be incomplete: " + store.AsCorrupt(err).Error()}
 }
 
 // AddTo adds the warning to a value that is about to be encoded as JSON: as the

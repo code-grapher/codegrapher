@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/specscore/codegrapher/indexer"
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
+	"github.com/specscore/codegrapher/store"
 )
 
 // indexedProject indexes a small module.
@@ -156,5 +158,11 @@ func TestBriefOfIncompleteIndex(t *testing.T) {
 	}
 	if text := brief(there); !strings.Contains(text, cached) {
 		t.Errorf("a brief of a complete index is not cached:\n%s", text)
+	}
+}
+
+func TestToolOnCorruptIndexGetsRebuildAdvice(t *testing.T) {
+	if text := failedResult(errors.New("database disk image is malformed (11)")).Content[0].Text; !strings.Contains(text, store.RebuildAdvice) {
+		t.Errorf("no advice: %s", text)
 	}
 }

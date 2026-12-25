@@ -53,6 +53,7 @@ type Store struct {
 	upgradeReason string
 	fastWrites    bool
 	busyTimeout   time.Duration
+	initial       [][2]string // metadata of a new database
 }
 
 // Option configures a Store.
@@ -84,6 +85,12 @@ func WithAllowStale() Option {
 // store that holds any is written with fsync; see ProtectCoverage.
 func WithFastWrites() Option {
 	return func(s *Store) { s.fastWrites = true }
+}
+
+// WithInitialMetadata makes Initialize give a new database this metadata in the
+// transaction that creates it, so that nobody ever sees the database without it.
+func WithInitialMetadata(key, value string) Option {
+	return func(s *Store) { s.initial = append(s.initial, [2]string{key, value}) }
 }
 
 // WithBusyTimeout replaces the default wait for a locked database, for a reader
@@ -127,6 +134,9 @@ type CorruptError struct {
 }
 
 func (e *CorruptError) Error() string {
+	if e.Err != nil && strings.Contains(e.Err.Error(), RebuildAdvice) { // e.g. the text of a daemon's error
+		return e.Err.Error()
+	}
 	if e.Path == "" {
 		return fmt.Sprintf("index is corrupt (%v); %s", e.Err, RebuildAdvice)
 	}
@@ -138,15 +148,18 @@ func (e *CorruptError) Unwrap() error { return e.Err }
 // Is makes errors.Is(err, ErrCorrupt) true.
 func (e *CorruptError) Is(target error) bool { return target == ErrCorrupt }
 
-// RebuildAdvice tells the user how to recover from a corrupt index.
-const RebuildAdvice = "the index is derived data: run `codegrapher uninit` then `codegrapher init` to rebuild it"
+// RebuildAdvice tells the user how to recover from a corrupt index. uninit
+// deletes the databases, and with them the coverage that no rebuild brings back.
+const RebuildAdvice = "the index is derived data: run `codegrapher uninit` then `codegrapher init` to rebuild it; uninit also deletes ingested coverage, so ingest that again afterwards"
 
 // LooksCorrupt reports whether an error message is SQLite's "malformed" or
 // "not a database" failure (result codes 11 and 26). Corruption can surface
 // from any query long after open, so the CLI error reporters use this to attach
-// RebuildAdvice centrally.
+// RebuildAdvice centrally. The advice deletes coverage, so other "malformed"
+// input, such as a go.mod, must not match.
 func LooksCorrupt(msg string) bool {
-	return strings.Contains(msg, "malformed") || strings.Contains(msg, "not a database") ||
+	return strings.Contains(msg, "disk image is malformed") || strings.Contains(msg, "malformed database schema") ||
+		strings.Contains(msg, "not a database") ||
 		strings.Contains(msg, "SQLITE_CORRUPT") || strings.Contains(msg, "SQLITE_NOTADB")
 }
 
@@ -457,6 +470,11 @@ func (s *Store) bootstrapSchemaOnce() (fresh bool, err error) {
 			INSERT INTO schema_versions (version, applied_at, description) VALUES (?, ?, ?)
 			ON CONFLICT(version) DO NOTHING`, CurrentSchemaVersion, s.now(), "Initial schema includes all migrations"); err != nil {
 			return false, fmt.Errorf("store: record schema version: %w", err)
+		}
+		for _, kv := range s.initial {
+			if _, err := conn.ExecContext(ctx, `INSERT INTO project_metadata (key, value, updated_at) VALUES (?, ?, ?)`, kv[0], kv[1], s.now()); err != nil {
+				return false, fmt.Errorf("store: record initial metadata: %w", err)
+			}
 		}
 		fresh = true
 	}
