@@ -63,7 +63,7 @@ These are choices for the implementer to confirm in code, not requirements.
 - A repository then answers for itself, and nothing has to be copied or merged between indexes.
 - Go comes first. The stored record should not assume Go, so that other languages can follow.
 
-**Considered:** one shared index for all repositories. It exists already and stays supported, but it repeats what each clone has and becomes stale with every edit. **Considered:** following versions into the Go module cache. It gives the exact required version, but would index dependencies that nobody here edits. It can be added later.
+**Considered:** one shared index for all repositories. It exists already and stays supported, but it repeats what each clone has and becomes stale with every edit. **Considered:** following versions into the Go module cache. It gives the exact required version, but would index dependencies that nobody here edits. It can be added later. The [upgrade report](../upgrade-report/README.md) proposes to read it on demand, without an index.
 
 ## Targets
 

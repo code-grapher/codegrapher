@@ -1,0 +1,125 @@
+---
+format: https://specscore.org/feature-specification
+status: Draft
+---
+
+# Feature: History of an element
+
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=request-change) |
+**Status:** Draft
+**Source Ideas:** —
+
+## Summary
+
+For a function, type or other symbol, CodeGrapher shows when it appeared, changed, moved or disappeared: in the CLI, the API and the browser.
+
+## Problem
+
+`git log -L` follows lines of one file and stops when a function moves to another one. `git log -S` finds where a text was added or removed, but not which symbol it belonged to. Neither covers a name that existed once and is gone.
+
+## Evidence
+
+In the sample of [several versions in one index](../versions-in-one-index/README.md#evidence), 539 functions and types of three lines or more turned up in another file with the same name and body, apart from whitespace. All 539 are from one step and one refactoring that moved whole files to another folder. No function moved alone between files that existed before and after. So exact matching works for moved files, and its use for single functions is a hypothesis. Moves with an edit were not measured.
+
+## Behavior
+
+#### REQ: events
+
+`codegrapher history <symbol>` MUST list, newest first, the kept versions in which the symbol appeared, changed, moved, disappeared or came back. A change MUST say whether the signature, the body or the comment differs. A shifted line MUST NOT be an event. A symbol that is gone from the current state MUST be found by its name.
+
+#### REQ: between-versions
+
+Events are known between two kept versions, not per commit. Each MUST name both. A symbol in the oldest kept version MUST be reported as "present since the oldest kept version", not as new. The answer MUST name the oldest version, and `git log` with the range for the details.
+
+#### REQ: exact-move
+
+A move is **exact** when a symbol disappears and another appears in the same step, both have the same kind and the same body of at least three lines, and no other symbol that disappeared or appeared has that body. Bodies are compared with the symbol's own name masked and with whitespace outside of string literals normalised, so a renamed symbol counts too. History continues through an exact move.
+
+When all symbols of a file move together, the answer MUST show it as one moved file.
+
+#### REQ: likely-move
+
+A move with an edit is only **likely**. It MUST be labelled so in text, JSON and UI, with its evidence: same name or not, same signature or not, and the share of equal lines. Several candidates MUST all be listed, and none chosen. History MUST NOT continue through a likely move by itself; it offers the earlier symbol as the next question.
+
+Likely moves MUST stay off by default until at least 90% of those shown are right on a labelled sample of 50 or more, taken from at least three public repositories.
+
+#### REQ: same-named-symbols
+
+When several symbols of a file share kind and qualified name, history MUST say that they are told apart by order only and that an event may belong to another one of them.
+
+#### REQ: api-and-ui
+
+The v1 API MUST offer the same events for a symbol, as an addition behind a `history` capability, with the usual limits and authentication. The repository browser shows them on the symbol's page, with likely moves visibly different from exact ones. A server without the capability MUST NOT show an empty history.
+
+## Dependencies
+
+It needs [several versions in one index](../versions-in-one-index/README.md): the stable IDs and the symbols per version, not the links. The browser UI is built in its own repository, from the generated client.
+
+## Acceptance Criteria
+
+### AC: life-of-a-function (verifies REQ:events, REQ:between-versions)
+
+**Given** five kept versions in which a function is absent, appears, only shifts, changes its body, and is gone
+**When** I ask for its history by name
+**Then** I get three events: appeared, body changed, disappeared, each with its two versions.
+
+### AC: oldest-version (verifies REQ:between-versions)
+
+**Given** a function that the oldest kept version has
+**When** I ask for its history
+**Then** it is present since that version, not new.
+
+### AC: moved-unchanged (verifies REQ:exact-move)
+
+**Given** a function that moved to another file, which existed before, with other indentation
+**When** I ask for its history
+**Then** one exact move is shown, followed by the events before it.
+
+### AC: whitespace-in-a-string (verifies REQ:exact-move)
+
+**Given** a function that moved while a string literal in it lost a space
+**When** I ask for its history
+**Then** the move is not exact.
+
+### AC: identical-twins (verifies REQ:exact-move)
+
+**Given** two functions with the same body that disappear while two with that body appear elsewhere
+**When** I ask for the history of one
+**Then** no move is called exact, and the candidates are listed.
+
+### AC: moved-folder (verifies REQ:exact-move)
+
+**Given** a folder of 20 files that was renamed without edits
+**When** I ask for the history of one of the files
+**Then** I get one moved file, not one event per function.
+
+### AC: moved-and-edited (verifies REQ:likely-move)
+
+**Given** a function that moved and got one new line
+**When** I ask for its history with likely moves on, as text and as JSON
+**Then** the move is labelled likely, with name, signature and share of equal lines, and the earlier events are not merged into it.
+
+### AC: likely-is-off (verifies REQ:likely-move)
+
+**Given** the same function and no measured sample
+**When** I ask with the defaults
+**Then** it has disappeared from one file and appeared in the other, and the option that shows likely moves is named.
+
+### AC: second-init (verifies REQ:same-named-symbols)
+
+**Given** a file with two `init` functions
+**When** I ask for the history of one
+**Then** the answer says that they are told apart by order only.
+
+### AC: api-matches-cli (verifies REQ:api-and-ui)
+
+**Given** the fixtures above
+**When** I ask the API and the CLI
+**Then** both give the same events and labels, and a server without kept versions does not list the `history` capability.
+
+## Open Questions
+
+They are in one list, in [several versions in one index](../versions-in-one-index/README.md#open-questions): 2, 3 and 4.
+
+---
+*This document follows the https://specscore.org/feature-specification*
