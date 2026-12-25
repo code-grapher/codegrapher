@@ -311,6 +311,12 @@ func (idx *Indexer) SyncFiles(changed []string, opts Options) SyncResult {
 		}
 	}
 
+	// A removed directory is reported as one path, so the check above could not
+	// see which files it held.
+	if requiresScopeRebuild(result.ChangedFilePaths) {
+		return idx.fullRebuildLocked(opts, start, now)
+	}
+
 	// Everything reported as changed but not re-extracted was deleted above.
 	removed := slices.DeleteFunc(slices.Clone(result.ChangedFilePaths), func(p string) bool {
 		return slices.Contains(filesToIndex, p)

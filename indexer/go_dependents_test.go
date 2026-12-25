@@ -250,3 +250,22 @@ func TestInitReportsAmbiguousGoModule(t *testing.T) {
 		}
 	}
 }
+
+// A watcher reports a removed directory as one path. Removing a copy of a
+// module makes its path unambiguous again, so the links to it come back.
+func TestSyncFilesRemovedModuleDirectory(t *testing.T) {
+	dir, idx := newGoModulesProject(t)
+	copyDir := filepath.Join(dir, "libcopy")
+	writeFile(t, filepath.Join(copyDir, "go.mod"), "module example.com/lib\n\ngo 1.26\n")
+	writeFile(t, filepath.Join(copyDir, "db", "db.go"), libDB)
+	idx.Rebuild(Options{}) // warns about the ambiguous path
+	assertSameAsFreshIndex(t, dir, idx)
+
+	if err := os.RemoveAll(copyDir); err != nil {
+		t.Fatal(err)
+	}
+	if res := idx.SyncFiles([]string{"libcopy"}, Options{}); len(res.Errors) != 0 {
+		t.Fatalf("SyncFiles: %+v", res.Errors)
+	}
+	assertSameAsFreshIndex(t, dir, idx)
+}
