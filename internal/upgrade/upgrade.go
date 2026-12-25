@@ -314,7 +314,7 @@ func (out *Module) group(m across.Module, as string, limits Limits) {
 		n.Symbol = symbolName(k.dir, as, before, k.receiver, k.name)
 		verdict := golib.Verdict{Outcome: golib.Unchecked, Reason: k.reason}
 		if k.reason == "" {
-			verdict = golib.Compare(before, out.Other.Package(k.dir), k.receiver, k.name)
+			verdict = golib.Compare(before, out.Other.Package(k.dir), k.receiver, k.name, 0)
 		}
 		if verdict.Outcome == golib.Same {
 			out.NoChangeFound++

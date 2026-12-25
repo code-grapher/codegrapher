@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
@@ -45,6 +46,7 @@ type Version struct {
 	GoMod *gomod.File `json:"-"`
 
 	tree     tree
+	mu       sync.Mutex
 	packages map[string]*Package
 }
 
@@ -67,9 +69,35 @@ type entry struct {
 // maxFile bounds a file and maxPackage a package. They only guard against
 // input made to exhaust memory; what is beyond them counts as not read.
 const (
-	maxFile    = 64 << 20
-	maxPackage = 256 << 20
+	maxFile    = 32 << 20
+	maxPackage = 64 << 20
 )
+
+// maxMarks bounds the punctuation and lines of a package. Its syntax takes
+// memory by them, not by size: up to a kilobyte for each. The largest generated
+// packages in use have two million.
+var maxMarks = 3 << 20
+
+// read is tree.read within maxMarks.
+func (v *Version) read(names []string) [][]byte {
+	out := v.tree.read(names)
+	left := maxMarks
+	for i, data := range out {
+		marks := 0
+		for _, c := range data {
+			switch c {
+			case ',', ';', '\n', '(', '[', '{', '.', '*':
+				marks++
+			}
+		}
+		if marks > left {
+			out[i] = nil
+			continue
+		}
+		left -= marks
+	}
+	return out
+}
 
 func (v *Version) load(t tree) *Version {
 	v.tree, v.packages = t, map[string]*Package{}
@@ -158,6 +186,32 @@ func Cached(cache, modulePath, version string) *Version {
 		out.Commit, _ = module.PseudoVersionRev(version)
 	}
 	return out.load(diskTree(dir))
+}
+
+// CachedGoMod returns the go.mod of a version from the module cache, or nil. It
+// is there for more versions than the sources are.
+func CachedGoMod(cache string, m module.Version) *gomod.File {
+	p, err := module.EscapePath(m.Path)
+	if err != nil || cache == "" {
+		return nil
+	}
+	v, err := module.EscapeVersion(m.Version)
+	if err != nil {
+		return nil
+	}
+	name := filepath.Join(cache, "cache", "download", filepath.FromSlash(p), "@v", v+".mod")
+	if fi, err := os.Lstat(name); err != nil || !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
+		return nil
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return nil
+	}
+	f, err := gomod.Parse("go.mod", data)
+	if err != nil {
+		return nil
+	}
+	return f
 }
 
 // Folder returns the module in a folder, as a replace directive names it.

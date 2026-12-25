@@ -1,8 +1,10 @@
 package golib
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -55,7 +57,7 @@ func TestCompare(t *testing.T) {
 		{what: "a method of a removed type", before: "type T struct{}\n\nfunc (T) F() {}", after: "", name: "T.F", outcome: Gone},
 		{what: "a method that an embedded type may have", before: "type T struct{}\n\nfunc (T) F() {}", after: "import \"io\"\n\ntype T struct{ io.Reader }", name: "T.F", outcome: Unchecked, reason: "embeds"},
 		{what: "a method of a type of another one", before: "type T struct{}\n\nfunc (T) F() {}", after: "type I interface{ F() }\n\ntype T I", name: "T.F", outcome: Unchecked, reason: "T"},
-		{what: "a method in the version in use only by promotion", before: "import \"io\"\n\ntype T struct{ io.Reader }", after: "type T struct{}", name: "T.Read", outcome: Unchecked, reason: "version in use"},
+		{what: "a method in the version in use only by promotion", before: "import \"io\"\n\ntype T struct{ io.Reader }", after: "type T struct{}", name: "T.Read", outcome: Unchecked, reason: "which provides it"},
 		{what: "a program in place of the package", before: "func F() {}", after: "MAIN", name: "F", outcome: Gone},
 		{what: "a file with errors", before: "func F() {}", after: "func G( {}", name: "F", outcome: Unchecked, reason: "not proven"},
 	} {
@@ -70,7 +72,7 @@ func TestCompare(t *testing.T) {
 			if !ok {
 				receiver, name = "", c.name
 			}
-			got := Compare(before.Package(""), after.Package(""), receiver, name)
+			got := Compare(before.Package(""), after.Package(""), receiver, name, 0)
 			if got.Outcome != c.outcome || !strings.Contains(got.Reason, c.reason) || got.UnexportedOnly != c.unexported {
 				t.Errorf("got %+v", got)
 			}
@@ -83,10 +85,10 @@ func TestCompareBuildConstraints(t *testing.T) {
 		return map[string]string{"a_linux.go": "package lib\n\nfunc F() {}\n", "a_windows.go": "package lib\n\nfunc F(" + windows + ") {}\n"}
 	}
 	before := library(t, "example.com/lib", files(""))
-	if got := Compare(before.Package(""), library(t, "example.com/lib", files("")).Package(""), "", "F"); got.Outcome != Same {
+	if got := Compare(before.Package(""), library(t, "example.com/lib", files("")).Package(""), "", "F", 0); got.Outcome != Same {
 		t.Errorf("got %+v", got)
 	}
-	got := Compare(before.Package(""), library(t, "example.com/lib", files("a int")).Package(""), "", "F")
+	got := Compare(before.Package(""), library(t, "example.com/lib", files("a int")).Package(""), "", "F", 0)
 	if got.Outcome != Changed || got.After != "func F(a int)" {
 		t.Errorf("got %+v", got)
 	}
@@ -97,5 +99,26 @@ func TestBrief(t *testing.T) {
 	before, after := Brief("type T struct{"+long+"Old string}", "type T struct{"+long+"New struct{A int; B int}}")
 	if before != "type T struct{Old string; …}" || after != "type T struct{New struct{A int; B int}; …}" {
 		t.Errorf("%s\n%s", before, after)
+	}
+}
+
+// Syntax takes memory by punctuation and lines, not by size.
+func TestPackageMarks(t *testing.T) {
+	old := maxMarks
+	maxMarks = 100
+	defer func() { maxMarks = old }()
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"a.go": "package p\n\nfunc Small() {}\n",
+		"b.go": "package p\n\nvar L = []int{" + strings.Repeat("1,", 100) + "}\n",
+		"c.go": "package p\n\n// " + strings.Repeat("x", 1000) + "\nfunc Long() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := Folder(dir, "example.com/p").Package("")
+	if len(p.Lookup("", "Small")) != 1 || len(p.Lookup("", "Long")) != 1 || len(p.Lookup("", "L")) != 0 || p.Unread != "b.go could not be read" {
+		t.Errorf("read = %q, unread %q", slices.Sorted(maps.Keys(p.decls)), p.Unread)
 	}
 }

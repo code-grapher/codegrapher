@@ -2,10 +2,13 @@ package golib
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -22,24 +25,48 @@ type Package struct {
 	Missing string
 	// Unread says why the declarations may be incomplete, or "".
 	Unread string
-	// Clauses are the package names that its files use: one, unless build
-	// constraints exclude some of them.
+	// Clauses are the package names that its files use: one, unless the files
+	// of different platforms disagree.
 	Clauses []string
 
 	decls map[string][]*Decl // by name, methods and fields as Type.Name
 	types map[string][]*typeDecl
+	// receivers maps the types that are other names for one of this package to
+	// that type: a method declared on such a name belongs to the type.
+	receivers map[string]string
 }
 
 // Decl is one declaration that other packages can use.
 type Decl struct {
 	Kind string // function, method, struct, interface, type, variable, constant, field
-	// Text is the declaration on one line, without comments and bodies.
-	Text string
-	// Deprecated is the paragraph that says so, or "".
-	Deprecated string
+
+	on     Platforms
+	render func() rendering
+	known  *rendering
+}
+
+// rendering is the text of a declaration. It is made only for the declarations
+// that are compared: a library can hold far more, and the text of all members
+// of nested types is much longer than the file.
+type rendering struct {
+	// text is the declaration on one line, without comments and bodies.
+	text string
+	// deprecated is the paragraph that says so, or "".
+	deprecated string
 
 	norm    string // equal for declarations that mean the same
-	visible string // norm without unexported fields
+	visible string // norm without unexported fields; norm if ""
+}
+
+func (d *Decl) rendered() *rendering {
+	if d.known == nil {
+		r := d.render()
+		if r.visible == "" {
+			r.visible = r.norm
+		}
+		d.known = &r
+	}
+	return d.known
 }
 
 // typeDecl says what is known about the members of a type.
@@ -51,6 +78,8 @@ type typeDecl struct {
 
 // Package returns the package in dir, a slash path below the module's root.
 func (v *Version) Package(dir string) *Package {
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	if p := v.packages[dir]; p != nil {
 		return p
 	}
@@ -60,31 +89,16 @@ func (v *Version) Package(dir string) *Package {
 }
 
 func (v *Version) readPackage(dir string) *Package {
-	p := &Package{decls: map[string][]*Decl{}, types: map[string][]*typeDecl{}}
-	for at := dir; at != "" && at != "."; at = path.Dir(at) {
-		entries, _ := v.tree.list(at)
-		if slices.ContainsFunc(entries, func(e entry) bool { return e.name == "go.mod" }) {
-			p.Missing = "its folder belongs to another module"
-			if data := v.tree.read([]string{path.Join(at, "go.mod")})[0]; data != nil {
-				if f, err := gomod.Parse("go.mod", data); err == nil && Printable(f.Module) {
-					p.Missing = "its folder belongs to the module " + f.Module
-				}
-			}
-			return p
-		}
-	}
-	entries, _ := v.tree.list(dir)
-	var names []string
-	for _, e := range entries {
-		if !e.dir && strings.HasSuffix(e.name, ".go") && !strings.HasSuffix(e.name, "_test.go") && !strings.HasPrefix(e.name, "_") && !strings.HasPrefix(e.name, ".") {
-			names = append(names, path.Join(dir, e.name))
-		}
+	p := &Package{decls: map[string][]*Decl{}, types: map[string][]*typeDecl{}, receivers: map[string]string{}}
+	names, foreign := v.goFiles(dir, false)
+	if p.Missing = foreign; foreign != "" {
+		return p
 	}
 	if len(names) == 0 {
 		p.Missing = "the package is not in this version; a module of its own may provide it now"
 		return p
 	}
-	for i, data := range v.tree.read(names) {
+	for i, data := range v.read(names) {
 		if data == nil {
 			p.unread(names[i], "could not be read")
 			continue
@@ -93,16 +107,50 @@ func (v *Version) readPackage(dir string) *Package {
 		if err != nil {
 			p.unread(names[i], "does not parse")
 		}
-		if f != nil && f.Name != nil {
-			if !slices.Contains(p.Clauses, f.Name.Name) {
+		if f != nil && f.Name != nil && f.Name.Name != "" {
+			on := PlatformsOf(names[i], data)
+			if on != 0 && !slices.Contains(p.Clauses, f.Name.Name) {
 				p.Clauses = append(p.Clauses, f.Name.Name)
 			}
 			if f.Name.Name != "main" { // nobody can import a program
-				p.add(f, v.Module)
+				p.add(f, v.Module, on)
 			}
 		}
 	}
+	p.settleReceivers()
 	return p
+}
+
+// goFiles returns the Go files in a folder, or says that the folder belongs to
+// another module.
+func (v *Version) goFiles(dir string, tests bool) (names []string, foreign string) {
+	for at := dir; at != "" && at != "."; at = path.Dir(at) {
+		entries, _ := v.tree.list(at)
+		if slices.ContainsFunc(entries, func(e entry) bool { return e.name == "go.mod" }) {
+			if data := v.tree.read([]string{path.Join(at, "go.mod")})[0]; data != nil {
+				if f, err := gomod.Parse("go.mod", data); err == nil && Printable(f.Module) {
+					return nil, "its folder belongs to the module " + f.Module
+				}
+			}
+			return nil, "its folder belongs to another module"
+		}
+	}
+	entries, _ := v.tree.list(dir)
+	for _, e := range entries {
+		if !e.dir && strings.HasSuffix(e.name, ".go") && (tests || !strings.HasSuffix(e.name, "_test.go")) && !strings.HasPrefix(e.name, "_") && !strings.HasPrefix(e.name, ".") {
+			names = append(names, path.Join(dir, e.name))
+		}
+	}
+	return names, ""
+}
+
+// Members adds the names of all methods and fields of exported types to out.
+func (p *Package) Members(out map[string]bool) {
+	for name := range p.decls {
+		if _, member, ok := strings.Cut(name, "."); ok {
+			out[member] = true
+		}
+	}
 }
 
 func (p *Package) unread(file, why string) {
@@ -120,8 +168,31 @@ func (p *Package) Lookup(receiver, name string) []*Decl {
 	return p.decls[name]
 }
 
-func (p *Package) add(f *ast.File, modulePath string) {
+// settleReceivers files the methods that are declared on another name for a
+// type, as in type hidden = T, under the type.
+func (p *Package) settleReceivers() {
+	for name, decls := range p.decls {
+		receiver, method, ok := strings.Cut(name, ".")
+		if !ok || p.receivers[receiver] == "" || decls[0].Kind != "method" {
+			continue
+		}
+		target := receiver
+		for range len(p.receivers) { // a cycle does not compile
+			next := p.receivers[target]
+			if next == "" {
+				break
+			}
+			target = next
+		}
+		if ast.IsExported(target) || len(p.types[target]) > 0 {
+			p.decls[target+"."+method] = append(p.decls[target+"."+method], decls...)
+		}
+	}
+}
+
+func (p *Package) add(f *ast.File, modulePath string, on Platforms) {
 	w := newWriter(f, modulePath)
+	w.on = on
 	for _, decl := range f.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
@@ -131,7 +202,7 @@ func (p *Package) add(f *ast.File, modulePath string) {
 			case token.TYPE:
 				for _, spec := range d.Specs {
 					if s, ok := spec.(*ast.TypeSpec); ok {
-						p.addType(w, s, deprecation(s.Doc, d.Doc))
+						p.addType(w, s, d.Doc)
 					}
 				}
 			case token.CONST, token.VAR:
@@ -141,34 +212,76 @@ func (p *Package) add(f *ast.File, modulePath string) {
 	}
 }
 
-func (p *Package) put(name string, d *Decl) {
-	p.decls[name] = append(p.decls[name], d)
+func (p *Package) put(w *writer, name, kind string, render func() rendering) {
+	p.decls[name] = append(p.decls[name], &Decl{Kind: kind, on: w.on, render: render})
 }
 
 func (p *Package) addFunc(w *writer, d *ast.FuncDecl) {
 	if !d.Name.IsExported() {
 		return
 	}
-	out := &Decl{Kind: "function", Deprecated: deprecation(d.Doc), Text: "func " + d.Name.Name + w.text(d.Type, "func"), norm: "func" + w.norm(d.Type)}
-	name := d.Name.Name
+	name, kind, receiver, pointer := d.Name.Name, "function", "", 0
+	params := d.Type.TypeParams
 	if d.Recv != nil {
 		if len(d.Recv.List) != 1 {
 			return
 		}
-		receiver, pointer := receiverName(d.Recv.List[0].Type)
+		receiver, pointer = receiverName(d.Recv.List[0].Type)
 		if receiver == "" {
 			return
 		}
-		out.Kind = "method"
-		out.Text = "func (" + strings.Repeat("*", pointer) + receiver + ") " + name + w.text(d.Type, "func")
-		out.norm = strings.Repeat("*", pointer) + out.norm
-		name = receiver + "." + name
+		name, kind = receiver+"."+name, "method"
 	}
-	if d.Type.TypeParams != nil {
-		out.norm += w.typeParams(d.Type.TypeParams)
+	p.put(w, name, kind, func() rendering {
+		out := rendering{deprecated: deprecation(d.Doc), text: "func "}
+		w := *w
+		if kind == "method" {
+			out.text += "(" + strings.Repeat("*", pointer) + receiver + ") "
+			w.rename = receiverParams(d.Recv.List[0].Type)
+		} else {
+			w.rename = declaredParams(params)
+		}
+		out.text += d.Name.Name
+		if params != nil {
+			out.text += w.paramsText(params)
+		}
+		out.text += w.text(d.Type, "func")
+		out.norm = strings.Repeat("*", pointer) + "func" + w.norm(d.Type) + w.typeParams(params)
+		return out
+	})
+}
+
+// declaredParams numbers type parameters, whose names do not matter.
+func declaredParams(list *ast.FieldList) map[string]string {
+	out := map[string]string{}
+	if list != nil {
+		for _, f := range list.List {
+			for _, n := range f.Names {
+				out[n.Name] = "$" + strconv.Itoa(len(out))
+			}
+		}
 	}
-	out.visible = out.norm
-	p.put(name, out)
+	return out
+}
+
+func receiverParams(e ast.Expr) map[string]string {
+	var params []ast.Expr
+	ast.Inspect(e, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.IndexExpr:
+			params = []ast.Expr{n.Index}
+		case *ast.IndexListExpr:
+			params = n.Indices
+		}
+		return params == nil
+	})
+	out := map[string]string{}
+	for i, p := range params {
+		if id, ok := p.(*ast.Ident); ok {
+			out[id.Name] = "$" + strconv.Itoa(i)
+		}
+	}
+	return out
 }
 
 func receiverName(e ast.Expr) (name string, pointer int) {
@@ -190,50 +303,37 @@ func receiverName(e ast.Expr) (name string, pointer int) {
 	}
 }
 
-func (p *Package) addType(w *writer, s *ast.TypeSpec, deprecated string) {
-	params, assign, head := "", "", "type "+s.Name.Name
-	if s.TypeParams != nil {
-		params = w.typeParams(s.TypeParams)
-		head += w.paramsText(s.TypeParams)
-	}
-	if s.Assign.IsValid() {
-		assign = "="
-		head += " ="
-	}
-	d := &Decl{Kind: "type", Deprecated: deprecated, Text: head + " " + w.text(s.Type, ""), norm: params + assign + w.norm(s.Type)}
-	d.visible = d.norm
+func (p *Package) addType(w *writer, s *ast.TypeSpec, doc *ast.CommentGroup) {
+	renamed := *w
+	renamed.rename = declaredParams(s.TypeParams)
+	w = &renamed
+	name, kind := s.Name.Name, "type"
 	info := &typeDecl{}
-	member := func(name, kind, text, norm string) {
-		if ast.IsExported(name) {
-			p.put(s.Name.Name+"."+name, &Decl{Kind: kind, Text: text, norm: norm, visible: norm})
+	field := func(member string, f *ast.Field) {
+		if ast.IsExported(member) {
+			p.put(w, name+"."+member, "field", func() rendering {
+				norm := w.norm(f.Type)
+				if f.Tag != nil {
+					norm += f.Tag.Value
+				}
+				return rendering{text: name + "." + member + " " + w.text(f.Type, ""), norm: norm}
+			})
 		}
 	}
 	switch t := s.Type.(type) {
 	case *ast.StructType:
-		d.Kind = "struct"
-		shown := &ast.StructType{Fields: &ast.FieldList{}}
+		kind = "struct"
 		for _, f := range t.Fields.List {
-			visible := *f
-			visible.Names = nil
 			for _, n := range f.Names {
-				if n.IsExported() {
-					visible.Names = append(visible.Names, n)
-				}
-				member(n.Name, "field", s.Name.Name+"."+n.Name+" "+w.text(f.Type, ""), "field "+w.norm(f.Type))
+				field(n.Name, f)
 			}
 			if len(f.Names) == 0 {
 				info.elsewhere = "embeds another type"
-				if embedded := embeddedName(f.Type); embedded != "" {
-					member(embedded, "field", s.Name.Name+"."+embedded+" "+w.text(f.Type, ""), "field "+w.norm(f.Type))
-				}
-			}
-			if len(f.Names) == 0 || len(visible.Names) > 0 {
-				shown.Fields.List = append(shown.Fields.List, &visible)
+				field(embeddedName(f.Type), f)
 			}
 		}
-		d.visible = params + assign + w.norm(shown)
 	case *ast.InterfaceType:
-		d.Kind = "interface"
+		kind = "interface"
 		for _, f := range t.Methods.List {
 			ft, ok := f.Type.(*ast.FuncType)
 			if !ok || len(f.Names) == 0 {
@@ -242,8 +342,9 @@ func (p *Package) addType(w *writer, s *ast.TypeSpec, deprecated string) {
 			}
 			for _, n := range f.Names {
 				if n.IsExported() {
-					p.put(s.Name.Name+"."+n.Name, &Decl{Kind: "method", Deprecated: deprecation(f.Doc),
-						Text: "func (" + s.Name.Name + ") " + n.Name + w.text(ft, "func"), norm: "func" + w.norm(ft), visible: "func" + w.norm(ft)})
+					p.put(w, name+"."+n.Name, "method", func() rendering {
+						return rendering{deprecated: deprecation(f.Doc), text: "func (" + name + ") " + n.Name + w.text(ft, "func"), norm: "func" + w.norm(ft)}
+					})
 				}
 			}
 		}
@@ -252,13 +353,50 @@ func (p *Package) addType(w *writer, s *ast.TypeSpec, deprecated string) {
 			info.elsewhere = "is declared through " + named
 		}
 	}
-	if assign != "" {
-		info.elsewhere = "is another name for " + Clean(types.ExprString(s.Type))
+	if s.Assign.IsValid() {
+		info.elsewhere = "is another name for " + brief(types.ExprString(s.Type))
+		if target, _ := receiverName(s.Type); target != "" && target != name {
+			p.receivers[name] = target
+		}
 	}
-	p.types[s.Name.Name] = append(p.types[s.Name.Name], info)
-	if s.Name.IsExported() {
-		p.put(s.Name.Name, d)
+	p.types[name] = append(p.types[name], info)
+	if !s.Name.IsExported() {
+		return
 	}
+	p.put(w, name, kind, func() rendering {
+		params, assign, head := w.typeParams(s.TypeParams), "", "type "+name
+		if s.TypeParams != nil {
+			head += w.paramsText(s.TypeParams)
+		}
+		if s.Assign.IsValid() {
+			assign = "="
+			head += " ="
+		}
+		out := rendering{deprecated: deprecation(s.Doc, doc), text: head + " " + w.text(s.Type, ""), norm: params + assign + w.norm(s.Type)}
+		if t, ok := s.Type.(*ast.StructType); ok {
+			out.visible = params + assign + w.norm(exportedFields(t))
+		}
+		return out
+	})
+}
+
+// exportedFields returns a struct type without its unexported fields; what it
+// embeds stays, because that can have exported members.
+func exportedFields(t *ast.StructType) *ast.StructType {
+	out := &ast.StructType{Fields: &ast.FieldList{}}
+	for _, f := range t.Fields.List {
+		visible := *f
+		visible.Names = nil
+		for _, n := range f.Names {
+			if n.IsExported() {
+				visible.Names = append(visible.Names, n)
+			}
+		}
+		if len(f.Names) == 0 || len(visible.Names) > 0 {
+			out.Fields.List = append(out.Fields.List, &visible)
+		}
+	}
+	return out
 }
 
 // embeddedName is the field name of an embedded type.
@@ -288,7 +426,7 @@ func namedElsewhere(e ast.Expr) (string, bool) {
 			return "", false
 		}
 	}
-	return Clean(types.ExprString(e)), true
+	return brief(types.ExprString(e)), true
 }
 
 func (p *Package) addValues(w *writer, d *ast.GenDecl) {
@@ -310,22 +448,23 @@ func (p *Package) addValues(w *writer, d *ast.GenDecl) {
 			if !name.IsExported() {
 				continue
 			}
-			out := &Decl{Kind: kind, Deprecated: deprecation(s.Doc, d.Doc), Text: d.Tok.String() + " " + name.Name}
-			if typ != nil {
-				out.Text += " " + w.text(typ, "")
-				out.norm = w.norm(typ)
-			}
-			// The value of a variable matters only as long as it gives the type.
-			if value := valueOf(values, j, len(s.Names)); value != nil && (kind == "constant" || typ == nil) {
-				out.Text += " = " + w.text(value, "")
-				out.norm += "=" + w.norm(value)
-				if usesIota(value) {
-					out.norm += " iota " + strconv.Itoa(i)
+			value := valueOf(values, j, len(s.Names))
+			p.put(w, name.Name, kind, func() rendering {
+				out := rendering{deprecated: deprecation(s.Doc, d.Doc), text: d.Tok.String() + " " + name.Name}
+				if typ != nil {
+					out.text += " " + w.text(typ, "")
+					out.norm = w.norm(typ)
 				}
-			}
-			out.norm = kind + " " + out.norm
-			out.visible = out.norm
-			p.put(name.Name, out)
+				// The value of a variable matters only as long as it gives the type.
+				if value != nil && (kind == "constant" || typ == nil) {
+					out.text += " = " + w.text(value, "")
+					out.norm += "=" + w.norm(value)
+					if usesIota(value) {
+						out.norm += " iota " + strconv.Itoa(i)
+					}
+				}
+				return out
+			})
 		}
 	}
 }
@@ -368,6 +507,14 @@ func deprecation(comments ...*ast.CommentGroup) string {
 	return ""
 }
 
+// brief is Clean for a text that goes into a reason.
+func brief(s string) string {
+	if len(s) > maxText {
+		s = strings.ToValidUTF8(s[:maxText], "") + "…"
+	}
+	return Clean(s)
+}
+
 // Printable reports whether s can be shown without steering a terminal.
 func Printable(s string) bool {
 	return !strings.ContainsFunc(s, func(c rune) bool { return !unicode.IsPrint(c) })
@@ -388,6 +535,8 @@ func Clean(s string) string {
 type writer struct {
 	imports map[string]string // package name in the file → import path
 	module  string
+	rename  map[string]string // type parameters → their number
+	on      Platforms
 }
 
 func newWriter(f *ast.File, modulePath string) *writer {
@@ -408,6 +557,7 @@ func newWriter(f *ast.File, modulePath string) *writer {
 	ast.Inspect(f, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok {
 			if id, ok := sel.X.(*ast.Ident); ok && w.imports[id.Name] == "" {
+				w.imports[id.Name] = "?" // looked for once
 				for _, p := range unnamed {
 					if strings.Contains(path.Base(p), id.Name) {
 						w.imports[id.Name] = p
@@ -418,6 +568,7 @@ func newWriter(f *ast.File, modulePath string) *writer {
 		}
 		return true
 	})
+	maps.DeleteFunc(w.imports, func(_, p string) bool { return p == "?" })
 	return w
 }
 
@@ -432,7 +583,10 @@ func (w *writer) text(e ast.Expr, prefix string) string {
 func (w *writer) norm(e ast.Expr) string { return types.ExprString(w.expr(e)) }
 
 func (w *writer) typeParams(list *ast.FieldList) string {
-	return types.ExprString(&ast.FuncType{Params: w.fields(list, true)})
+	if list == nil {
+		return ""
+	}
+	return types.ExprString(&ast.FuncType{Params: w.fields(list, false)})
 }
 
 func (w *writer) paramsText(list *ast.FieldList) string {
@@ -442,6 +596,10 @@ func (w *writer) paramsText(list *ast.FieldList) string {
 
 func (w *writer) expr(e ast.Expr) ast.Expr {
 	switch t := e.(type) {
+	case *ast.Ident:
+		if number := w.rename[t.Name]; number != "" {
+			return ast.NewIdent(number)
+		}
 	case *ast.ParenExpr:
 		return &ast.ParenExpr{X: w.expr(t.X)}
 	case *ast.StarExpr:
@@ -530,6 +688,11 @@ func (w *writer) fields(list *ast.FieldList, names bool) *ast.FieldList {
 		typ := w.expr(f.Type)
 		if f.Tag != nil { // ExprString leaves tags out
 			typ = &ast.BinaryExpr{X: typ, Op: token.OR, Y: f.Tag}
+		}
+		if len(f.Names) > 1 { // a, b, c T: do not repeat a long T
+			if s := types.ExprString(typ); len(s) > 64 {
+				typ = ast.NewIdent(fmt.Sprintf("%x", sha256.Sum256([]byte(s))))
+			}
 		}
 		for i := range max(len(f.Names), 1) {
 			field := &ast.Field{Type: typ}
