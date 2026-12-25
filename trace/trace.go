@@ -80,6 +80,8 @@ func Build(root string, sourceStores []*store.Store) ([]store.TraceNode, []store
 		}
 	}
 
+	byPath := symbolsByPath(symbols)
+
 	var edges []store.TraceEdge
 	paths := make([]string, 0)
 	for _, st := range sourceStores {
@@ -88,7 +90,7 @@ func Build(root string, sourceStores []*store.Store) ([]store.TraceNode, []store
 			return nil, nil, fmt.Errorf("trace: read files: %w", err)
 		}
 		for _, f := range files {
-			if _, ok := symbolsForPath(symbols, f.Path); ok {
+			if len(byPath[f.Path]) > 0 {
 				paths = append(paths, f.Path)
 			}
 		}
@@ -100,7 +102,7 @@ func Build(root string, sourceStores []*store.Store) ([]store.TraceNode, []store
 		if err != nil {
 			continue
 		}
-		candidates := symbolsAtPath(symbols, path)
+		candidates := byPath[path]
 		for lineNo, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
 			directive := sourceref.ScanDirective(line)
 			if directive == nil {
@@ -283,29 +285,21 @@ func durableSymbol(n model.Node) bool {
 	}
 }
 
-func symbolsForPath(symbols map[string]model.Node, path string) (model.Node, bool) {
+// symbolsByPath groups symbols by file, each group in source order.
+func symbolsByPath(symbols map[string]model.Node) map[string][]model.Node {
+	byPath := make(map[string][]model.Node)
 	for _, n := range symbols {
-		if n.FilePath == path {
-			return n, true
-		}
+		byPath[n.FilePath] = append(byPath[n.FilePath], n)
 	}
-	return model.Node{}, false
-}
-
-func symbolsAtPath(symbols map[string]model.Node, path string) []model.Node {
-	var result []model.Node
-	for _, n := range symbols {
-		if n.FilePath == path {
-			result = append(result, n)
-		}
+	for _, group := range byPath {
+		sort.Slice(group, func(i, j int) bool {
+			if group[i].StartLine != group[j].StartLine {
+				return group[i].StartLine < group[j].StartLine
+			}
+			return group[i].ID < group[j].ID
+		})
 	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].StartLine != result[j].StartLine {
-			return result[i].StartLine < result[j].StartLine
-		}
-		return result[i].ID < result[j].ID
-	})
-	return result
+	return byPath
 }
 
 func nearestFollowing(symbols []model.Node, line int) model.Node {
