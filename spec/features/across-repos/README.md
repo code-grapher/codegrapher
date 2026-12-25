@@ -45,7 +45,7 @@ CodeGrapher MUST open another repository's index read-only. It MUST NOT build, s
 
 #### REQ: state-the-version
 
-`go.mod` may require a different version than the clone has. For each repository used, the answer MUST give the commit that was indexed and say whether it is the required version, a different one or unknown, such as when the clone lacks the tag. It MUST also say when that index is older than the files. An answer MUST NOT look complete when it may not be: a neighbour that was asked through an old index, and a clone left out for another one of the same module, MUST be named even when they give no results.
+`go.mod` may require a different version than the clone has. For each repository used, the answer MUST give the commit that was indexed and say whether it is the required version, a different one or unknown, such as when the clone lacks the tag. It MUST also say when that index is older than the files. An answer MUST NOT look complete when it may not be: a neighbour that was asked through an old index, and a clone left out for another one of the same module, MUST be named even when they give no results. A long list of clones left out MAY be shortened, in text and in JSON, if the answer gives the total and `--limit 0` names all.
 
 #### REQ: only-proven-links
 

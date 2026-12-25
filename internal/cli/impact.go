@@ -56,7 +56,11 @@ func newImpactCmd() *cobra.Command {
 			}
 
 			if acrossRepos {
-				if err := impactAcross(idx.Indexer, stores, result, depth); err != nil {
+				clones := clonesToName(limit)
+				if all {
+					clones = 0
+				}
+				if err := impactAcross(idx.Indexer, stores, result, depth, clones); err != nil {
 					return err
 				}
 			}

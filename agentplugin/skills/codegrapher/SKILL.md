@@ -164,7 +164,7 @@ include other repositories cloned nearby, each through its own index. Use it
 before changing an exported symbol, instead of searching each clone. Run it in
 the repository that declares the symbol. The answer may lack callers when it has a
 `Skipped`, `Not asked` or `Not listed` line, or calls an index older than its
-files; the first names the command that fixes it.
+files; the first names the command that fixes it. `--limit 0` names all clones.
 
 Treat the graph as investigation evidence. `node --source` is the preferred
 source read for indexed symbols; use ordinary file reads for docs, configs, or

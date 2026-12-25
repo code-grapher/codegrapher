@@ -13,8 +13,10 @@ import (
 type Report struct {
 	Repositories []RepoReport `json:"repositories"`
 	Skipped      []Skipped    `json:"skipped,omitempty"`
-	// NotAsked lists clones left out for another clone of the same module.
-	NotAsked []NotAsked `json:"notAsked,omitempty"`
+	// NotAsked lists clones left out for another clone of the same module, and
+	// NotAskedTotal counts them all, also those that a limit left out here.
+	NotAsked      []NotAsked `json:"notAsked,omitempty"`
+	NotAskedTotal int        `json:"notAskedTotal,omitempty"`
 	// UnlinkedCalls is how many method calls at least may belong to the answer,
 	// but are not in it because the calling file does not state their receiver
 	// type. There can be more: a field or variable of another file does not tell
@@ -22,13 +24,22 @@ type Report struct {
 	UnlinkedCalls *int `json:"unlinkedCallsAtLeast,omitempty"`
 }
 
-// NotAsked names the clones of a module that could hold more of the answer, but
-// for which another clone was used.
+// NotAsked is a clone that could hold more of the answer, but holds modules for
+// which another clone was used. Modules can be shortened; ModuleCount counts all.
 type NotAsked struct {
-	Module string   `json:"module"`
-	Used   string   `json:"used"`
-	Clones []string `json:"clones"`
+	Path        string          `json:"path"`
+	Modules     []UsedElsewhere `json:"modules"`
+	ModuleCount int             `json:"moduleCount"`
 }
+
+// UsedElsewhere is a module and the clone that was used for it.
+type UsedElsewhere struct {
+	Module string `json:"module"`
+	Used   string `json:"used"`
+}
+
+// maxNamedModules is how many modules of a clone that was not asked are named.
+const maxNamedModules = 3
 
 // RepoReport is one repository that contributed to an answer, or that was asked
 // through an index older than its files.
@@ -45,8 +56,10 @@ type RepoReport struct {
 }
 
 // Report describes the repositories that hold refs, and all that may hold more:
-// those asked through an old index, those not asked and those that could not be. Requirements are listed with the neighbour they concern.
-func (s *Set) Report(refs []query.SymbolRef) *Report {
+// those asked through an old index, those not asked and those that could not be.
+// Requirements are listed with the neighbour they concern. At most maxClones
+// clones that were not asked are named; 0 names all, with all their modules.
+func (s *Set) Report(refs []query.SymbolRef, maxClones int) *Report {
 	count := map[string]int{}
 	for _, r := range refs {
 		count[r.Repo]++
@@ -101,21 +114,34 @@ func (s *Set) Report(refs []query.SymbolRef) *Report {
 			out.Skipped = append(out.Skipped, *r.failure)
 		}
 	}
-	for _, p := range slices.Sorted(maps.Keys(s.others)) {
-		var clones []string
-		for _, m := range s.others[p] {
-			if s.relevant[m] {
-				clones = append(clones, m.repo.Root)
-			}
-		}
-		if len(clones) > 0 {
-			slices.Sort(clones)
-			out.NotAsked = append(out.NotAsked, NotAsked{Module: p, Used: s.owners[p].repo.Root, Clones: slices.Compact(clones)})
-		}
-	}
+	out.NotAsked, out.NotAskedTotal = s.notAsked(maxClones)
 	for m := range s.missing {
 		out.Skipped = append(out.Skipped, m)
 	}
 	slices.SortFunc(out.Skipped, func(a, b Skipped) int { return strings.Compare(a.Path, b.Path) })
 	return out
+}
+
+// notAsked returns the clones left out for another one, and how many there are.
+func (s *Set) notAsked(maxClones int) (clones []NotAsked, total int) {
+	modules := map[string][]UsedElsewhere{}
+	for _, p := range slices.Sorted(maps.Keys(s.others)) {
+		elsewhere := UsedElsewhere{Module: p, Used: s.owners[p].repo.Root}
+		for _, m := range s.others[p] {
+			if root := m.repo.Root; s.relevant[m] && !slices.Contains(modules[root], elsewhere) {
+				modules[root] = append(modules[root], elsewhere)
+			}
+		}
+	}
+	for _, root := range slices.Sorted(maps.Keys(modules)) {
+		if maxClones > 0 && len(clones) == maxClones {
+			break
+		}
+		c := NotAsked{Path: root, Modules: modules[root], ModuleCount: len(modules[root])}
+		if maxClones > 0 {
+			c.Modules = c.Modules[:min(len(c.Modules), maxNamedModules)]
+		}
+		clones = append(clones, c)
+	}
+	return clones, len(modules)
 }

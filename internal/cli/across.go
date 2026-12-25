@@ -48,13 +48,13 @@ func verbAcross(idx *indexer.Indexer, stores []*store.Store, symbol string, targ
 	if err := set.Err(); err != nil {
 		return nil, query.Totals{}, nil, "", err
 	}
-	report := set.Report(refs)
+	report := set.Report(refs, clonesToName(limit))
 	bounded, totals := query.Bound(refs, limit)
 	return bounded, totals, report, note, nil
 }
 
 // impactAcross replaces r with the impact in this and the other repositories.
-func impactAcross(idx *indexer.Indexer, stores []*store.Store, r *ImpactResult, depth int) error {
+func impactAcross(idx *indexer.Indexer, stores []*store.Store, r *ImpactResult, depth, clones int) error {
 	set, err := across.Open(idx, stores)
 	if err != nil {
 		return err
@@ -71,7 +71,7 @@ func impactAcross(idx *indexer.Indexer, stores []*store.Store, r *ImpactResult, 
 	r.NodeCount, r.EdgeCount = all.NodeCount, all.EdgeCount
 	r.Affected, r.Totals = all.Affected, all.Totals
 	r.Direct, r.direct = all.Direct, all.DirectRefs
-	r.Report = set.Report(all.Affected)
+	r.Report = set.Report(all.Affected, clones)
 	return nil
 }
 
@@ -86,8 +86,16 @@ func declaredElsewhere(set *across.Set, symbol string, targets []matchedNode) st
 	return ""
 }
 
-// maxNamedClones is how many clones of one module the text names.
-const maxNamedClones = 3
+// maxNamedClones is how many of the clones that were not asked an answer names.
+const maxNamedClones = 5
+
+// clonesToName applies the --limit of a verb to them: 0 shows everything.
+func clonesToName(limit int) int {
+	if limit == 0 {
+		return 0
+	}
+	return maxNamedClones
+}
 
 // writeReport writes what an answer across repositories rests on.
 func writeReport(w io.Writer, r *across.Report, note string) {
@@ -99,11 +107,10 @@ func writeReport(w io.Writer, r *across.Report, note string) {
 		_, _ = fmt.Fprintf(w, "Skipped %s: %s; fix: %s\n", s.Path, s.Reason, s.Fix)
 	}
 	for _, n := range r.NotAsked {
-		clones := strings.Join(n.Clones[:min(len(n.Clones), maxNamedClones)], ", ")
-		if more := len(n.Clones) - maxNamedClones; more > 0 {
-			clones += fmt.Sprintf(" and %d more", more)
-		}
-		_, _ = fmt.Fprintf(w, "Not asked: %s; %s is used for %s\n", clones, n.Used, n.Module)
+		_, _ = fmt.Fprintf(w, "Not asked: %s\n", describeNotAsked(n))
+	}
+	if named := len(r.NotAsked); named < r.NotAskedTotal {
+		_, _ = fmt.Fprintf(w, "Not asked: %d clones in total, %d of them named; --limit 0 names all\n", r.NotAskedTotal, named)
 	}
 	if n := r.UnlinkedCalls; n != nil && *n > 0 {
 		_, _ = fmt.Fprintf(w, "Not listed: at least %d method calls that may belong here; the calling file does not state their receiver type\n", *n)
@@ -113,6 +120,24 @@ func writeReport(w io.Writer, r *across.Report, note string) {
 	if note != "" {
 		_, _ = fmt.Fprintln(w, note)
 	}
+}
+
+func describeNotAsked(n across.NotAsked) string {
+	var b strings.Builder
+	b.WriteString(n.Path)
+	used := ""
+	for _, m := range n.Modules {
+		if m.Used == used {
+			b.WriteString(", " + m.Module)
+			continue
+		}
+		used = m.Used
+		fmt.Fprintf(&b, "; %s is used for %s", m.Used, m.Module)
+	}
+	if more := n.ModuleCount - len(n.Modules); more > 0 {
+		fmt.Fprintf(&b, "; and %d more modules", more)
+	}
+	return b.String()
 }
 
 func describeRepo(r across.RepoReport) string {
@@ -179,7 +204,7 @@ func hintAcross(w io.Writer, idx *indexer.Indexer, stores []*store.Store, target
 
 // findCallPathAcross looks for the path of a local search that found none in
 // the repositories this one uses, and in those that use it.
-func findCallPathAcross(idx *indexer.Indexer, scopes []string, local PathResult, wantSource bool) (PathResult, error) {
+func findCallPathAcross(idx *indexer.Indexer, scopes []string, local PathResult, wantSource bool, clones int) (PathResult, error) {
 	stores := idx.StoresFiltered(scopes)
 	set, err := across.Open(idx, stores)
 	if err != nil {
@@ -260,7 +285,7 @@ func findCallPathAcross(idx *indexer.Indexer, scopes []string, local PathResult,
 	for i, s := range result.Steps {
 		refs[i] = SymbolRef{Repo: s.Symbol.Repo}
 	}
-	result.Report = set.Report(refs)
+	result.Report = set.Report(refs, clones)
 	if result.Status == "ok" {
 		result.UnlinkedCalls = nil // the path does not rest on them
 	}

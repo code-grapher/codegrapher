@@ -222,13 +222,14 @@ Clones are found up to two folders below those places. A link to a clone directl
 in such a place is followed; other links, and an index behind a link, are not.
 The nearest clone of a module wins, and `replace` directives are followed.
 Every clone that may hold more of the answer is named: one that was skipped, not
-asked, or asked through an index older than its files.
+asked, or asked through an index older than its files. Of the clones not asked,
+five are named, with three modules each, and the total; `--limit 0` names all.
 
 Package-qualified names are followed, and methods when the calling file states
 the receiver type. Other method calls are not guessed. The answer says "at least
 N method calls" for them, because a type declared in another file cannot be
-traced. JSON adds `repo` to results, and `repositories`, `skipped`, `notAsked`
-and `unlinkedCallsAtLeast`.
+traced. JSON adds `repo` to results, and `repositories`, `skipped`, `notAsked`,
+`notAskedTotal` and `unlinkedCallsAtLeast`.
 
 ### Read-only reads, `--refresh`, and index upgrades
 

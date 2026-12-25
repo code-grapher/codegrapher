@@ -64,7 +64,7 @@ type PathEdge struct {
 func newPathCmd() *cobra.Command {
 	var jsonOut bool
 	var format, sourceMode, pathFlag, scope string
-	var maxHops, maxNodes, maxEdges int
+	var maxHops, maxNodes, maxEdges, limit int
 	var refresh, acrossRepos bool
 
 	cmd := &cobra.Command{
@@ -77,6 +77,9 @@ func newPathCmd() *cobra.Command {
 			}
 			if sourceMode == "footer" && wantsJSON(format, jsonOut) {
 				return errors.New("--source=footer is text-only; use --source=inline with --format json")
+			}
+			if err := checkLimit(limit); err != nil {
+				return err
 			}
 			root, err := nodeProjectPath(pathFlag)
 			if err != nil {
@@ -93,7 +96,7 @@ func newPathCmd() *cobra.Command {
 				var readErr error
 				result, readErr = findCallPathWithLimits(idx.Indexer, splitCSV(scope), args[0], args[1], maxHops, pathLimits{maxNodes: maxNodes, maxEdges: maxEdges}, sourceMode != "", fresh)
 				if readErr == nil && acrossRepos && result.Status != "ok" && len(result.StartCandidates) < 2 && len(result.TargetCandidates) < 2 {
-					result, readErr = findCallPathAcross(idx.Indexer, splitCSV(scope), result, sourceMode != "")
+					result, readErr = findCallPathAcross(idx.Indexer, splitCSV(scope), result, sourceMode != "", limit)
 				}
 				return readErr
 			}); err != nil {
@@ -133,6 +136,7 @@ func newPathCmd() *cobra.Command {
 	cmd.Flags().StringVar(&scope, "scope", "", "Comma-separated scope keys to query (default: all scopes)")
 	addRefreshFlag(cmd, &refresh)
 	addAcrossReposFlag(cmd, &acrossRepos)
+	cmd.Flags().IntVar(&limit, "limit", maxNamedClones, "With --across-repos: maximum clones that were not asked to name; 0 names all")
 	return cmd
 }
 

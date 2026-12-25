@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -464,16 +465,64 @@ func TestAcrossReposNamesWhatMayBeMissing(t *testing.T) {
 		check := func(t *testing.T) {
 			t.Helper()
 			contains(t, mustRun(t, "callers", "Greet", "-p", core, "--across-repos"), "Not asked: "+second+"; "+app+" is used for example.com/acme/app")
-			want := across.NotAsked{Module: "example.com/acme/app", Used: app, Clones: []string{second}}
-			if r := runAcross(t, "callers", "Greet", "-p", core); len(r.NotAsked) != 1 || r.NotAsked[0].Module != want.Module ||
-				r.NotAsked[0].Used != app || !slices.Equal(r.NotAsked[0].Clones, want.Clones) {
-				t.Errorf("JSON: not asked %+v, want %+v", r.NotAsked, want)
+			want := []across.NotAsked{{Path: second, Modules: []across.UsedElsewhere{{Module: "example.com/acme/app", Used: app}}, ModuleCount: 1}}
+			if r := runAcross(t, "callers", "Greet", "-p", core); r.NotAskedTotal != 1 || !reflect.DeepEqual(r.NotAsked, want) {
+				t.Errorf("JSON: %d not asked: %+v, want %+v", r.NotAskedTotal, r.NotAsked, want)
 			}
 		}
 		check(t)
 		// The clone that is used need not depend on this one at all.
 		writeFiles(t, app, map[string]string{"go.mod": "module example.com/acme/app\n\ngo 1.24\n"})
 		check(t)
+	})
+	t.Run("many modules in many clones", func(t *testing.T) {
+		dir, core := setup(t)
+		many := map[string]string{}
+		imports, calls := "", ""
+		for i := range 12 {
+			m := fmt.Sprintf("m%02d", i)
+			many[m+"/go.mod"], many[m+"/m.go"] = requireCore("example.com/acme/"+m, "v1.0.0"), "package "+m+"\n\nfunc F() {}\n"
+			imports += "import \"example.com/acme/" + m + "\"\n"
+			calls += "\t" + m + ".F()\n"
+		}
+		app := repo(t, filepath.Join(dir, "app"), many)
+		spares := make([]string, 7)
+		for i := range spares {
+			spares[i] = repo(t, filepath.Join(dir, fmt.Sprintf("spare%d", i)), many)
+		}
+		user := repo(t, filepath.Join(dir, "user"), map[string]string{
+			"go.mod": "module example.com/acme/user\n\ngo 1.24\n",
+			"u.go":   "package user\n\n" + imports + "\nfunc All() {\n" + calls + "}\n\nfunc Idle() {}\n",
+		})
+		for _, args := range [][]string{
+			{"callers", "Greet", "-p", core}, {"impact", "Greet", "-p", core},
+			{"callees", "All", "-p", user}, {"path", "All", "Idle", "-p", user},
+		} {
+			args = append(args, "--across-repos")
+			text := func(more ...string) string {
+				out, _ := runCmd(t, NewRootCmd(), append(slices.Clone(args), more...)...) // path finds none
+				return out
+			}
+			out := text()
+			contains(t, out, "Not asked: "+spares[0]+"; "+app+" is used for example.com/acme/m00, example.com/acme/m01, example.com/acme/m02; and 9 more modules\n",
+				"Not asked: 7 clones in total, 5 of them named; --limit 0 names all\n")
+			if n := strings.Count(out, "Not asked: "); n != 6 {
+				t.Errorf("%s: %d lines, want 6:\n%s", args[0], n, out)
+			}
+			all := text("--limit", "0")
+			if strings.Count(all, "Not asked: ") != 7 || strings.Count(all, "example.com/acme/m11") < 7 || strings.Contains(all, "in total") {
+				t.Errorf("%s --limit 0 does not name all:\n%s", args[0], all)
+			}
+			for limit, want := range map[string][2]int{"5": {5, 3}, "0": {7, 12}} {
+				var r acrossJSON
+				if err := json.Unmarshal([]byte(text("--json", "--limit", limit)), &r); err != nil {
+					t.Fatal(err)
+				}
+				if r.NotAskedTotal != 7 || len(r.NotAsked) != want[0] || len(r.NotAsked[0].Modules) != want[1] || r.NotAsked[0].ModuleCount != 12 {
+					t.Errorf("%s --limit %s: %d not asked: %+v", args[0], limit, r.NotAskedTotal, r.NotAsked)
+				}
+			}
+		}
 	})
 	t.Run("clones that cannot hold more", func(t *testing.T) {
 		dir, core := setup(t)

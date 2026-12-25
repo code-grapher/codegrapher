@@ -211,8 +211,8 @@ No field was removed or renamed, but programs that read this output can notice:
 - **A negative `--limit` is an error.** It used to return all results, which is
   what `--limit 0` is for.
 - **New fields:** `total`, `tests`, `truncated`, and `direct` for `impact`. With
-  `--across-repos` also `repo`, `repositories`, `skipped`, `notAsked` and
-  `unlinkedCallsAtLeast`.
+  `--across-repos` also `repo`, `repositories`, `skipped`, `notAsked`,
+  `notAskedTotal` and `unlinkedCallsAtLeast`.
 
 ### Deliberately reproduced upstream bugs
 
