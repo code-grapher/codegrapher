@@ -39,7 +39,7 @@ Events are known between two kept versions, not per commit. Each MUST name both.
 
 A move is **exact** when a symbol disappears and another appears in the same step, both have the same kind and text, and no other symbol that disappeared or appeared has that text. The text MUST have at least 50 tokens, or 20 if the qualified name is the same too. Texts are compared token by token with the symbol's own name masked, so comments and whitespace outside of string literals do not count, and a renamed symbol can match. Shorter ones are only likely moves. History continues through an exact move.
 
-When all symbols of a file turn up in one new file with the same names and texts, 50 tokens or more in total, they are all exact, and the answer MUST show one moved file.
+A whole file moved exactly when it is gone, exactly one new file has the same symbols with the same kinds, names and texts, and no other file that is gone has them too. Then all its symbols are exact, and the answer MUST show one moved file. This needs 50 tokens, counted over all files matched in this way for which the same folder became the same other folder.
 
 #### REQ: likely-move
 
@@ -107,7 +107,13 @@ It needs [several versions in one index](../versions-in-one-index/README.md): th
 
 **Given** a folder of 20 files, some with short functions only, that was renamed without edits
 **When** I ask for the history of one of the files
-**Then** I get one moved file, not one event per function.
+**Then** I get one moved file, not one event per function, also for a file with one short function.
+
+### AC: ambiguous-file (verifies REQ:exact-move)
+
+**Given** the same folder with two files that have the same symbols and texts, and elsewhere a single moved file of 15 tokens
+**When** I ask for the history of each
+**Then** none of the three is called an exact move, and the candidates are listed.
 
 ### AC: moved-and-edited (verifies REQ:likely-move)
 

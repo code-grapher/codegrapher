@@ -30,8 +30,8 @@ What people do today:
 Repository owners opt in. On each release, their CI sends to the CodeGrapher cloud, for each library that they listed: the library, its version, each function used, and a count.
 
 - **Never sent:** code, names of the submitter's own files or functions, and uses of libraries that are not on the list. The list starts empty.
-- **Only published names and versions.** Authors register a library, and the cloud publishes one catalogue of them: each published version with its checksum and exported names. Everybody downloads the whole catalogue, so no request names a library. A use is sent only if library, version and name are in it, and the checksum in the submitter's `go.sum` is the published one. Libraries under a `replace` or in a `go.work` are not sent, so a private fork gives away nothing.
-- **Preview:** a local command prints the exact bytes that would be sent, and the claims of the CI identity token. CI sends nothing else.
+- **Only published names and versions.** Authors register a library, and the cloud publishes one catalogue of them: each published version with its checksum and exported names. Everybody downloads the whole catalogue, so no request names a library. It is updated once a day. The exported names of 450 module versions took 4.8 MB compressed, about 11 KB each, so 50 MB hold some 4,700 versions; a larger catalogue needs another format first. A use is sent only if library, version and name are in it, and the checksum in the submitter's `go.sum` is the published one. Libraries under a `replace` or in a `go.work` are not sent, so a private fork gives away nothing.
+- **Preview:** a local command prints the exact bytes that would be sent, and the claims of the CI identity token. It also lists what is skipped because the catalogue does not have it, such as a version from today; that list stays on the machine. CI sends nothing else.
 - **Proof:** the token shows which repository submits. No key is needed, and pull requests from forks cannot submit. But the token says more than that: also the branch, the commit, the workflow, and the person who started the run. The cloud keeps the repository's ID, its owner and whether it is public, and discards the rest.
 - **What authors see:** totals per function and version. A repository is named only if its owner agrees. There is no minimum number of repositories: an author with a few fake ones would get below any. So the preview says that the author may guess who submitted, and a private repository submits only if its owner accepts that.
 - **Who is the author:** whoever can run CI on the default branch of the repository from which Go's public proxy serves the module. The same signed identity proves it, by repository ID, at each visit. Forks, mirrors and past maintainers do not qualify.
@@ -56,8 +56,8 @@ Repository owners opt in. On each release, their CI sends to the CodeGrapher clo
 
 No cloud, no CI step. Two tests, after the upgrade report exists:
 
-1. **Own repositories.** Make the report for `sneat-go-core` over the owner's public repositories that use it, for its last three upgrades. Compare it with what a build and a linter for deprecated names say, and with the time that they take.
-2. **Outside projects.** Ask eight outside Go projects, half of them libraries, to run the report on their own code. Show them a preview of what would be sent, with the token's claims and the warning that the author may guess who they are, and ask whether they would send it.
+1. **Own repositories.** Make the report for one public Go library of the owner, over the owner's public repositories that use it, for its last three upgrades. Compare it with what a build and a linter for deprecated names say, and with the time that they take.
+2. **Outside projects.** Ask eight outside Go projects, half of them libraries, to run the report on their own code. As there is no cloud, the preview uses a catalogue made by hand and shipped as a file: 50 widely used public Go libraries with ten versions each, about 5 MB. Show them a preview of what would be sent, with the token's claims and the warning that the author may guess who they are, and ask whether they would send it. Note how many of their libraries were skipped.
 
 **Stop** if any of these happens:
 

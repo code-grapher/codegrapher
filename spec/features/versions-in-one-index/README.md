@@ -75,7 +75,7 @@ After a rebase, a force-push or a moved tag, the next `sync` MUST keep the versi
 
 #### REQ: retention
 
-The user chooses which versions are kept. The default is the last 10 releases: commits with a version tag, also one with a folder prefix as Go uses for several modules in one repository. On request, the last commits of the line are kept too, and the tips of recent branches. These are commits, not merges, so the rule also fits repositories that squash or rebase. Versions outside the rule MUST be pruned, except those added by name and the fork points of kept overlays. Rows that only a pruned version needed MUST go with it: afterwards the index MUST equal one that never held it.
+The user chooses which versions are kept. The default is the newest patch of each of the last ten minor versions, by commit date. A version tag counts with its folder prefix, as Go uses for several modules in one repository; pre-releases do not count. A repository without version tags gets the last commit of the line from each of the last ten finished weeks (UTC) that had one. On request, the last commits of the line are kept too, and the tips of recent branches. These are commits, not merges, so the rule also fits repositories that squash or rebase. Versions outside the rule MUST be pruned, except those added by name and the fork points of kept overlays. Rows that only a pruned version needed MUST go with it: afterwards the index MUST equal one that never held it.
 
 ### Reading and writing
 
@@ -95,7 +95,9 @@ A version is either complete or absent. After an interruption at any step, answe
 
 All versions in an index MUST come from the same extraction version; otherwise an improved extractor would look like a change of the code. After an upgrade that raises it, kept versions are not answered until they are indexed again. The current state MUST NOT wait for that.
 
-This is a recurring cost: 4 of the 26 releases since October 2026 raised it, on two days. To lower it, the extraction version MUST be kept per language, and only versions with files of a raised language are indexed again. Two of those four raises concerned Go links only, and two only MeaningGraph and ModelSpec files. A test MUST fail when the output for a language changes and its number does not.
+This is a recurring cost: 4 of the 26 releases since October 2026 raised it, on two days. To lower it, there MUST be one number per language, and only versions with files of a raised language are indexed again. Two of those four raises concerned Go links only, and two only MeaningGraph and ModelSpec files.
+
+Code that belongs to no language has a shared number: scan limits and skipped folders, language detection, the generic resolver, traces. Raising it MUST make every kept version be indexed again. A new language only gets its own number. Whether a version has files of a raised language MUST be decided by the new detection on the files of its commit, not by the stored languages alone: a new language claims files that were stored as unknown. If those files cannot be read, the version counts as affected. A test MUST fail when the output for a fixture changes and neither number does.
 
 #### REQ: current-not-slower
 
@@ -201,9 +203,15 @@ Choices for the implementer to confirm, not requirements.
 
 ### AC: squashed-history (verifies REQ:retention)
 
-**Given** a repository without any merge commit, with twelve tagged releases, some tagged as `sub/v1.2.3`
+**Given** a repository without any merge commit, with twelve minor versions of three patches each, some tagged as `sub/v1.2.3`
 **When** I turn versions on with the defaults, and then ask for the last three commits as well
-**Then** the ten newest releases are kept, and then also those three commits.
+**Then** the last patch of the ten newest minor versions is kept, and then also those three commits.
+
+### AC: untagged-repository (verifies REQ:retention)
+
+**Given** a repository without version tags, with several commits in each of twelve weeks and in the current one
+**When** I turn versions on with the defaults
+**Then** the last commit of each of the ten latest finished weeks is kept.
 
 ### AC: force-push (verifies REQ:rewritten-history)
 
@@ -247,6 +255,18 @@ Choices for the implementer to confirm, not requirements.
 **When** the extraction version of Go is raised
 **Then** the version is answered at once, and equals its fresh index.
 
+### AC: shared-number-raised (verifies REQ:one-extractor)
+
+**Given** kept versions with files of different languages
+**When** the scan limit changes and the shared number is raised
+**Then** none is answered before it is indexed again, and then each equals its fresh index.
+
+### AC: new-language (verifies REQ:one-extractor)
+
+**Given** two kept versions, of which one has files that were stored as unknown
+**When** an upgrade adds the language of those files
+**Then** that version is not answered before it is indexed again, and the other is answered at once.
+
 ### AC: budgets-hold (verifies REQ:current-not-slower)
 
 **Given** the two repositories of the Targets, indexed by v0.27.1 and by this version with 13 versions and with none
@@ -260,8 +280,8 @@ This list covers all four documents of this proposal: this Feature, [upgrade rep
 1. **Order.** Build the upgrade report first? *Recommended: yes. It needs none of the rest and tests whether anyone wants versions.*
 2. **New IDs.** May every symbol ID change once, for exports and API clients too? *Recommended: yes. Today's IDs already change with each shifted line, so nobody can rely on them for longer than one revision. This gives up the ID formula shared with the original project.*
 3. **Opt-in.** Keep versions only when asked? *Recommended: yes, until size and time are measured on more repositories.*
-4. **Retention.** *(Changed)* Which versions are kept by default? *Recommended: the last 10 releases only, instead of 20 releases, 30 merges and 10 branches. Space would allow more, but every kept version is indexed again when the extraction version rises.*
-5. **Cost of adding.** *(Changed)* May each added version take as long as a full index, again after each raise that concerns its languages? *Recommended: yes, but only with the smaller default and an extraction version per language. In the sample, ten versions take about 50 seconds each time, in the background. Raises came in 4 releases within twelve weeks.*
+4. **Retention.** *(Changed)* Which versions are kept by default? *Recommended: the newest patch of each of the last ten minor versions; without version tags, the last commit of each of ten weeks. In CodeGrapher, which releases often, this reaches back 23 days on 2026-12-25, against 14 for the last ten releases. Whoever wants more must ask for it: every kept version is indexed again when its extraction version rises.*
+5. **Cost of adding.** *(Changed)* May each added version take as long as a full index, again after each raise that concerns its languages? *Recommended: yes, but only with the smaller default and an extraction version per language. In the sample, ten versions take about 50 seconds each time, in the background, and up to twice that if every release sits on a branch of its own, since fork points are indexed too. The time grows with the repository: one that takes a minute to index needs 10 to 20 minutes. Raises came in 4 releases within twelve weeks.*
 6. **Module cache.** *(Changed)* May the upgrade report read libraries from Go's local module cache? *Recommended: yes, read-only, and before clones: a tag in a clone may exist only there.*
 7. **More recorded uses.** *(Changed)* May each index grow by up to 5% to record uses of constants, variables and types, and which types' fields are used? *Recommended: yes, 5% instead of 3%. Otherwise the report must stay silent about them. Each raise of the extraction version costs users one rebuild; this is one.*
 8. **Asking outsiders.** May eight outside Go projects be asked to try the report, and who writes to them? *Recommended: yes, by the owner, after the test on your own repositories passes.*
