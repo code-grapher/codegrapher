@@ -1,11 +1,11 @@
 ---
 format: https://specscore.org/idea-specification
-status: Draft
+status: Approved
 ---
 
 # Idea: Shared usage of libraries
 
-**Status:** Draft
+**Status:** Approved
 **Date:** 2026-12-25
 **Owner:** alex
 **Promotes To:** —
@@ -54,6 +54,8 @@ Repository owners opt in. On each release, their CI sends to the CodeGrapher clo
 
 ## MVP Scope
 
+Approved on 2026-12-25 for the two tests below only. Any cloud part needs both to pass and a new decision.
+
 No cloud, no CI step. Two tests, after the upgrade report exists:
 
 1. **Own repositories.** Make the report for one public Go library of the owner, over the owner's public repositories that use it, for its last three upgrades. Compare it with what a build and a linter for deprecated names say, and with the time that they take.
@@ -94,7 +96,7 @@ The numbers are judgement, not statistics. They are fixed here so that they cann
 
 ## Open Questions
 
-They are in one list, in [several versions in one index](../features/versions-in-one-index/README.md#open-questions): 8 and 9.
+None at this time. The decisions are in one list, in [several versions in one index](../features/versions-in-one-index/README.md#decisions): 8 and 9.
 
 ---
 *This document follows the https://specscore.org/idea-specification*

@@ -1,12 +1,12 @@
 ---
 format: https://specscore.org/feature-specification
-status: Draft
+status: Approved
 ---
 
 # Feature: Upgrade report for a library
 
 > [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/upgrade-report?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/upgrade-report?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/upgrade-report?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/upgrade-report?op=request-change) |
-**Status:** Draft
+**Status:** Approved
 **Source Ideas:** —
 
 ## Summary
@@ -200,7 +200,7 @@ On 2026-12-25, five Go repositories held 3,907 recorded uses of one shared libra
 
 ## Open Questions
 
-They are in one list, in [several versions in one index](../versions-in-one-index/README.md#open-questions): 1, 6, 7 and 8.
+None at this time. The decisions are in one list, in [several versions in one index](../versions-in-one-index/README.md#decisions): 1, 6, 7 and 8.
 
 ---
 *This document follows the https://specscore.org/feature-specification*

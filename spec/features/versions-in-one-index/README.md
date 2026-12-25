@@ -1,12 +1,12 @@
 ---
 format: https://specscore.org/feature-specification
-status: Draft
+status: Approved
 ---
 
 # Feature: Several versions in one index
 
 > [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/versions-in-one-index?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/versions-in-one-index?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/versions-in-one-index?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/versions-in-one-index?op=request-change) |
-**Status:** Draft
+**Status:** Approved
 **Source Ideas:** —
 
 ## Summary
@@ -75,7 +75,7 @@ After a rebase, a force-push or a moved tag, the next `sync` MUST keep the versi
 
 #### REQ: retention
 
-The user chooses which versions are kept. The default is the newest patch of each of the last ten minor versions, by commit date. A version tag counts with its folder prefix, as Go uses for several modules in one repository; pre-releases do not count. A repository without version tags gets the last commit of the line from each of the last ten finished weeks (UTC) that had one. On request, the last commits of the line are kept too, and the tips of recent branches. These are commits, not merges, so the rule also fits repositories that squash or rebase. Versions outside the rule MUST be pruned, except those added by name and the fork points of kept overlays. Rows that only a pruned version needed MUST go with it: afterwards the index MUST equal one that never held it.
+The user chooses which versions are kept. The default is the newest patch of each of the last ten minor versions, by commit date. A version tag counts with its folder prefix, as Go uses for several modules in one repository; pre-releases do not count. The ten are counted over the whole repository, so a module with frequent minor releases can crowd out the others; their versions can be added by name. A repository without version tags gets the last commit of the line from each of the last ten finished weeks (UTC) that had one. On request, the last commits of the line are kept too, and the tips of recent branches. These are commits, not merges, so the rule also fits repositories that squash or rebase. Versions outside the rule MUST be pruned, except those added by name and the fork points of kept overlays. Rows that only a pruned version needed MUST go with it: afterwards the index MUST equal one that never held it.
 
 ### Reading and writing
 
@@ -97,7 +97,7 @@ All versions in an index MUST come from the same extraction version; otherwise a
 
 This is a recurring cost: 4 of the 26 releases since October 2026 raised it, on two days. To lower it, there MUST be one number per language, and only versions with files of a raised language are indexed again. Two of those four raises concerned Go links only, and two only MeaningGraph and ModelSpec files.
 
-Code that belongs to no language has a shared number: scan limits and skipped folders, language detection, the generic resolver, traces. Raising it MUST make every kept version be indexed again. A new language only gets its own number. Whether a version has files of a raised language MUST be decided by the new detection on the files of its commit, not by the stored languages alone: a new language claims files that were stored as unknown. If those files cannot be read, the version counts as affected. A test MUST fail when the output for a fixture changes and neither number does.
+Code that belongs to no language has a shared number: scan limits and skipped folders, language detection, the generic resolver, traces. Raising it MUST make every kept version be indexed again, so such raises cost as much as before. A new language only gets its own number. Whether a version has files of a raised language MUST be decided by the new detection on the files of its commit, not by the stored languages alone: a new language claims files that were stored as unknown. If those files cannot be read, the version counts as affected. A test MUST fail when the output for a fixture changes and neither number does.
 
 #### REQ: current-not-slower
 
@@ -273,19 +273,23 @@ Choices for the implementer to confirm, not requirements.
 **When** the benchmark runs
 **Then** every target is met, or the Feature records which was missed and by how much.
 
+## Decisions
+
+Accepted by the owner on 2026-12-25, for all four documents of this proposal: this Feature, [upgrade report](../upgrade-report/README.md), [history of an element](../element-history/README.md) and the Idea [shared usage](../../ideas/shared-library-usage.md).
+
+1. **Order.** The upgrade report is built first. It needs none of the rest and tests whether anyone wants versions.
+2. **New IDs.** Every symbol ID changes once, for exports and API clients too. Today's IDs already change with each shifted line, so nobody can rely on them for longer than one revision. This gives up the ID formula shared with the original project.
+3. **Opt-in.** Versions are kept only when asked, until size and time are measured on more repositories.
+4. **Retention.** By default, the newest patch of each of the last ten minor versions is kept; without version tags, the last commit of each of ten weeks. In CodeGrapher, which releases often, this reaches back 23 days on 2026-12-25, against 14 for the last ten releases. Whoever wants more asks for it: every kept version is indexed again when its extraction version rises.
+5. **Cost of adding.** Each added version may take as long as a full index, again after each raise that concerns its languages or the shared number. In the sample, ten versions take about 50 seconds each time, in the background, and up to twice that if every release sits on a branch of its own, since fork points are indexed too. The time grows with the repository: one that takes a minute to index needs 10 to 20 minutes. Raises came in 4 releases within twelve weeks.
+6. **Module cache.** The upgrade report reads libraries from Go's local module cache, read-only, and before clones: a tag in a clone may exist only there.
+7. **More recorded uses.** Each index may grow by up to 5% to record uses of constants, variables and types, and which types' fields are used. Otherwise the report must stay silent about them. Each raise of the extraction version costs users one rebuild; this is one.
+8. **Asking outsiders.** Eight outside Go projects are asked to try the report, by the owner, after the test on the owner's own repositories passes.
+9. **Shared usage.** No cloud part is built until both tests of the Idea have passed.
+
 ## Open Questions
 
-This list covers all four documents of this proposal: this Feature, [upgrade report](../upgrade-report/README.md), [history of an element](../element-history/README.md) and the Idea [shared usage](../../ideas/shared-library-usage.md). *(Changed)* marks a recommendation that differs from the first draft.
-
-1. **Order.** Build the upgrade report first? *Recommended: yes. It needs none of the rest and tests whether anyone wants versions.*
-2. **New IDs.** May every symbol ID change once, for exports and API clients too? *Recommended: yes. Today's IDs already change with each shifted line, so nobody can rely on them for longer than one revision. This gives up the ID formula shared with the original project.*
-3. **Opt-in.** Keep versions only when asked? *Recommended: yes, until size and time are measured on more repositories.*
-4. **Retention.** *(Changed)* Which versions are kept by default? *Recommended: the newest patch of each of the last ten minor versions; without version tags, the last commit of each of ten weeks. In CodeGrapher, which releases often, this reaches back 23 days on 2026-12-25, against 14 for the last ten releases. Whoever wants more must ask for it: every kept version is indexed again when its extraction version rises.*
-5. **Cost of adding.** *(Changed)* May each added version take as long as a full index, again after each raise that concerns its languages? *Recommended: yes, but only with the smaller default and an extraction version per language. In the sample, ten versions take about 50 seconds each time, in the background, and up to twice that if every release sits on a branch of its own, since fork points are indexed too. The time grows with the repository: one that takes a minute to index needs 10 to 20 minutes. Raises came in 4 releases within twelve weeks.*
-6. **Module cache.** *(Changed)* May the upgrade report read libraries from Go's local module cache? *Recommended: yes, read-only, and before clones: a tag in a clone may exist only there.*
-7. **More recorded uses.** *(Changed)* May each index grow by up to 5% to record uses of constants, variables and types, and which types' fields are used? *Recommended: yes, 5% instead of 3%. Otherwise the report must stay silent about them. Each raise of the extraction version costs users one rebuild; this is one.*
-8. **Asking outsiders.** May eight outside Go projects be asked to try the report, and who writes to them? *Recommended: yes, by the owner, after the test on your own repositories passes.*
-9. **Shared usage.** Is it right to build no cloud part until that test has passed? *Recommended: yes.*
+None at this time.
 
 ---
 *This document follows the https://specscore.org/feature-specification*

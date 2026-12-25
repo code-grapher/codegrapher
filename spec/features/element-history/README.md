@@ -1,12 +1,12 @@
 ---
 format: https://specscore.org/feature-specification
-status: Draft
+status: Approved
 ---
 
 # Feature: History of an element
 
 > [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=request-change) |
-**Status:** Draft
+**Status:** Approved
 **Source Ideas:** —
 
 ## Summary
@@ -39,7 +39,7 @@ Events are known between two kept versions, not per commit. Each MUST name both.
 
 A move is **exact** when a symbol disappears and another appears in the same step, both have the same kind and text, and no other symbol that disappeared or appeared has that text. The text MUST have at least 50 tokens, or 20 if the qualified name is the same too. Texts are compared token by token with the symbol's own name masked, so comments and whitespace outside of string literals do not count, and a renamed symbol can match. Shorter ones are only likely moves. History continues through an exact move.
 
-A whole file moved exactly when it is gone, exactly one new file has the same symbols with the same kinds, names and texts, and no other file that is gone has them too. Then all its symbols are exact, and the answer MUST show one moved file. This needs 50 tokens, counted over all files matched in this way for which the same folder became the same other folder.
+A whole file moved exactly when it is gone, exactly one new file has the same symbols with the same kinds, names and texts, and no other file that is gone has them too. Then all its symbols are exact, and the answer MUST show one moved file. This needs 50 tokens, counted over all files matched in this way for which the same folder became the same other folder. Each subfolder of a renamed folder is counted on its own, so files of a small one may only be likely moves.
 
 #### REQ: likely-move
 
@@ -141,7 +141,7 @@ It needs [several versions in one index](../versions-in-one-index/README.md): th
 
 ## Open Questions
 
-They are in one list, in [several versions in one index](../versions-in-one-index/README.md#open-questions): 2, 3 and 4.
+None at this time. The decisions are in one list, in [several versions in one index](../versions-in-one-index/README.md#decisions): 2, 3 and 4.
 
 ---
 *This document follows the https://specscore.org/feature-specification*
