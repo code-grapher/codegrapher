@@ -25,7 +25,7 @@ import (
 const (
 	initHelperRoot = "CODEGRAPHER_TEST_INIT_ROOT"
 	initWindowEnd  = "CODEGRAPHER_TEST_INIT_END"    // see TestInitWindowLeavesNoProcess
-	initWindowPIDs = "CODEGRAPHER_TEST_INIT_SCRIPT" // the file for the script's process ids
+	initWindowPIDs = "CODEGRAPHER_TEST_INIT_SCRIPT" // the file for the process ids of the script and of init
 )
 
 // TestInitHelperProcess is the `init` that TestInitIsIncompleteUntilFilled kills.
@@ -71,7 +71,7 @@ func TestInitIsIncompleteUntilFilled(t *testing.T) {
 	script := `#!/bin/sh
 if [ -n "$(find '` + root + `/.codegraph' -name '*.db' 2>/dev/null)" ]; then
 	: >'` + waiting + `'
-	[ -z "$` + initWindowPIDs + `" ] || echo $$ >>"$` + initWindowPIDs + `"
+	[ -z "$` + initWindowPIDs + `" ] || echo $$ $PPID >>"$` + initWindowPIDs + `"
 	while [ -e "$0" ] && kill -0 ` + strconv.Itoa(os.Getpid()) + ` 2>/dev/null; do sleep 0.05; done
 	exit 1
 fi
@@ -137,7 +137,8 @@ exec '` + git + `' "$@"
 	}
 }
 
-// However the test above ends, the git that waits in it ends too.
+// However the test above ends, the git that waits in it ends too, and so does
+// init, which would otherwise still write while the folder is removed.
 func TestInitWindowLeavesNoProcess(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the slow git is a shell script")
@@ -174,7 +175,7 @@ func TestInitWindowLeavesNoProcess(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, pid := range strings.Fields(string(data)) {
-				eventually(t, "the script to end", func() bool {
+				eventually(t, "the script and init to end", func() bool {
 					stat, _ := exec.Command("ps", "-o", "stat=", "-p", pid).Output()
 					return len(bytes.TrimSpace(stat)) == 0 || stat[0] == 'Z' // ended, but nobody asked
 				})
