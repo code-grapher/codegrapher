@@ -303,6 +303,46 @@ func goDB(t *testing.T, root string) string {
 	return dbs[0]
 }
 
+// interruptIndex leaves the index of root as a killed codegrapher index does.
+func interruptIndex(t *testing.T, root string) {
+	t.Helper()
+	idx, err := indexer.Open(root, indexer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if r := recover(); r != "interrupted" {
+			t.Fatalf("the index was not interrupted: %v", r)
+		}
+		if err := idx.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	idx.IndexAll(indexer.Options{OnProgress: func(p indexer.IndexProgress) {
+		if p.Phase == indexer.PhaseResolving {
+			panic("interrupted")
+		}
+	}})
+}
+
+// An interrupted index can hold all files and still lack links.
+func TestAcrossReposSkipsIncompleteIndex(t *testing.T) {
+	dir := t.TempDir()
+	core, app := coreRepo(t, filepath.Join(dir, "core")), appRepo(t, filepath.Join(dir, "app"))
+	interruptIndex(t, app)
+	r := runAcross(t, "callers", "Greet", "-p", core)
+	wantRefs(t, r.Callers)
+	want := []across.Skipped{{Path: app, Reason: "its index is incomplete, because an update was interrupted", Fix: "codegrapher sync " + app}}
+	if !slices.Equal(r.Skipped, want) {
+		t.Errorf("skipped %+v, want %+v", r.Skipped, want)
+	}
+	mustRun(t, "sync", app)
+	if r = runAcross(t, "callers", "Greet", "-p", core); len(r.Skipped) != 0 {
+		t.Errorf("skipped %+v after the fix", r.Skipped)
+	}
+	wantRefs(t, r.Callers, "app:app.go:5:Run")
+}
+
 func TestAcrossReposNeighborUntouched(t *testing.T) {
 	dir := t.TempDir()
 	core := coreRepo(t, filepath.Join(dir, "core"))
@@ -313,7 +353,7 @@ func TestAcrossReposNeighborUntouched(t *testing.T) {
 			"x.go":   "package " + name + "\n\nimport \"example.com/acme/core\"\n\nfunc Use() { core.Greet() }\n",
 		})
 	}
-	damaged, old, schema, busy, none := bad("damaged"), bad("old"), bad("schema"), bad("busy"), bad("none")
+	damaged, old, schema, busy, none, partial := bad("damaged"), bad("old"), bad("schema"), bad("busy"), bad("none"), bad("partial")
 	unrelated := repo(t, filepath.Join(dir, "unrelated"), map[string]string{"go.mod": "module example.com/u\n", "u.go": "package u\n"})
 	for _, root := range []string{damaged, unrelated} {
 		if err := os.WriteFile(goDB(t, root), []byte("not a database"), 0o644); err != nil {
@@ -327,10 +367,12 @@ func TestAcrossReposNeighborUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	interruptIndex(t, partial)
+
 	before := filesBelow(t, dir, core)
 	fixes := map[string]string{
 		damaged: "codegrapher init " + damaged, old: "codegrapher sync " + old, schema: "codegrapher sync " + schema,
-		busy: "codegrapher unlock " + busy, none: "codegrapher init " + none,
+		busy: "codegrapher unlock " + busy, none: "codegrapher init " + none, partial: "codegrapher sync " + partial,
 	}
 	t.Run("AC neighbor-untouched", func(t *testing.T) {
 		for _, args := range [][]string{{"callers", "Greet"}, {"impact", "Greet"}, {"path", "Start", "Greet"}} {

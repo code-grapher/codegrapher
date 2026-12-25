@@ -479,7 +479,8 @@ func interruptUpdate(t *testing.T, dir string, idx *Indexer, name string, change
 }
 
 // An interruption at any step of an update may cost the next one time, but no
-// links. The next one has an edit of its own, elsewhere.
+// links and no records of external references, and it leaves none behind. The
+// next one has an edit of its own, elsewhere.
 func TestUpdateAfterInterruption(t *testing.T) {
 	for _, name := range []string{"Sync", "SyncFiles", "IndexAll"} {
 		t.Run(name, func(t *testing.T) {
@@ -490,10 +491,12 @@ func TestUpdateAfterInterruption(t *testing.T) {
 				for f, versions := range goSyncFiles {
 					tree.set(t, dir, f, versions[0])
 				}
+				tree.set(t, dir, "a/a.go", goSyncFiles["a/a.go"][2])
 				idx := mustInit(t, dir)
+				tree.set(t, dir, "a/a.go", goSyncFiles["a/a.go"][0])
 				tree.set(t, dir, "c/c.go", goSyncFiles["c/c.go"][3])
 				tree.set(t, dir, "b/export_test.go", goSyncFiles["b/export_test.go"][1])
-				changed := []string{"c/c.go", "b/export_test.go"}
+				changed := []string{"a/a.go", "c/c.go", "b/export_test.go"}
 				idx = interruptUpdate(t, dir, idx, name, changed, at)
 
 				tree.set(t, dir, "a/other.go", goSyncFiles["a/other.go"][1])
@@ -505,6 +508,14 @@ func TestUpdateAfterInterruption(t *testing.T) {
 				fresh := mustInit(t, freshDir)
 				if want, got := allGoEdges(t, fresh), allGoEdges(t, idx); !slices.Equal(got, want) {
 					t.Errorf("interrupted at %d:\n%s", at, diffLines(got, want))
+				}
+				if want, got := allExternalRefs(t, fresh), allExternalRefs(t, idx); len(want) == 0 || !slices.Equal(got, want) {
+					t.Errorf("interrupted at %d, external references (%d):\n%s", at, len(want), diffLines(got, want))
+				}
+				for _, st := range idx.Stores() { // the edit removed the only use
+					if refs, err := st.ExternalRefsByName([]string{"Take"}); err != nil || len(refs) != 0 {
+						t.Errorf("interrupted at %d: records left behind: %+v, %v", at, refs, err)
+					}
 				}
 				_, _ = fresh.Close(), idx.Close()
 			}

@@ -31,8 +31,9 @@ type Repo struct {
 	opened  bool
 	failure *Skipped
 	stores  []*store.Store
-	bounds  map[string]*mod   // folder of each tracked go.mod
-	clauses map[string]string // folder → package clause
+	check   *indexer.ReadCheck // of a neighbour
+	bounds  map[string]*mod    // folder of each tracked go.mod
+	clauses map[string]string  // folder → package clause
 
 	commit string
 	dirty  bool
@@ -85,6 +86,10 @@ func (r *Repo) open() bool {
 			return r.fail("its index has another format version", "codegrapher sync "+quoted)
 		}
 	}
+	r.check = indexer.StartRead(r.Root, r.stores)
+	if !r.complete() {
+		return false
+	}
 	return r.loadState()
 }
 
@@ -102,6 +107,28 @@ func (r *Repo) beingWritten() bool {
 	return err == nil && fi.Mode().IsRegular() && indexer.WriterActive(r.Root)
 }
 
+// complete reports whether r's index has been complete, and the same, since it
+// was opened. Otherwise r fails.
+func (r *Repo) complete() bool {
+	warning := r.check.Warning()
+	if warning == nil {
+		return true
+	}
+	switch warning.State {
+	case indexer.ReadInterrupted:
+		return r.interrupted()
+	case indexer.ReadUpdating:
+		return r.busy()
+	case indexer.ReadChanged:
+		return r.fail("its index was updated while it was read", "ask again")
+	}
+	return r.failWith(errors.New(warning.Message))
+}
+
+func (r *Repo) interrupted() bool {
+	return r.fail("its index is incomplete, because an update was interrupted", "codegrapher sync "+shellQuote(r.Root))
+}
+
 func (r *Repo) busy() bool {
 	return r.fail("its index is being written", "wait until that ends; if nothing is indexing, codegrapher unlock "+shellQuote(r.Root))
 }
@@ -114,7 +141,9 @@ func (r *Repo) failWith(err error) bool {
 	switch {
 	case errors.Is(err, store.ErrNeedsUpgrade):
 		return r.fail("its index has another format version", "codegrapher sync "+quoted)
-	case strings.Contains(err.Error(), "SQLITE_BUSY") || strings.Contains(err.Error(), "database is locked"):
+	case errors.Is(store.AsCorrupt(err), store.ErrInterrupted):
+		return r.interrupted()
+	case store.IsBusy(err):
 		return r.fail("its index is locked", "wait until indexing completes")
 	}
 	return r.fail("its index is damaged", "codegrapher uninit --force "+quoted+" && codegrapher init "+quoted)

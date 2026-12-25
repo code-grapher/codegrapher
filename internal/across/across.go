@@ -419,12 +419,16 @@ func (s *Set) Callees(from []Located) []query.SymbolRef {
 	return s.refs(out)
 }
 
-// settle drops the neighbours whose index a writer took over in the meantime:
+// settle drops the neighbours whose index a writer changed in the meantime:
 // their part of the answer may mix two states.
 func (s *Set) settle() {
 	for _, r := range s.neighbors {
-		if r.opened && r.failure == nil && r.beingWritten() {
-			r.busy()
+		if r.opened && r.failure == nil {
+			if r.beingWritten() {
+				r.busy()
+			} else {
+				r.complete()
+			}
 		}
 	}
 }

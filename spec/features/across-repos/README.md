@@ -41,7 +41,7 @@ Repositories MUST be linked by the module path in `go.mod`, not by folder or sym
 
 #### REQ: read-only-neighbor
 
-CodeGrapher MUST open another repository's index read-only. It MUST NOT build, sync, upgrade or lock it, or write any file there. An index that is missing, locked, damaged or of another format version MUST be skipped, and the answer MUST name it and the command that fixes it. The rest of the answer MUST still be given.
+CodeGrapher MUST open another repository's index read-only. It MUST NOT build, sync, upgrade or lock it, or write any file there. An index that is missing, locked, damaged, incomplete after an interrupted update or of another format version MUST be skipped, and the answer MUST name it and the command that fixes it. The rest of the answer MUST still be given.
 
 #### REQ: state-the-version
 
@@ -107,7 +107,7 @@ Measured on 2026-12-25, on six Go repositories with 4 shared cores:
 
 ### AC: neighbor-untouched (verifies REQ:read-only-neighbor)
 
-**Given** a neighbor whose index is damaged, one with an older format and one that is being written
+**Given** a neighbor whose index is damaged, one with an older format, one whose update was interrupted and one that is being written
 **When** I run any of the four commands with the flag
 **Then** I get the remaining results and a line for each skipped repository, and no file in any neighbor has changed.
 
