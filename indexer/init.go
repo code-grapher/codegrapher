@@ -109,14 +109,10 @@ func (idx *Indexer) IndexAll(opts Options) IndexResult {
 	}
 	observedHead, gitRepo := gitHead(idx.root)
 	dirtyBefore := workingTreeDirty(idx.root)
-	if idx.indexVersionStale() {
-		// Unchanged files are skipped below, and a finished run stamps the
-		// current version, so start over instead of certifying old data.
-		for _, s := range idx.Stores() {
-			if err := s.Clear(); err != nil {
-				return IndexResult{Success: false, Errors: []model.ExtractionError{{Message: err.Error(), Severity: "error", Code: "clear_error"}}}
-			}
-		}
+	// Start over: storing skips unchanged files, whose links would then not be
+	// resolved against the changed ones.
+	if err := idx.clearForRebuild(); err != nil {
+		return IndexResult{Success: false, Errors: []model.ExtractionError{{Message: err.Error(), Severity: "error", Code: "clear_error"}}}
 	}
 	result := idx.indexAllLocked(opts)
 	if gitRepo && result.Success {
@@ -152,9 +148,10 @@ func (idx *Indexer) indexVersionStale() bool {
 // Its answers may then miss or misplace links until a sync rebuilds it.
 func (idx *Indexer) VersionStale() bool { return idx.indexVersionStale() }
 
-// indexAllLocked indexes every source file. The caller MUST already hold
-// idx.mu and the cross-process file lock: IndexAll acquires them, and Sync's
-// version-gated escalation already holds them.
+// indexAllLocked indexes every source file into stores that the caller cleared
+// with clearForRebuild. The caller MUST already hold idx.mu and the cross-process
+// file lock: IndexAll acquires them, and Sync's version-gated escalation already
+// holds them.
 func (idx *Indexer) indexAllLocked(opts Options) IndexResult {
 	now := opts.clock()
 	start := now()
@@ -176,16 +173,19 @@ func (idx *Indexer) indexAllLocked(opts Options) IndexResult {
 	// Phase 2: concurrent extraction, serialized store writes.
 	idx.extractAndStore(files, opts, &result)
 
-	result.Success = !hasSevereError(result.Errors)
-
-	// Phase 3: resolution.
-	if result.Success && result.FilesIndexed > 0 {
-		idx.resolveAll(opts, &result)
-		if err := idx.updateGoDeclarations(opts); err != nil {
-			result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "warning", Code: "go_declarations_error"})
-		}
-		result.Success = !hasSevereError(result.Errors)
+	// Phase 3: resolution. The files that were stored get their links even if
+	// others failed.
+	var resolved IndexResult
+	if result.FilesIndexed > 0 {
+		idx.resolveAll(opts, &resolved)
+		result.Errors = append(result.Errors, resolved.Errors...)
 	}
+	if !hasSevereError(resolved.Errors) {
+		if err := idx.completeUpdate(func(string) bool { return true }, opts); err != nil {
+			result.Errors = append(result.Errors, *err)
+		}
+	}
+	result.Success = !hasSevereError(result.Errors)
 	if result.Success && result.FilesIndexed == 0 {
 		if err := idx.indexSemantic(); err != nil {
 			result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "semantic_index_error"})

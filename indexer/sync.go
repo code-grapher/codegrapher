@@ -57,7 +57,8 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 	// incrementally merging new-format data onto stale-format data yields a
 	// silently inconsistent graph. Rebuild from scratch instead. indexAllLocked
 	// re-stamps the current version metadata when it finishes.
-	if idx.indexVersionStale() {
+	// The same goes for an index that an interrupted update left behind.
+	if idx.indexVersionStale() || idx.updateIncomplete() {
 		return idx.fullRebuildLocked(opts, start, now)
 	}
 
@@ -226,6 +227,9 @@ func (idx *Indexer) SyncFiles(changed []string, opts Options) SyncResult {
 
 	now := opts.clock()
 	start := now()
+	if idx.updateIncomplete() {
+		return idx.fullRebuildLocked(opts, start, now)
+	}
 	result := SyncResult{FilesChecked: len(changed)}
 
 	var filesToIndex []string
@@ -479,12 +483,10 @@ func syncLockFailure(err error) SyncResult {
 
 func (idx *Indexer) fullRebuildLocked(opts Options, start int64, now func() int64) SyncResult {
 	result := SyncResult{FullReindex: true}
-	for _, s := range idx.Stores() {
-		if err := s.Clear(); err != nil {
-			result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "clear_error"})
-			result.DurationMs = now() - start
-			return result
-		}
+	if err := idx.clearForRebuild(); err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "clear_error"})
+		result.DurationMs = now() - start
+		return result
 	}
 	ir := idx.indexAllLocked(opts)
 	result.FilesChecked = ir.FilesIndexed
@@ -513,6 +515,10 @@ func requiresScopeRebuild(paths []string) bool {
 // matter to a multi-module Go index, where other files may now link elsewhere.
 func (idx *Indexer) syncChangedFiles(filesToIndex, removed []string, opts Options, result *SyncResult) {
 	if len(filesToIndex) == 0 && len(removed) == 0 {
+		return
+	}
+	if err := idx.beginUpdate(); err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
 		return
 	}
 	sort.Strings(filesToIndex)
@@ -549,13 +555,16 @@ func (idx *Indexer) syncChangedFiles(filesToIndex, removed []string, opts Option
 	}
 	result.NodesUpdated = nodesUpdated
 
+	var resolved IndexResult
 	if ir.FilesIndexed > 0 || requeued > 0 {
-		var dummy IndexResult
-		idx.resolveAll(opts, &dummy)
-		result.Errors = append(result.Errors, dummy.Errors...)
+		idx.resolveAll(opts, &resolved)
+		result.Errors = append(result.Errors, resolved.Errors...)
 	}
-	if err := idx.updateGoDeclarations(opts); err != nil {
-		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "warning", Code: "go_declarations_error"})
+	if err == nil && !hasSevereError(resolved.Errors) {
+		reindexed := func(file string) bool { return slices.Contains(filesToIndex, file) }
+		if err := idx.completeUpdate(reindexed, opts); err != nil {
+			result.Errors = append(result.Errors, *err)
+		}
 	}
 	// Report failed files only after resolving every successfully stored file.
 	// Otherwise a later retry of an unrelated failed file leaves valid callers'
@@ -755,6 +764,16 @@ func (idx *Indexer) refreshForRead(opts Options) (SyncResult, error) {
 			}
 		}
 		return result, nil
+	}
+	if idx.updateIncomplete() {
+		result := idx.Sync(opts)
+		if !result.LockUnavailable {
+			if fatal := firstFatalExtractionError(result.Errors); fatal != nil {
+				return result, fmt.Errorf("rebuild of an incomplete index failed: %w", fatal)
+			}
+			return result, nil
+		}
+		// Not interrupted: another process is updating the index right now.
 	}
 	observedHead, gitRepo := gitHead(idx.root)
 	// An incremental refresh re-extracts only changed candidates, so content
@@ -1191,6 +1210,9 @@ func (idx *Indexer) deleteFileEverywhere(path string) (bool, error) {
 		}
 		if rec == nil {
 			continue
+		}
+		if err := idx.beginUpdate(); err != nil {
+			return false, err
 		}
 		if err := s.DeleteFile(path); err != nil {
 			return false, err

@@ -15,7 +15,8 @@ import (
 const goDeclarationsFile = "go-declarations.json"
 
 // goDeclarations maps an indexed Go file to the hash of what it declares, for
-// the content that the hash was computed from.
+// the content that the hash was computed from. An entry also says that the links
+// of other files have been resolved against that content.
 type goDeclarations map[string]goDeclarationsEntry
 
 type goDeclarationsEntry struct {
@@ -32,9 +33,10 @@ func (idx *Indexer) loadGoDeclarations() goDeclarations {
 	return cache
 }
 
-// updateGoDeclarations brings the cache in line with the indexed files. Only an
-// index that covers several Go modules needs one.
-func (idx *Indexer) updateGoDeclarations(opts Options) error {
+// updateGoDeclarations records the files that resolved selects and drops the entries that no longer match the index. The links
+// into the selected files must have been resolved. Only an index that covers several Go
+// modules needs the cache.
+func (idx *Indexer) updateGoDeclarations(resolved func(file string) bool, opts Options) error {
 	goModFiles, err := idx.goModFiles()
 	if err != nil {
 		return err
@@ -54,7 +56,7 @@ func (idx *Indexer) updateGoDeclarations(opts Options) error {
 		}
 		if e, ok := old[f.Path]; ok && e.Content == f.ContentHash {
 			cache[f.Path] = e
-		} else {
+		} else if resolved(f.Path) {
 			stale = append(stale, f)
 		}
 	}

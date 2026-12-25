@@ -90,8 +90,9 @@ var goSyncFiles = map[string][]string{
 		aSource(""),
 		aSource("\nfunc extra() { b.Get().Bar() }\n"),
 	},
-	"a/other.go": {"", "package a\n\ntype local struct{}\n\nfunc (local) Baz() {}\n"},
-	"a/dup.go":   {"", "package a\n\ntype local2 struct{}\n\nfunc (local2) Baz() {}\n"},
+	"a/other.go":   {"", "package a\n\ntype local struct{}\n\nfunc (local) Baz() {}\n"},
+	"a/dup.go":     {"", "package a\n\ntype local2 struct{}\n\nfunc (local2) Baz() {}\n"},
+	"tools/run.sh": {"", "#!/bin/sh\nrun() { echo hi; }\nrun\n"},
 	"b/export_test.go": {
 		"",
 		"package b\n\nfunc Hid() E { return E{} }\n",
@@ -291,8 +292,8 @@ func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 			defer func() { _ = idx.Close() }()
 
 			var history []string
-			for step := range 12 {
-				var changed []string
+			var changed []string // since the last completed update
+			for range 12 {
 				for range 1 + rnd.IntN(2) {
 					pool := sources
 					switch rnd.IntN(10) {
@@ -322,19 +323,21 @@ func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 					changed = append(changed, f)
 					history = append(history, fmt.Sprintf("%s=%d", f, v))
 				}
-				var res SyncResult
-				if step%2 == 0 {
-					history = append(history, "Sync")
-					res = idx.Sync(Options{})
-				} else {
-					history = append(history, "SyncFiles")
-					res = idx.SyncFiles(changed, Options{})
+				names := []string{"Sync", "SyncFiles", "Sync", "SyncFiles", "Sync", "SyncFiles", "IndexAll"}
+				name := names[rnd.IntN(len(names))]
+				if rnd.IntN(4) == 0 {
+					at := 1 + rnd.IntN(12)
+					history = append(history, fmt.Sprintf("%s interrupted at %d", name, at))
+					idx = interruptUpdate(t, dir, idx, name, changed, at)
+					continue // with more edits
 				}
-				for _, e := range res.Errors {
+				history = append(history, name)
+				for _, e := range runUpdate(idx, name, changed, Options{}) {
 					if e.Severity == "error" {
 						t.Fatalf("after %v: %+v", history, e)
 					}
 				}
+				changed = nil
 
 				freshDir := t.TempDir()
 				tree.write(t, freshDir)
@@ -347,6 +350,108 @@ func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func runUpdate(idx *Indexer, name string, changed []string, opts Options) []model.ExtractionError {
+	switch name {
+	case "Sync":
+		return idx.Sync(opts).Errors
+	case "SyncFiles":
+		return idx.SyncFiles(changed, opts).Errors
+	default:
+		return idx.IndexAll(opts).Errors
+	}
+}
+
+// interruptUpdate runs an update that dies at its at-th progress report, if it
+// makes that many, and reopens the index as the next process would.
+func interruptUpdate(t *testing.T, dir string, idx *Indexer, name string, changed []string, at int) *Indexer {
+	t.Helper()
+	func() {
+		defer func() {
+			if r := recover(); r != nil && r != "interrupted" {
+				panic(r)
+			}
+		}()
+		reports := 0
+		runUpdate(idx, name, changed, Options{OnProgress: func(IndexProgress) {
+			if reports++; reports == at {
+				panic("interrupted")
+			}
+		}})
+	}()
+	if err := idx.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reopened
+}
+
+// An interruption at any step of an update may cost the next one time, but no
+// links. The next one has an edit of its own, elsewhere.
+func TestUpdateAfterInterruption(t *testing.T) {
+	for _, name := range []string{"Sync", "SyncFiles", "IndexAll"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for at := 1; at <= 8; at++ {
+				dir := t.TempDir()
+				tree := goSyncTree{}
+				for f, versions := range goSyncFiles {
+					tree.set(t, dir, f, versions[0])
+				}
+				idx := mustInit(t, dir)
+				tree.set(t, dir, "c/c.go", goSyncFiles["c/c.go"][3])
+				tree.set(t, dir, "b/export_test.go", goSyncFiles["b/export_test.go"][1])
+				changed := []string{"c/c.go", "b/export_test.go"}
+				idx = interruptUpdate(t, dir, idx, name, changed, at)
+
+				tree.set(t, dir, "a/other.go", goSyncFiles["a/other.go"][1])
+				for _, e := range runUpdate(idx, "SyncFiles", append(changed, "a/other.go"), Options{}) {
+					t.Errorf("interrupted at %d: %+v", at, e)
+				}
+				freshDir := t.TempDir()
+				tree.write(t, freshDir)
+				fresh := mustInit(t, freshDir)
+				if want, got := allGoEdges(t, fresh), allGoEdges(t, idx); !slices.Equal(got, want) {
+					t.Errorf("interrupted at %d:\n%s", at, diffLines(got, want))
+				}
+				_, _ = fresh.Close(), idx.Close()
+			}
+		})
+	}
+}
+
+// A type that changes under an unchanged caller, then a body edit, which on its
+// own affects no other file.
+func TestIndexAllResolvesUnchangedFiles(t *testing.T) {
+	dir := t.TempDir()
+	tree := goSyncTree{}
+	for f, versions := range goSyncFiles {
+		tree.set(t, dir, f, versions[0])
+	}
+	idx := mustInit(t, dir)
+	defer func() { _ = idx.Close() }()
+	compare := func(after string) {
+		freshDir := t.TempDir()
+		tree.write(t, freshDir)
+		fresh := mustInit(t, freshDir)
+		defer func() { _ = fresh.Close() }()
+		if want, got := allGoEdges(t, fresh), allGoEdges(t, idx); !slices.Equal(got, want) {
+			t.Errorf("after %s:\n%s", after, diffLines(got, want))
+		}
+	}
+
+	tree.set(t, dir, "c/c.go", goSyncFiles["c/c.go"][3])
+	if res := idx.IndexAll(Options{}); !res.Success {
+		t.Fatalf("IndexAll = %+v", res)
+	}
+	compare("index")
+	tree.set(t, dir, "c/c.go", strings.Replace(tree["c/c.go"], "return nil", "return new(In)", 1))
+	mustSync(t, idx)
+	compare("body edit")
 }
 
 func diffLines(got, want []string) string {

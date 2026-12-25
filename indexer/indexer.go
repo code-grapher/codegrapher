@@ -135,6 +135,8 @@ type Indexer struct {
 	// mu serializes in-process indexing operations (the indexMutex in
 	// src/index.ts); the file lock serializes across processes.
 	mu sync.Mutex
+	// updating is set, under mu, once the stores are marked incomplete.
+	updating bool
 }
 
 // storeOptsFrom builds store options from indexer Options.
