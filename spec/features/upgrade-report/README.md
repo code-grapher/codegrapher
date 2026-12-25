@@ -29,7 +29,7 @@ No. It needs what the consumer uses, which its index already records for [answer
 
 #### REQ: report-command
 
-`codegrapher upgrade-report <module>@<version>`, run in a Go repository, MUST compare the version in use with the one named. The version in use is the one that `go.mod` requires, with the `replace` directives of it and of a `go.work` applied. They apply to the version asked for, too, as in Go: if one does, the report MUST compare the replacement, which may be the one in use already, and say so. If the repository has several `go.mod` files that require the library, the report MUST cover each with its own version in use, under its module path. A new major version with its own module path MUST be accepted as the same library. If a `go.mod` requires several major versions, each older one that the code uses MUST be compared with the version asked about too, in a report of its own; a newer one MUST be named with its number of uses. A module path without a domain, such as `mylib`, is refused, because the index takes it for the standard library. The report MUST name both versions and their commits, if known.
+`codegrapher upgrade-report <module>@<version>`, run in a Go repository, MUST compare the version in use with the one named. The version in use is the one that `go.mod` requires, with the `replace` directives of it and of a `go.work` applied. They apply to the version asked for, too, as in Go: if one does, the report MUST compare the replacement, which may be the one in use already, and say so. A directive for a module that `go.mod` does not require changes nothing, as in Go: uses of a package below the library's path MUST count for the library, also if a module nested there is replaced. If the repository has several `go.mod` files that require the library, the report MUST cover each with its own version in use, under its module path. A new major version with its own module path MUST be accepted as the same library. If a `go.mod` requires several major versions, each older one that the code uses MUST be compared with the version asked about too, in a report of its own; a newer one MUST be named with its number of uses. A module path without a domain, such as `mylib`, is refused, because the index takes it for the standard library. The report MUST name both versions and their commits, if known.
 
 #### REQ: four-groups
 
@@ -61,7 +61,7 @@ Declarations in `_test.go` files do not count in either version, since no other 
 
 #### REQ: say-what-is-unknown
 
-The report MUST count the uses that it could not check, by reason: names from an import with a dot, fields that are missing or declared in another way, the fields of a changed type that is written without field names, names not found in the version in use, members of values [whose type is not known](#req-resolve-types), and those above. It MUST state that count as a lower bound, and say what can be missing from it: modules that are not on this machine, and files that a build on this machine leaves out. If Go files were added, changed or removed since the index was built, it MUST say how many, and name the command that updates the index. Missing names come first. Text output shows, for each reason, the total and the names with most uses; `--limit 0` and JSON show all. It MUST NOT say that an upgrade is safe, and it MUST end with the command that proves it: a build and the tests. The command MUST build what was compared: it leaves `replace` directives in place, and sets a `go.work` aside if another module in it requires a higher version of the library, or is the library. It MUST also name imports of an older major version, which have to change first.
+The report MUST count the uses that it could not check, by reason: names from an import with a dot, fields that are missing or declared in another way, the fields of a changed type that is written without field names, names not found in the version in use, members of values [whose type is not known](#req-resolve-types), and those above. It MUST state that count as a lower bound, and say what can be missing from it: modules that are not on this machine, and files that a build on this machine leaves out. If Go files were added, changed or removed since the index was built, it MUST say how many, and name the command that updates the index. Missing names come first. Text output shows, for each reason, the total and the names with most uses; `--limit 0` and JSON show all. It MUST NOT say that an upgrade is safe, and it MUST end with the command that proves it: a build and the tests. The command MUST build what was compared: it leaves `replace` directives in place, and sets a `go.work` aside if another module in it requires a higher version of the library, or is the library. If a directive makes it build something else than the published version, the report MUST say so next to the command. It MUST also name imports of an older major version, which have to change first.
 
 It cannot know about changed behaviour, uses through reflection or generated files that are not indexed, new methods in an interface that I implement, or upgrades that the library's own requirements force. The documentation MUST say so. When the other version requires a newer Go than mine, the report MUST say that.
 
@@ -81,7 +81,7 @@ A library version MUST be read from Go's module cache, or else from a clone that
 
 #### REQ: author-view
 
-`codegrapher usage [<symbol>]`, run in a library, MUST list its exported names, except those in `_test.go` files, with the number of using functions and repositories among the clones found, and the version that each repository requires. For one symbol it lists the using functions. A name without uses MUST be reported as "no use found in N repositories", never as unused. Clones that were skipped, not asked or indexed before their last edit MUST be named, as in `across-repos`.
+`codegrapher usage [<symbol>]`, run in a library, MUST list its exported names, except those in `_test.go` files, with the number of using functions and repositories among the clones found, and the version that each repository requires. A use MUST count for the same module as in the [upgrade report](#req-report-command), also if a module nested below the library is replaced. For one symbol it lists the using functions. A name without uses MUST be reported as "no use found in N repositories", never as unused. Clones that were skipped, not asked or indexed before their last edit MUST be named, as in `across-repos`.
 
 #### REQ: json-output
 
@@ -308,7 +308,13 @@ Every function, type, method or field that the compiler does not find after an u
 
 **Given** a `replace` directive that applies once the version asked for is required: for that version or for all, in `go.mod`, `go.work` or another module of the `go.work`, to a folder or a module
 **When** I run the report, and the replacement has a method that the published version lacks, or the other way round
-**Then** the method is gone only if the replacement lacks it, the report names the file with the directive and what it read, and the command keeps the directive.
+**Then** the method is gone only if the replacement lacks it, the report names the file with the directive and what it read, and the command keeps the directive. Next to the command, the text and the JSON say that it does not test the published version.
+
+### AC: nested-replace (verifies REQ:report-command, REQ:prove-absence, REQ:author-view)
+
+**Given** a package of the library, and a `replace` for a module of the package's path that `go.mod` does not require
+**When** I run the report for a version without that package, and for one where the package lacks a used name
+**Then** the uses are unchecked with the reason in the first, and the name is gone in the second. If `go.mod` requires the nested module, its uses do not count for the library. If only another module of a `go.work` requires it, they are unchecked. Run in the library, `usage` lists the uses, unless `go.mod` requires the nested module.
 
 ### AC: workspace-version (verifies REQ:report-command)
 

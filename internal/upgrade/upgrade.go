@@ -69,6 +69,8 @@ type Module struct {
 	// Prove is the command that proves the upgrade, to run in the folder of
 	// GoMod.
 	Prove string `json:"prove"`
+	// ProveNote says what Prove does not test, because of a replace directive.
+	ProveNote string `json:"proveNote,omitempty"`
 
 	// Missing names a version that is not on this machine. Then nothing was
 	// compared, and there is no Result.
@@ -383,6 +385,9 @@ func (f *finder) compare(m across.Module, as, modulePath, v string, limits Limit
 		env = "GOWORK=off "
 	}
 	out.Prove = fmt.Sprintf("%sgo get %s && %sgo build ./... && %sgo test ./...", env, to, env, env)
+	if upgraded.folder != "" || upgraded.Version != to {
+		out.ProveNote = fmt.Sprintf("This builds and tests the replacement that %s names, not the published %s", upgraded.by, v)
+	}
 	if mod := out.Other.GoMod; mod != nil && mod.Go != "" && newerGo(mod.Go, cmp.Or(m.File.Go, "1.16")) {
 		out.RequiresGo = mod.Go
 	}

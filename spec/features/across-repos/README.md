@@ -37,7 +37,7 @@ A clone is a folder with a CodeGrapher index or a `.git`, or with a `go.mod` out
 
 #### REQ: match-by-module
 
-Repositories MUST be linked by the module path in `go.mod`, not by folder or symbol name. Longest path wins, as inside one index. A repository without a matching module path is ignored. An import follows the `replace` directives of its `go.mod`, by the same code as inside one index, to nothing when no clone holds the replacement. A replacement folder of this repository that no clone holds MUST be named.
+Repositories MUST be linked by the module path in `go.mod`, not by folder or symbol name. The longest path that the importing `go.mod` requires wins, if the clone of that module has the package: as in Go, a longer one that is only replaced, or only cloned, does not take the import away. Otherwise the longest path wins, as inside one index, since a `go.work` can add modules that `go.mod` does not list. A repository without a matching module path is ignored. An import follows the `replace` directives of its `go.mod`, by the same code as inside one index, to nothing when no clone holds the replacement. A replacement folder of this repository that no clone holds MUST be named.
 
 #### REQ: read-only-neighbor
 

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -105,4 +106,51 @@ func TestUsage(t *testing.T) {
 			}
 		}
 	})
+}
+
+// AC nested-replace: Go ignores a directive for a module that nothing requires.
+func TestUsageNestedReplace(t *testing.T) {
+	const nested = libModule + "/sub"
+	const sub = "package sub\n\nfunc F() {}\n"
+	const users = "app:app.go:5:Run"
+	fork := map[string]string{"x/go.mod": "module " + nested + "\n", "x/sub.go": sub}
+	for _, c := range []struct {
+		what, more string
+		app, lib   map[string]string // more files
+		want       string            // the user of F in the library; "" for none
+	}{
+		{"no directive", "", nil, nil, users},
+		{"no directive, a clone of the module", "", fork, nil, users},
+		{"a folder", "replace " + nested + " => ./x\n", fork, nil, users},
+		{"a folder that is not there", "replace " + nested + " => ../gone\n", nil, nil, users},
+		{"a folder for a version", "replace " + nested + " v0.1.0 => ./x\n", fork, nil, users},
+		{"a module", "replace " + nested + " => example.com/acme/fork v0.1.0\n", nil, nil, users},
+		{"required", "require " + nested + " v0.1.0\n\nreplace " + nested + " => ./x\n", fork, nil, ""},
+		// Go would not build this without a go.work, which can require it.
+		{"a module of its own in the library", "", nil, map[string]string{"sub/go.mod": "module " + nested + "\n"}, users},
+		{"a module of its own, replaced", "replace " + nested + " => ./x\n", fork, map[string]string{"sub/go.mod": "module " + nested + "\n"}, ""},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			dir := realTempDir(t)
+			t.Setenv("CODEGRAPHER_REPOS", "")
+			libFiles := map[string]string{"go.mod": "module " + libModule + "\n\ngo 1.24\n", "lib.go": "package lib\n", "sub/sub.go": sub}
+			maps.Copy(libFiles, c.lib)
+			lib := repo(t, filepath.Join(dir, "lib"), libFiles)
+			appFiles := map[string]string{"go.mod": "module example.com/acme/app\n\ngo 1.24\n\nrequire " + libModule + " v1.0.0\n\n" + c.more,
+				"app.go": "package app\n\nimport \"" + nested + "\"\n\nfunc Run() { sub.F() }\n"}
+			maps.Copy(appFiles, c.app)
+			repo(t, filepath.Join(dir, "app"), appFiles)
+			r := runUsage(t, "sub.F", "-p", lib)
+			var got []string
+			for _, n := range r.Used.Names {
+				got = append(got, refStrings(n.Users)...)
+			}
+			if strings.Join(got, " ") != c.want {
+				t.Errorf("users = %q, want %q", got, c.want)
+			}
+			if len(r.Skipped) != 0 {
+				t.Errorf("skipped = %+v", r.Skipped)
+			}
+		})
+	}
 }

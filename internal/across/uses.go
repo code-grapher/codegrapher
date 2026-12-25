@@ -52,7 +52,7 @@ func Uses(root string, stores []*store.Store) ([]Module, error) {
 		if _, ok := here.ref(n); m == nil || !ok {
 			return
 		}
-		if held := m.Holder(ref.Package); held != "" && held != m.Path {
+		if held := m.File.Holder(ref.Package); held != "" && held != m.Path {
 			m.Uses = append(m.Uses, Use{held, ref, n})
 		}
 	}
@@ -104,24 +104,6 @@ func Uses(root string, stores []*store.Store) ([]Module, error) {
 		mods[i] = *m
 	}
 	return mods, nil
-}
-
-// Holder returns the longest module path known to m that can hold pkg.
-func (m *Module) Holder(pkg string) string {
-	best := ""
-	consider := func(p string) {
-		if len(p) > len(best) && (pkg == p || strings.HasPrefix(pkg, p+"/")) {
-			best = p
-		}
-	}
-	consider(m.Path)
-	for _, r := range m.File.Requires {
-		consider(r.Path)
-	}
-	for _, r := range m.File.Replaces {
-		consider(r.OldPath)
-	}
-	return best
 }
 
 // Clones returns the modules in the clones around the repository at root, those
