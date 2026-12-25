@@ -18,15 +18,9 @@ const (
 type Verdict struct {
 	Outcome string
 	Reason  string // why it is unchecked
-	// Elsewhere says that only the types which the other version embeds, or the
-	// like, can still provide the name. Without them, it is gone.
-	Elsewhere bool
-	// Field says that a field was compared by its declaration alone. It may
-	// still be the same, as one of another type that has the name now.
-	Field bool
 
 	Kind          string
-	Before, After string // the declarations; none if the name is unchecked for another reason than Elsewhere
+	Before, After string // the declarations, unless it is unchecked
 	// UnexportedOnly says that nothing differs but unexported fields.
 	UnexportedOnly bool
 	// Deprecated is the paragraph of the other version that says so, and New
@@ -41,6 +35,7 @@ const (
 	reasonNotInUse = "not found in the version in use"
 	reasonField    = "a field that is gone or declared in another way"
 	reasonTagged   = "declared only in files that need a build tag"
+	reasonMoved    = "another type provides it now"
 	reasonFields   = "the fields of a type that changed"
 )
 
@@ -49,21 +44,25 @@ const (
 // the name, 0 for all.
 func Compare(before, after *Package, receiver, name string, where Platforms) Verdict {
 	unchecked := func(reason string) Verdict { return Verdict{Outcome: Unchecked, Reason: reason} }
-	old, on := built(before.Lookup(receiver, name))
+	found, from, why := before.find(receiver, name)
+	old, on := built(found)
 	if len(old) == 0 {
-		old = before.Lookup(receiver, name)
+		old = found
 	}
 	switch {
 	case len(old) == 0 && before.Unread != "":
 		return unchecked("in the version in use, " + before.Unread)
-	case len(old) == 0 && receiver != "" && len(before.types[receiver]) > 0 && before.types[receiver][0].elsewhere != "":
-		return unchecked("a type that " + before.types[receiver][0].elsewhere + ", which provides it")
+	case len(old) == 0 && why != "":
+		return unchecked(why)
 	case len(old) == 0:
 		return unchecked(reasonNotInUse)
 	case after.Missing != "":
 		return unchecked(after.Missing)
 	}
-	all := after.Lookup(receiver, name)
+	all, at, why := after.find(receiver, name)
+	if len(all) > 0 && at != from {
+		return unchecked(reasonMoved)
+	}
 	now, nowOn := built(all)
 	if on == 0 { // both versions need the same build tag, or it is not known
 		if len(all) > 0 && slices.Equal(forms(old, whole), forms(all, whole)) {
@@ -79,16 +78,10 @@ func Compare(before, after *Package, receiver, name string, where Platforms) Ver
 			return unchecked(reasonTagged)
 		case after.Unread != "":
 			return unchecked(after.Unread + ", so its absence is not proven")
+		case why != "":
+			return unchecked(why)
 		case isField:
-			return Verdict{Outcome: Unchecked, Reason: reasonField, Field: len(before.types[receiver]) == 1 && len(after.types[receiver]) == 1}
-		}
-		if receiver != "" {
-			for _, t := range after.types[receiver] {
-				if t.elsewhere != "" {
-					v.Outcome, v.Reason, v.Elsewhere = Unchecked, receiver+" "+t.elsewhere+", which may provide it", len(after.types[receiver]) == 1
-					return v
-				}
-			}
+			return unchecked(reasonField)
 		}
 		v.Outcome = Gone
 		return v
@@ -168,8 +161,8 @@ func CompareFields(before, after *Package, name string, where Platforms) (v Verd
 	}
 	if v.Outcome != Changed {
 		for _, t := range slices.Concat(before.types[name], after.types[name]) {
-			if t.elsewhere != "" {
-				return Verdict{Outcome: Unchecked, Reason: "the fields of a type that " + t.elsewhere}, nil
+			if t.through != "" || t.alias != nil {
+				return Verdict{Outcome: Unchecked, Reason: "the fields of a type that another one declares"}, nil
 			}
 		}
 		return Verdict{Outcome: Same}, nil

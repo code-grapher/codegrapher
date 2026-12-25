@@ -81,8 +81,6 @@ func (f *finder) graph(m across.Module) map[string]string {
 	if newerGo(cmp.Or(m.File.Go, "1.16"), "1.16.99") {
 		return nil
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	if g, ok := f.graphs[m.Dir]; ok {
 		return g
 	}

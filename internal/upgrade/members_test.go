@@ -75,7 +75,7 @@ func membersAgreeWithGo(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 
-	want := goMembers(t, root, mod.Module)
+	want := goMembers(t, root, m)
 	total := 0
 	for _, require := range mod.Requires {
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(want)), func(use string) bool { return m.Holder(use[strings.Index(use, " ")+1:]) == require.Path }) {
@@ -89,7 +89,7 @@ func membersAgreeWithGo(t *testing.T, root string) {
 			continue
 		}
 		start := time.Now()
-		found := f.members(m, require.Path, lib, lib)
+		found := f.members(m, require.Path, lib)
 		t.Logf("%s in %v, missing %v", require.Path, time.Since(start), found.missing)
 		got := map[string]bool{}
 		for _, u := range found.uses {
@@ -122,8 +122,9 @@ func membersAgreeWithGo(t *testing.T, root string) {
 }
 
 // goMembers lists the methods and fields of other modules used in the module at
-// root, as "file:line package.Type.Member", from a load with the go command.
-func goMembers(t *testing.T, root, own string) map[string]bool {
+// root, as "file:line package.Type.Member", from a load with the go command. Type
+// is the first one of its module on the way to the member.
+func goMembers(t *testing.T, root string, m across.Module) map[string]bool {
 	t.Helper()
 	pkgs, err := packages.Load(&packages.Config{Dir: root, Tests: true,
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedImports | packages.NeedDeps |
@@ -137,27 +138,33 @@ func goMembers(t *testing.T, root, own string) map[string]bool {
 			t.Logf("go: %v", e)
 		}
 		for _, f := range p.Syntax {
-			add := func(n ast.Node, owner *types.TypeName, name string) {
+			add := func(n ast.Node, way []*types.TypeName, name string) {
 				at := p.Fset.Position(n.Pos())
 				rel, err := filepath.Rel(root, at.Filename)
-				if err != nil || strings.HasPrefix(rel, "..") || owner == nil || owner.Pkg() == nil || golib.IsStandard(owner.Pkg().Path()) ||
-					owner.Pkg().Path() == own || strings.HasPrefix(owner.Pkg().Path(), own+"/") {
+				if err != nil || strings.HasPrefix(rel, "..") {
 					return
 				}
-				out[fmt.Sprintf("%s:%d %s.%s.%s", filepath.ToSlash(rel), at.Line, owner.Pkg().Path(), owner.Name(), name)] = true
+				seen := map[string]bool{"": true, m.Path: true}
+				for _, t := range way {
+					if t.Pkg() == nil || golib.IsStandard(t.Pkg().Path()) || seen[m.Holder(t.Pkg().Path())] {
+						continue
+					}
+					seen[m.Holder(t.Pkg().Path())] = true
+					out[fmt.Sprintf("%s:%d %s.%s.%s", filepath.ToSlash(rel), at.Line, t.Pkg().Path(), t.Name(), name)] = true
+				}
 			}
 			ast.Inspect(f, func(n ast.Node) bool {
 				switch n := n.(type) {
 				case *ast.SelectorExpr:
 					if s := p.TypesInfo.Selections[n]; s != nil {
-						add(n.Sel, declaringType(s), n.Sel.Name)
+						add(n.Sel, wayTo(s), n.Sel.Name)
 					}
 				case *ast.CompositeLit:
 					for _, e := range n.Elts {
 						if kv, ok := e.(*ast.KeyValueExpr); ok {
 							if id, ok := kv.Key.(*ast.Ident); ok {
 								if v, ok := p.TypesInfo.Uses[id].(*types.Var); ok && v.IsField() {
-									add(id, named(p.TypesInfo.TypeOf(n)), id.Name)
+									add(id, namesOf(p.TypesInfo.TypeOf(n)), id.Name)
 								}
 							}
 						}
@@ -170,13 +177,28 @@ func goMembers(t *testing.T, root, own string) map[string]bool {
 	return out
 }
 
-func declaringType(s *types.Selection) *types.TypeName {
-	if fn, ok := s.Obj().(*types.Func); ok {
-		return named(fn.Origin().Signature().Recv().Type())
-	}
+// wayTo returns the names of the types that lead to a member.
+func wayTo(s *types.Selection) []*types.TypeName {
 	t := s.Recv()
+	way := namesOf(t)
 	for _, i := range s.Index()[:len(s.Index())-1] {
 		t = deref(t).Underlying().(*types.Struct).Field(i).Type()
+		way = append(way, namesOf(t)...)
 	}
-	return named(t)
+	if fn, ok := s.Obj().(*types.Func); ok {
+		way = append(way, namesOf(fn.Origin().Signature().Recv().Type())...)
+	}
+	return way
+}
+
+func namesOf(t types.Type) []*types.TypeName {
+	switch t := t.(type) {
+	case *types.Alias:
+		return append([]*types.TypeName{t.Obj()}, namesOf(t.Rhs())...)
+	case *types.Pointer:
+		return namesOf(t.Elem())
+	case *types.Named:
+		return []*types.TypeName{t.Obj()}
+	}
+	return nil
 }

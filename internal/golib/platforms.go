@@ -5,7 +5,6 @@ import (
 	"go/build"
 	"io"
 	"path"
-	"runtime"
 	"strings"
 )
 
@@ -33,20 +32,6 @@ func PlatformsOf(name string, data []byte) Platforms {
 			if ok, err := ctx.MatchFile(path.Dir(name), path.Base(name)); ok || err != nil {
 				out |= 1 << (2*i + cgo)
 			}
-		}
-	}
-	return out
-}
-
-// Here returns the platform of this machine, or else those with its system.
-func Here() Platforms {
-	var out Platforms
-	for i, p := range knownPlatforms {
-		if p.os == runtime.GOOS {
-			if p.arch == runtime.GOARCH {
-				return 3 << (2 * i)
-			}
-			out |= 3 << (2 * i)
 		}
 	}
 	return out

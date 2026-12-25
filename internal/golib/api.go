@@ -34,6 +34,9 @@ type Package struct {
 	// receivers maps the types that are other names for one of this package to
 	// that type: a method declared on such a name belongs to the type.
 	receivers map[string]string
+
+	version *Version
+	dir     string
 }
 
 // Decl is one declaration that other packages can use.
@@ -69,12 +72,17 @@ func (d *Decl) rendered() *rendering {
 	return d.known
 }
 
-// typeDecl says what is known about the members of a type.
+// typeDecl says where the members of a type come from, besides its declaration.
 type typeDecl struct {
-	// elsewhere says why the type can have members that its own declaration
-	// does not show, or "".
-	elsewhere string
+	alias  *typeRef // what it is another name for
+	embeds []typeRef
+	// through is the type that it is declared through, as in type T other.T.
+	through string
 }
+
+// typeRef names a type: by the import path of its package, "" for the same one.
+// clause is the name that the package must have, if the import gives it none.
+type typeRef struct{ path, name, clause string }
 
 // Package returns the package in dir, a slash path below the module's root.
 func (v *Version) Package(dir string) *Package {
@@ -89,7 +97,7 @@ func (v *Version) Package(dir string) *Package {
 }
 
 func (v *Version) readPackage(dir string) *Package {
-	p := &Package{decls: map[string][]*Decl{}, types: map[string][]*typeDecl{}, receivers: map[string]string{}}
+	p := &Package{decls: map[string][]*Decl{}, types: map[string][]*typeDecl{}, receivers: map[string]string{}, version: v, dir: dir}
 	names, foreign := v.goFiles(dir, false)
 	if p.Missing = foreign; foreign != "" {
 		return p
@@ -98,7 +106,7 @@ func (v *Version) readPackage(dir string) *Package {
 		p.Missing = "the package is not in this version; a module of its own may provide it now"
 		return p
 	}
-	for i, data := range v.read(names) {
+	for i, data := range v.tree.read(names) {
 		if data == nil {
 			p.unread(names[i], "could not be read")
 			continue
@@ -113,7 +121,7 @@ func (v *Version) readPackage(dir string) *Package {
 				p.Clauses = append(p.Clauses, f.Name.Name)
 			}
 			if f.Name.Name != "main" { // nobody can import a program
-				p.add(f, v.Module, on)
+				p.add(f, v.path(), on)
 			}
 		}
 	}
@@ -328,7 +336,7 @@ func (p *Package) addType(w *writer, s *ast.TypeSpec, doc *ast.CommentGroup) {
 				field(n.Name, f)
 			}
 			if len(f.Names) == 0 {
-				info.elsewhere = "embeds another type"
+				info.embeds = append(info.embeds, w.ref(f.Type))
 				field(embeddedName(f.Type), f)
 			}
 		}
@@ -337,7 +345,11 @@ func (p *Package) addType(w *writer, s *ast.TypeSpec, doc *ast.CommentGroup) {
 		for _, f := range t.Methods.List {
 			ft, ok := f.Type.(*ast.FuncType)
 			if !ok || len(f.Names) == 0 {
-				info.elsewhere = "embeds another type"
+				switch f.Type.(type) {
+				case *ast.UnaryExpr, *ast.BinaryExpr: // a constraint, which has no members
+				default:
+					info.embeds = append(info.embeds, w.ref(f.Type))
+				}
 				continue
 			}
 			for _, n := range f.Names {
@@ -350,11 +362,14 @@ func (p *Package) addType(w *writer, s *ast.TypeSpec, doc *ast.CommentGroup) {
 		}
 	default:
 		if named, ok := namedElsewhere(s.Type); ok {
-			info.elsewhere = "is declared through " + named
+			info.through = named
 		}
 	}
 	if s.Assign.IsValid() {
-		info.elsewhere = "is another name for " + brief(types.ExprString(s.Type))
+		if info.through != "" {
+			ref := w.ref(s.Type)
+			info.alias, info.through = &ref, ""
+		}
 		if target, _ := receiverName(s.Type); target != "" && target != name {
 			p.receivers[name] = target
 		}
@@ -415,7 +430,7 @@ func embeddedName(e ast.Expr) string {
 // from the declaration of the type that e names.
 func namedElsewhere(e ast.Expr) (string, bool) {
 	switch t := e.(type) {
-	case *ast.ArrayType, *ast.MapType, *ast.ChanType, *ast.FuncType, *ast.StarExpr:
+	case *ast.ArrayType, *ast.MapType, *ast.ChanType, *ast.FuncType:
 		return "", false
 	case *ast.ParenExpr:
 		return namedElsewhere(t.X)
@@ -537,11 +552,11 @@ type writer struct {
 	module  string
 	rename  map[string]string // type parameters → their number
 	on      Platforms
+	unnamed []string // the paths of imports without a name
 }
 
 func newWriter(f *ast.File, modulePath string) *writer {
 	w := &writer{imports: map[string]string{}, module: modulePath}
-	var unnamed []string
 	for _, s := range f.Imports {
 		p, err := strconv.Unquote(s.Path.Value)
 		switch {
@@ -550,7 +565,7 @@ func newWriter(f *ast.File, modulePath string) *writer {
 			w.imports[s.Name.Name] = p
 		default:
 			w.imports[extract.GoImportBaseName(p)] = p
-			unnamed = append(unnamed, p)
+			w.unnamed = append(w.unnamed, p)
 		}
 	}
 	// The name of a package need not follow from its path: go-foo is often foo.
@@ -558,7 +573,7 @@ func newWriter(f *ast.File, modulePath string) *writer {
 		if sel, ok := n.(*ast.SelectorExpr); ok {
 			if id, ok := sel.X.(*ast.Ident); ok && w.imports[id.Name] == "" {
 				w.imports[id.Name] = "?" // looked for once
-				for _, p := range unnamed {
+				for _, p := range w.unnamed {
 					if strings.Contains(path.Base(p), id.Name) {
 						w.imports[id.Name] = p
 						break
@@ -570,6 +585,32 @@ func newWriter(f *ast.File, modulePath string) *writer {
 	})
 	maps.DeleteFunc(w.imports, func(_, p string) bool { return p == "?" })
 	return w
+}
+
+// ref is the type that e names; one that cannot be told has a path that no
+// package has.
+func (w *writer) ref(e ast.Expr) typeRef {
+	switch t := e.(type) {
+	case *ast.ParenExpr:
+		return w.ref(t.X)
+	case *ast.StarExpr:
+		return w.ref(t.X)
+	case *ast.IndexExpr:
+		return w.ref(t.X)
+	case *ast.IndexListExpr:
+		return w.ref(t.X)
+	case *ast.Ident:
+		return typeRef{name: t.Name}
+	case *ast.SelectorExpr:
+		if id, ok := t.X.(*ast.Ident); ok && w.imports[id.Name] != "" {
+			ref := typeRef{path: w.imports[id.Name], name: t.Sel.Name}
+			if slices.Contains(w.unnamed, ref.path) {
+				ref.clause = id.Name
+			}
+			return ref
+		}
+	}
+	return typeRef{path: "?.", name: brief(types.ExprString(e))}
 }
 
 // text is e as written, on one line; prefix is cut off.

@@ -73,30 +73,23 @@ const (
 	maxPackage = 64 << 20
 )
 
-// maxMarks bounds the punctuation and lines of a package. Its syntax takes
-// memory by them, not by size: up to a kilobyte for each. The largest generated
-// packages in use have two million.
-var maxMarks = 3 << 20
+// NotRead stands for a version whose sources are not read.
+func NotRead(m module.Version) *Version {
+	return (&Version{Module: m.Path, Version: m.Version}).load(noTree{})
+}
 
-// read is tree.read within maxMarks.
-func (v *Version) read(names []string) [][]byte {
-	out := v.tree.read(names)
-	left := maxMarks
-	for i, data := range out {
-		marks := 0
-		for _, c := range data {
-			switch c {
-			case ',', ';', '\n', '(', '[', '{', '.', '*':
-				marks++
-			}
-		}
-		if marks > left {
-			out[i] = nil
-			continue
-		}
-		left -= marks
+type noTree struct{}
+
+func (noTree) list(string) ([]entry, bool)  { return nil, false }
+func (noTree) read(names []string) [][]byte { return make([][]byte, len(names)) }
+
+// path is the module path that the files of a version use for their own
+// packages. A fork can keep the one of the original.
+func (v *Version) path() string {
+	if v.GoMod != nil && v.GoMod.Module != "" {
+		return v.GoMod.Module
 	}
-	return out
+	return v.Module
 }
 
 func (v *Version) load(t tree) *Version {

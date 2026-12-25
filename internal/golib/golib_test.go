@@ -1,10 +1,8 @@
 package golib
 
 import (
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -55,9 +53,20 @@ func TestCompare(t *testing.T) {
 		{what: "removed", before: "func F() {}", after: "func G() {}", name: "F", outcome: Gone},
 		{what: "a method removed", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T struct{}", name: "T.F", outcome: Gone},
 		{what: "a method of a removed type", before: "type T struct{}\n\nfunc (T) F() {}", after: "", name: "T.F", outcome: Gone},
-		{what: "a method that an embedded type may have", before: "type T struct{}\n\nfunc (T) F() {}", after: "import \"io\"\n\ntype T struct{ io.Reader }", name: "T.F", outcome: Unchecked, reason: "embeds"},
+		{what: "a method that an embedded type may have", before: "type T struct{}\n\nfunc (T) F() {}", after: "import \"other.example/d\"\n\ntype T struct{ d.X }", name: "T.F", outcome: Unchecked, reason: "may come from other.example/d.X of another module"},
+		{what: "a method that a type which an embedded one embeds may have", before: "type T struct{}\n\nfunc (T) F() {}", after: "import \"other.example/d\"\n\ntype T struct{ *U }\n\ntype U = V[int]\n\ntype V[A any] struct{ d.X }", name: "T.F", outcome: Unchecked, reason: "may come from other.example/d.X"},
+		{what: "a method that no embedded type has", before: "type T struct{}\n\nfunc (T) F() {}", after: "import \"io\"\n\ntype T struct{ io.ReadCloser; U; error }\n\ntype U struct{ *T }", name: "T.F", outcome: Gone},
+		{what: "a method that an embedded type has now", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T struct{ U }\n\ntype U struct{}\n\nfunc (U) F() {}", name: "T.F", outcome: Unchecked, reason: "another type"},
+		{what: "a method of the predeclared error", before: "type T struct{}\n\nfunc (T) Error() string { return \"\" }", after: "type T struct{ error }", name: "T.Error", outcome: Unchecked, reason: "error"},
+		{what: "a promoted method", before: "import \"io\"\n\ntype T struct{ U }\n\ntype U struct{ io.Reader }", after: "import \"io\"\n\ntype T struct{ U }\n\ntype U struct{ io.Reader; A int }", name: "T.Read"},
+		{what: "a promoted method that changed", before: "type T struct{ U }\n\ntype U struct{}\n\nfunc (U) F() {}", after: "type T struct{ U }\n\ntype U struct{}\n\nfunc (U) F(int) {}", name: "T.F", outcome: Changed},
+		{what: "a method that two embedded types provide", before: "type T struct{ U; V }\n\ntype U struct{}\n\ntype V struct{}\n\nfunc (U) F() {}", after: "type T struct{ U; V }\n\ntype U struct{}\n\ntype V struct{}\n\nfunc (U) F() {}\n\nfunc (V) F() {}", name: "T.F", outcome: Unchecked, reason: "several"},
+		{what: "a method that one type provides twice", before: "type T struct{ U; V }\n\ntype U struct{ X }\n\ntype V struct{}\n\ntype X struct{}\n\nfunc (X) F() {}", after: "type T struct{ U; V }\n\ntype U struct{ X }\n\ntype V struct{ X }\n\ntype X struct{}\n\nfunc (X) F() {}", name: "T.F", outcome: Unchecked, reason: "several"},
+		{what: "a name for a pointer", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T = *U\n\ntype U struct{}\n\nfunc (U) F() {}", name: "T.F", outcome: Unchecked, reason: "another type"},
+		{what: "a type that is declared twice", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T struct{}\n\ntype T struct{ A int }", name: "T.F", outcome: Unchecked, reason: "more than once"},
+		{what: "types that are names for each other", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T = U\n\ntype U = T", name: "T.F", outcome: Unchecked},
 		{what: "a method of a type of another one", before: "type T struct{}\n\nfunc (T) F() {}", after: "type I interface{ F() }\n\ntype T I", name: "T.F", outcome: Unchecked, reason: "T"},
-		{what: "a method in the version in use only by promotion", before: "import \"io\"\n\ntype T struct{ io.Reader }", after: "type T struct{}", name: "T.Read", outcome: Unchecked, reason: "which provides it"},
+		{what: "a method in the version in use only by promotion", before: "import \"io\"\n\ntype T struct{ io.Reader }", after: "type T struct{}", name: "T.Read", outcome: Gone},
 		{what: "a program in place of the package", before: "func F() {}", after: "MAIN", name: "F", outcome: Gone},
 		{what: "a file with errors", before: "func F() {}", after: "func G( {}", name: "F", outcome: Unchecked, reason: "not proven"},
 	} {
@@ -80,6 +89,23 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+// An import without a name is only followed if the package goes by the name
+// that its path suggests.
+func TestCompareImportedPackage(t *testing.T) {
+	const lib = "package lib\n\nimport \"example.com/lib/sub\"\n\ntype T struct{ sub.U }\n"
+	before := library(t, "example.com/lib", map[string]string{"lib.go": lib + "\nfunc (T) F() {}\n", "sub/sub.go": "package sub\n"})
+	for clause, want := range map[string]string{"sub": Gone, "other": Unchecked} {
+		after := library(t, "example.com/lib", map[string]string{"lib.go": lib, "sub/sub.go": "package " + clause + "\n\ntype U struct{}\n"})
+		if got := Compare(before.Package(""), after.Package(""), "T", "F", 0); got.Outcome != want {
+			t.Errorf("package %s: got %+v", clause, got)
+		}
+	}
+	after := library(t, "example.com/lib", map[string]string{"lib.go": lib, "sub/sub.go": "package sub\n\ntype U struct{}\n", "sub/bad.go": "package sub\n\nfunc ("})
+	if got := Compare(before.Package(""), after.Package(""), "T", "F", 0); got.Outcome != Unchecked || !strings.Contains(got.Reason, "does not parse") {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestCompareBuildConstraints(t *testing.T) {
 	files := func(windows string) map[string]string {
 		return map[string]string{"a_linux.go": "package lib\n\nfunc F() {}\n", "a_windows.go": "package lib\n\nfunc F(" + windows + ") {}\n"}
@@ -99,26 +125,5 @@ func TestBrief(t *testing.T) {
 	before, after := Brief("type T struct{"+long+"Old string}", "type T struct{"+long+"New struct{A int; B int}}")
 	if before != "type T struct{Old string; …}" || after != "type T struct{New struct{A int; B int}; …}" {
 		t.Errorf("%s\n%s", before, after)
-	}
-}
-
-// Syntax takes memory by punctuation and lines, not by size.
-func TestPackageMarks(t *testing.T) {
-	old := maxMarks
-	maxMarks = 100
-	defer func() { maxMarks = old }()
-	dir := t.TempDir()
-	for name, text := range map[string]string{
-		"a.go": "package p\n\nfunc Small() {}\n",
-		"b.go": "package p\n\nvar L = []int{" + strings.Repeat("1,", 100) + "}\n",
-		"c.go": "package p\n\n// " + strings.Repeat("x", 1000) + "\nfunc Long() {}\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	p := Folder(dir, "example.com/p").Package("")
-	if len(p.Lookup("", "Small")) != 1 || len(p.Lookup("", "Long")) != 1 || len(p.Lookup("", "L")) != 0 || p.Unread != "b.go could not be read" {
-		t.Errorf("read = %q, unread %q", slices.Sorted(maps.Keys(p.decls)), p.Unread)
 	}
 }

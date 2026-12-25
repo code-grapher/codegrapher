@@ -74,6 +74,7 @@ var notIndexReaders = map[string]string{
 	"upgrade":           "reads no index",
 	"self-update":       "reads no index",
 	"skills sync":       "reads no index",
+	"_read-library":     "part of upgrade-report, which checks the index",
 	"version":           "reads no index",
 }
 

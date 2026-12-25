@@ -11,7 +11,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"sync"
 
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
@@ -31,6 +30,12 @@ type Report struct {
 	// Others are the newer major versions that the code uses next to the
 	// library. The upgrade leaves them alone, so nothing is said about them.
 	Others []OtherMajor `json:"otherMajors,omitempty"`
+	// StaleFiles counts the Go files that were added, changed or removed since
+	// the index was built. Uses in them may be missing.
+	StaleFiles int `json:"staleFiles"`
+	// Unread says why the sources could not be read, if that took too much time
+	// or memory. Then nothing was compared: all uses are unchecked.
+	Unread string `json:"unread,omitempty"`
 }
 
 // OtherMajor is a major version that is not part of the report.
@@ -83,14 +88,9 @@ type Result struct {
 	// Unavailable are modules that this code imports, but that are not on this
 	// machine: uses that lead through their types may be missing.
 	Unavailable []Missing `json:"unavailable"`
-	// StaleFiles counts the files that changed since they were indexed, and
-	// OtherFiles those that a build on this machine leaves out. The types in
-	// them are not known, so uses of methods and fields may be missing.
-	StaleFiles int `json:"staleFiles"`
+	// OtherFiles counts those that a build on this machine leaves out. The types
+	// in them are not known, so uses of methods and fields may be missing.
 	OtherFiles int `json:"otherFiles"`
-	// TimedOut says that resolving types took too long. Then all uses come
-	// from the index alone.
-	TimedOut bool `json:"timedOut,omitempty"`
 }
 
 // Missing is a version that has to be fetched first.
@@ -192,19 +192,40 @@ func New(root string, stores []*store.Store, modulePath, v string, limits Limits
 	if err != nil {
 		return nil, err
 	}
-	r := &Report{Library: modulePath, Version: v, Modules: []Module{}}
-	find := newFinder(root)
+	q := question{Root: root, Library: modulePath, Version: v, Limits: limits}
 	for _, m := range mods {
-		m = builtOnly(m)
-		for _, as := range requiredPaths(m, modulePath) {
-			r.Modules = append(r.Modules, find.compare(m, as, modulePath, v, limits))
+		if len(requiredPaths(m, modulePath)) > 0 {
+			q.Mods = append(q.Mods, builtOnly(m))
 		}
-		r.Others = append(r.Others, otherMajors(m, modulePath, r.Modules)...)
 	}
-	if len(r.Modules) == 0 {
+	if len(q.Mods) == 0 {
 		return nil, fmt.Errorf("no go.mod in this repository requires %s, or another major version of it", modulePath)
 	}
-	return r, nil
+	return q.ask(), nil
+}
+
+// question is what a report answers.
+type question struct {
+	Root             string
+	Mods             []across.Module
+	Library, Version string
+	Limits           Limits
+}
+
+// answer makes the report. unread says why the sources cannot be read, or "".
+func (q *question) answer(unread string) *Report {
+	r := &Report{Library: q.Library, Version: q.Version, Modules: []Module{}, Unread: unread}
+	find := newFinder(q.Root)
+	for _, m := range q.Mods {
+		if unread != "" {
+			find.graphs[m.Dir] = nil
+		}
+		for _, as := range requiredPaths(m, q.Library) {
+			r.Modules = append(r.Modules, find.compare(m, as, q.Library, q.Version, q.Limits, unread))
+		}
+		r.Others = append(r.Others, otherMajors(m, q.Library, r.Modules)...)
+	}
+	return r
 }
 
 // builtOnly leaves out what the go command ignores: test data and the like.
@@ -290,7 +311,6 @@ type finder struct {
 	known   map[module.Version]*golib.Version
 	skipped map[module.Version][]across.Skipped
 	graphs  map[string]map[string]string // see graph
-	mu      sync.Mutex
 }
 
 func newFinder(root string) *finder {
@@ -300,8 +320,6 @@ func newFinder(root string) *finder {
 
 // version looks for a version in the module cache, and then in the clones.
 func (f *finder) version(want module.Version) *golib.Version {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	if v, ok := f.known[want]; ok {
 		return v
 	}
@@ -326,9 +344,12 @@ func (f *finder) version(want module.Version) *golib.Version {
 	return v
 }
 
-func (f *finder) compare(m across.Module, as, modulePath, v string, limits Limits) Module {
+func (f *finder) compare(m across.Module, as, modulePath, v string, limits Limits, unread string) Module {
 	out := Module{Module: m.Path, GoMod: path.Join(m.Dir, "go.mod"), Requires: as, Go: m.File.Go, Skipped: []across.Skipped{}}
 	get := func(want module.Version) *golib.Version {
+		if unread != "" {
+			return golib.NotRead(want)
+		}
 		found := f.version(want)
 		out.Skipped = append(out.Skipped, f.skipped[want]...)
 		if found == nil && out.Missing == nil {
@@ -337,7 +358,7 @@ func (f *finder) compare(m across.Module, as, modulePath, v string, limits Limit
 		return cmp.Or(found, &golib.Version{Module: want.Path, Version: want.Version})
 	}
 	inUse := f.selected(m, as)
-	if inUse.folder == "" {
+	if inUse.folder == "" || unread != "" {
 		out.InUse = get(inUse.Version)
 	} else if out.InUse = golib.Folder(inUse.folder, as); out.InUse == nil {
 		out.InUse = &golib.Version{Module: as, From: golib.FromFolder, Path: inUse.folder}
@@ -353,8 +374,11 @@ func (f *finder) compare(m across.Module, as, modulePath, v string, limits Limit
 		out.RequiresGo = mod.Go
 	}
 	if out.Missing == nil {
-		found := f.members(m, as, out.InUse, out.Other)
-		out.Result = &Result{Unavailable: []Missing{}, StaleFiles: found.stale, OtherFiles: found.others}
+		found := &memberFinder{unread: unread, uses: slices.DeleteFunc(slices.Clone(m.Uses), func(u across.Use) bool { return u.Module != as })}
+		if unread == "" {
+			found = f.members(m, as, out.InUse)
+		}
+		out.Result = &Result{Unavailable: []Missing{}, OtherFiles: found.others}
 		for v := range found.missing {
 			fix := "go mod download " + v.String()
 			switch {
@@ -369,7 +393,6 @@ func (f *finder) compare(m across.Module, as, modulePath, v string, limits Limit
 			return cmp.Or(strings.Compare(a.Module, b.Module), semver.Compare(a.Version, b.Version))
 		})
 		out.group(found, as, limits)
-		out.TimedOut = found.timedOut
 	}
 	return out
 }
@@ -396,7 +419,6 @@ const (
 	reasonReceiver = "the calling file does not state the receiver type"
 	reasonUnstated = "uses of fields of types that the file does not state"
 	reasonOpen     = "the type of the value is not known, so it can be another library's"
-	reasonPackage  = "declared in a way that this report does not follow"
 	reasonDot      = "imported with a dot; which names are used is not recorded"
 )
 
@@ -434,12 +456,15 @@ func (out *Module) group(found *memberFinder, as string, limits Limits) {
 		case u.Receiver == model.UnknownReceiver:
 			k.reason = reasonReceiver
 		}
+		if found.unread != "" {
+			k = key{dir: dir, receiver: k.receiver, name: k.name, reason: found.unread}
+		}
 		named[dir] = true
 		uses[k] = append(uses[k], u)
 	}
 	// A package can be imported for its side effects only.
 	for dir, list := range imports {
-		if why := out.Other.Package(dir).Missing; why != "" && !named[dir] {
+		if why := out.Other.Package(dir).Missing; why != "" && !named[dir] && found.unread == "" {
 			uses[key{dir: dir, reason: why}] = list
 		}
 	}
@@ -463,19 +488,6 @@ func (out *Module) group(found *memberFinder, as string, limits Limits) {
 			verdict, n.ChangedFields = golib.CompareFields(before, out.Other.Package(k.dir), k.name, where)
 		} else if k.reason == "" {
 			verdict = golib.Compare(before, out.Other.Package(k.dir), k.receiver, k.name, where)
-		}
-		if verdict.Elsewhere {
-			if found.lacks(k.dir, k.receiver, k.name, where) {
-				verdict.Outcome, verdict.Reason = golib.Gone, ""
-			} else {
-				verdict.Kind, verdict.Before = "", ""
-			}
-		}
-		if verdict.Field && found.sameField(k.dir, k.receiver, k.name, where) {
-			verdict = golib.Verdict{Outcome: golib.Same}
-		}
-		if verdict.Outcome == golib.Gone && found.stillThere(k.dir, k.receiver, k.name) {
-			verdict = golib.Verdict{Outcome: golib.Unchecked, Reason: reasonPackage}
 		}
 		if verdict.Outcome == golib.Same {
 			if !k.fields { // the type counts already

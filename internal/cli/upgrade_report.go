@@ -70,6 +70,12 @@ implements, or upgrades that the library's own requirements force.`,
 			if err := requireComplete(idx.check); err != nil {
 				return err
 			}
+			changed := idx.GetChangedFiles()
+			for _, file := range slices.Concat(changed.Added, changed.Modified, changed.Removed) {
+				if path.Ext(file) == ".go" {
+					report.StaleFiles++
+				}
+			}
 			if wantsJSON(format, jsonOut) {
 				err = idx.encodeIndent(report)
 			} else {
@@ -91,6 +97,12 @@ implements, or upgrades that the library's own requirements force.`,
 	cmd.Flags().StringVarP(&pathFlag, "path", "p", "", "Project path")
 	addRefreshFlag(cmd, &refresh)
 	return cmd
+}
+
+// newLibraryReaderCmd is the process in which upgrade-report reads libraries.
+func newLibraryReaderCmd() *cobra.Command {
+	return &cobra.Command{Use: upgrade.ReaderCommand, Hidden: true, Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return upgrade.Read(os.Stdin, os.Stdout) }}
 }
 
 // openLibraryAnswer opens the index for a question about uses of libraries. An
@@ -124,6 +136,9 @@ func openLibraryAnswer(cmd *cobra.Command, pathFlag string, refresh bool) (*answ
 // writeUpgradeReport writes the text answer: totals first, then the names that
 // need attention, then what the report does not know.
 func writeUpgradeReport(w io.Writer, r *upgrade.Report, limit int) {
+	if r.Unread != "" {
+		_, _ = fmt.Fprintln(w, bold("Nothing was compared: "+r.Unread))
+	}
 	for i, m := range r.Modules {
 		if i > 0 {
 			_, _ = fmt.Fprintln(w)
@@ -132,6 +147,9 @@ func writeUpgradeReport(w io.Writer, r *upgrade.Report, limit int) {
 			_, _ = fmt.Fprintln(w, bold(fmt.Sprintf("%s (%s)", m.Module, m.GoMod)))
 		}
 		writeModuleReport(w, r, m, limit)
+	}
+	if r.StaleFiles > 0 {
+		_, _ = fmt.Fprintf(w, "\nUses may be missing: the index is older than %s; fix: codegrapher sync\n", count(r.StaleFiles, "Go file"))
 	}
 	for _, o := range r.Others {
 		_, _ = fmt.Fprintf(w, "\n%s also requires %s, with at least %s; this upgrade leaves them as they are\n", o.GoMod, o.Module, count(o.Uses, "use"))
@@ -210,8 +228,8 @@ func describeVersion(v *golib.Version) string {
 }
 
 func writeSource(w io.Writer, v *golib.Version) {
-	if v.From == golib.FromFolder {
-		return // named already
+	if v.From == golib.FromFolder || v.From == "" {
+		return // named already, or not read
 	}
 	_, _ = fmt.Fprintf(w, "  %s: %s", v.Version, v.From)
 	if v.From == golib.FromClone {
@@ -311,13 +329,7 @@ func writeUnchecked(w io.Writer, m upgrade.Module, limit int) {
 		_, _ = fmt.Fprintf(w, "Uses may be missing: %s%s is not on this machine, so types that come from there are not known; fix: %s\n",
 			strings.TrimSpace(first.Module+" "+first.Version), more, fix)
 	}
-	if m.TimedOut {
-		_, _ = fmt.Fprintln(w, "Uses may be missing: resolving the types took too long, so only what the calling files state is known")
-	}
 	if m.OtherFiles > 0 {
 		_, _ = fmt.Fprintf(w, "Uses may be missing: a build on this machine leaves out %s, because of build constraints\n", count(m.OtherFiles, "file"))
-	}
-	if m.StaleFiles > 0 {
-		_, _ = fmt.Fprintf(w, "Uses may be missing: %s changed since the index was built; fix: codegrapher sync\n", count(m.StaleFiles, "file"))
 	}
 }

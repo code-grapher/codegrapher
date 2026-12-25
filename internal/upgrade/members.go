@@ -10,10 +10,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"golang.org/x/mod/module"
-	"golang.org/x/mod/semver"
 
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/internal/across"
@@ -30,27 +28,25 @@ import (
 // memberFinder resolves the methods and fields of one library in one module.
 type memberFinder struct {
 	*finder
-	m      across.Module
-	as     string // the module path by which m requires the library
-	inUse  *golib.Version
-	target *golib.Version
-	own    *golib.Version
+	m     across.Module
+	as    string // the module path by which m requires the library
+	inUse *golib.Version
+	own   *golib.Version
 
 	// The results.
-	uses          []across.Use
-	missing       map[module.Version]bool // imported, but not on this machine
-	stale, others int                     // files without types, see Result
-	timedOut      bool
-
-	deadline <-chan time.Time
+	uses    []across.Use
+	missing map[module.Version]bool // imported, but not on this machine
+	others  int                     // files without types, see Result
+	// unread says why no sources could be read, or "". Then the uses are those
+	// that the index knows, and nothing is compared.
+	unread string
 
 	mu    sync.Mutex
-	found map[string]*golib.Version  // module path → what is selected for it now, and after the upgrade
+	found map[string]*golib.Version  // module path → what is selected for it
 	fresh map[string]bool            // the files that are as they were indexed
 	on    map[string]golib.Platforms // where those files are built
 
-	before, after *golib.Checker
-	afterMu       sync.Mutex
+	checker *golib.Checker
 }
 
 // kindOpen is the kind of a use whose value has no known type, but whose name
@@ -69,55 +65,23 @@ type declaration struct {
 	openFields bool
 }
 
-// maxTime bounds the work of the type checker: input can be made to keep it
-// busy forever. It is far more than large repositories need.
-var maxTime = time.Minute
-
 // members finds the uses of the library in m, those of methods and fields
 // resolved where possible.
-func (f *finder) members(m across.Module, as string, inUse, target *golib.Version) *memberFinder {
-	deadline := time.After(maxTime)
-	// The checker cannot be stopped, only left behind.
-	done := make(chan *memberFinder, 1)
-	go func() { done <- f.resolve(m, as, inUse, target) }()
-	select {
-	case r := <-done:
-		r.deadline = deadline
-		return r
-	case <-deadline:
-	}
-	r := &memberFinder{timedOut: true}
-	for _, u := range m.Uses {
-		if u.Module == as {
-			r.uses = append(r.uses, u)
-		}
-	}
-	return r
-}
-
-func (f *finder) resolve(m across.Module, as string, inUse, target *golib.Version) *memberFinder {
-	r := &memberFinder{finder: f, m: m, as: as, inUse: inUse, target: target,
+func (f *finder) members(m across.Module, as string, inUse *golib.Version) *memberFinder {
+	r := &memberFinder{finder: f, m: m, as: as, inUse: inUse,
 		own:     golib.Folder(filepath.Join(f.root, filepath.FromSlash(m.Dir)), m.Path),
 		missing: map[module.Version]bool{}, found: map[string]*golib.Version{}, fresh: map[string]bool{}, on: map[string]golib.Platforms{}}
-	r.before = golib.NewChecker(func(p string) (*golib.Version, string) { return r.find(p, false) })
-	r.after = golib.NewChecker(func(p string) (*golib.Version, string) { return r.find(p, true) })
+	r.checker = golib.NewChecker(r.find)
 
 	declarations := r.declarations()
 	for file := range m.Files {
-		if !r.fresh[file] {
-			r.stale++
-		} else if _, ok := declarations[file]; !ok {
+		if _, ok := declarations[file]; !ok && r.fresh[file] {
 			r.others++
 		}
 	}
-	if !r.before.HasStandard() {
+	if !r.checker.HasStandard() {
 		r.missing[module.Version{Path: golib.Standard}] = true
 	}
-	type member struct {
-		*declaration
-		name string
-	}
-	indexed := map[member]bool{}
 	dirs := map[string]bool{} // of the library's packages in use
 	for _, u := range m.Uses {
 		if u.Module != as {
@@ -125,7 +89,6 @@ func (f *finder) resolve(m across.Module, as string, inUse, target *golib.Versio
 		}
 		dirs[strings.TrimPrefix(strings.TrimPrefix(u.Package, as), "/")] = true
 		d := at(declarations[u.Node.FilePath], u.Line)
-		indexed[member{d, u.Name}] = true
 		if d == nil || d.keeps(u) {
 			r.uses = append(r.uses, u)
 		}
@@ -138,7 +101,7 @@ func (f *finder) resolve(m across.Module, as string, inUse, target *golib.Versio
 		for _, d := range list {
 			r.uses = append(r.uses, d.uses...)
 			for name, line := range d.open {
-				if members[name] && !indexed[member{d, name}] {
+				if members[name] {
 					r.uses = append(r.uses, across.Use{Module: as, Node: d.node, ExternalReference: model.ExternalReference{Package: as, Name: name, Kind: kindOpen, Line: line}})
 				}
 			}
@@ -181,23 +144,19 @@ func (d *declaration) keeps(u across.Use) bool {
 		return d.openFields && !slices.ContainsFunc(d.uses, func(v across.Use) bool {
 			return v.Kind == model.EdgeFields && v.Package == u.Package && (v.Receiver == u.Name || v.Name == u.Name)
 		})
+	case u.Receiver == model.UnknownReceiver:
+		return false // resolved, or an open name
 	case u.Receiver != "":
 		return d.open[u.Name] > 0
 	}
 	return true
 }
 
-// find returns the version that holds a package for this module. After the
-// upgrade, the library is the other version.
-func (r *memberFinder) find(importPath string, upgraded bool) (*golib.Version, string) {
+// find returns the version that holds a package for this module.
+func (r *memberFinder) find(importPath string) (*golib.Version, string) {
 	under := func(modulePath string) (string, bool) {
 		rest, ok := strings.CutPrefix(importPath, modulePath)
 		return strings.TrimPrefix(rest, "/"), ok && (rest == "" || rest[0] == '/')
-	}
-	if upgraded {
-		if dir, ok := under(r.target.Module); ok {
-			return r.target, dir
-		}
 	}
 	held := r.m.Holder(importPath)
 	consider := func(modulePath string) {
@@ -207,11 +166,6 @@ func (r *memberFinder) find(importPath string, upgraded bool) (*golib.Version, s
 	}
 	for p := range r.graph(r.m) {
 		consider(p)
-	}
-	if upgraded && r.target.GoMod != nil {
-		for _, req := range r.target.GoMod.Requires {
-			consider(req.Path)
-		}
 	}
 	dir, _ := under(held)
 	switch held {
@@ -223,32 +177,20 @@ func (r *memberFinder) find(importPath string, upgraded bool) (*golib.Version, s
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if held == "" {
-		if !upgraded && !golib.IsStandard(importPath) {
+		if !golib.IsStandard(importPath) {
 			r.missing[module.Version{Path: importPath}] = true
 		}
 		return nil, ""
 	}
-	key := held
-	if upgraded {
-		key += "@upgraded"
-	}
-	v, ok := r.found[key]
+	v, ok := r.found[held]
 	if !ok {
 		s := r.selected(r.m, held)
-		if upgraded && s.by == "" && r.target.GoMod != nil {
-			// The other version of the library can need a newer one.
-			for _, req := range r.target.GoMod.Requires {
-				if req.Path == held && semver.Compare(req.Version, s.Version.Version) > 0 {
-					s.Version.Version = req.Version
-				}
-			}
-		}
 		if s.folder != "" {
 			v = golib.Folder(s.folder, held)
-		} else if v = r.version(s.Version); v == nil && !upgraded {
+		} else if v = r.version(s.Version); v == nil {
 			r.missing[s.Version] = true
 		}
-		r.found[key] = v
+		r.found[held] = v
 	}
 	return v, dir
 }
@@ -269,7 +211,7 @@ func (r *memberFinder) declarations() map[string][]*declaration {
 		wg.Go(func() {
 			defer func() { <-limit }()
 			var inside, outside []golib.Source
-			sources, others := r.own.Sources(r.before.Fset, dir, true)
+			sources, others := r.own.Sources(r.checker.Fset, dir, true)
 			mu.Lock()
 			for _, f := range slices.Concat(sources, others) {
 				if name := path.Join(r.m.Dir, f.Name); r.m.Files[name] == indexer.HashContent(f.Data) {
@@ -290,7 +232,7 @@ func (r *memberFinder) declarations() map[string][]*declaration {
 					continue
 				}
 				info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
-				r.before.Check(path.Join(r.m.Path, dir)+strings.Repeat("_test", i), files, info)
+				r.checker.Check(path.Join(r.m.Path, dir)+strings.Repeat("_test", i), files, info)
 				for _, s := range files {
 					name := path.Join(r.m.Dir, s.Name)
 					mu.Lock()
@@ -312,7 +254,7 @@ func (r *memberFinder) declarations() map[string][]*declaration {
 
 func (r *memberFinder) inFile(name string, f *ast.File, info *types.Info) []*declaration {
 	var out []*declaration
-	line := func(p token.Pos) int { return r.before.Fset.Position(p).Line }
+	line := func(p token.Pos) int { return r.checker.Fset.Position(p).Line }
 	add := func(n ast.Node, kind model.NodeKind, id *ast.Ident) {
 		d := &declaration{start: line(n.Pos()), end: line(n.End()), open: map[string]int{},
 			node: model.Node{Kind: kind, Language: model.LangGo, Name: id.Name, FilePath: name, StartLine: line(n.Pos())}}
@@ -372,7 +314,7 @@ func (r *memberFinder) collect(d *declaration, n ast.Node, info *types.Info) {
 			}
 			s := info.Selections[n]
 			if s == nil || !r.selection(d, n, s) {
-				if line := r.before.Fset.Position(n.Sel.Pos()).Line; d.open[n.Sel.Name] == 0 {
+				if line := r.checker.Fset.Position(n.Sel.Pos()).Line; d.open[n.Sel.Name] == 0 {
 					d.open[n.Sel.Name] = line
 				}
 				d.openFields = d.openFields || !called[n]
@@ -383,7 +325,7 @@ func (r *memberFinder) collect(d *declaration, n ast.Node, info *types.Info) {
 }
 
 func (r *memberFinder) use(d *declaration, pos token.Pos, kind model.EdgeKind, t *types.TypeName, name string) {
-	ref := model.ExternalReference{Package: t.Pkg().Path(), Receiver: t.Name(), Name: name, Kind: kind, Line: r.before.Fset.Position(pos).Line}
+	ref := model.ExternalReference{Package: t.Pkg().Path(), Receiver: t.Name(), Name: name, Kind: kind, Line: r.checker.Fset.Position(pos).Line}
 	if name == "" { // the fields as a whole
 		ref.Receiver, ref.Name = "", t.Name()
 	}
@@ -402,7 +344,7 @@ func (r *memberFinder) literal(d *declaration, lit *ast.CompositeLit, info *type
 	if p, ok := typ.Underlying().(*types.Pointer); ok { // &T left out in a list
 		typ = p.Elem()
 	}
-	t := named(typ)
+	t := r.holder(typ)
 	if _, ok := typ.Underlying().(*types.Struct); !ok || t == nil || !r.inLibrary(t) {
 		return
 	}
@@ -429,54 +371,42 @@ func (r *memberFinder) selection(d *declaration, sel *ast.SelectorExpr, s *types
 	if s.Kind() == types.FieldVal {
 		kind = model.EdgeFields
 	}
-	holders, ok := holdersOf(s.Recv(), s.Obj(), s.Index())
+	holders, ok := r.holdersOf(s.Recv(), s.Obj(), s.Index())
 	if !ok {
 		return false
 	}
-	i := slices.IndexFunc(holders, func(t *types.TypeName) bool { return t != nil && r.inLibrary(t) })
-	owner := holders[len(holders)-1]
-	switch {
-	case i < 0:
-		// The fields of an unnamed struct are part of the declaration that
-		// holds it. Those of a type made from another one are not.
-		return s.Obj().Pkg() == nil || owner == nil || r.m.Holder(s.Obj().Pkg().Path()) != r.as
-	case i == len(holders)-1:
-		r.use(d, sel.Sel.Pos(), kind, owner, sel.Sel.Name)
+	// The library's type can get the member from another one; whether it still
+	// does is for the comparison.
+	if i := slices.IndexFunc(holders, func(t *types.TypeName) bool { return t != nil && r.inLibrary(t) }); i >= 0 {
+		r.use(d, sel.Sel.Pos(), kind, holders[i], sel.Sel.Name)
 		return true
 	}
-	// The library promotes the member from another type: it must still do so.
-	first := holders[i]
-	if !r.staysPromoted(first, s.Obj(), owner) {
-		r.use(d, sel.Sel.Pos(), kind, first, sel.Sel.Name)
-		return true
-	}
-	if owner != nil && r.inLibrary(owner) {
-		r.use(d, sel.Sel.Pos(), kind, owner, sel.Sel.Name)
-	}
-	return true
+	// The fields of an unnamed struct are part of the declaration that holds it.
+	// Those of a type made from another one are not.
+	return s.Obj().Pkg() == nil || holders[len(holders)-1] == nil || r.m.Holder(s.Obj().Pkg().Path()) != r.as
 }
 
 // holdersOf returns the types that lead from recv to a member, the one that
 // declares it last; a type without a name is nil. It returns false when a type
 // on the way embeds one that is not known, which may have the member too.
-func holdersOf(recv types.Type, member types.Object, index []int) ([]*types.TypeName, bool) {
+func (r *memberFinder) holdersOf(recv types.Type, member types.Object, index []int) ([]*types.TypeName, bool) {
 	if len(index) > 1 && !embedsKnown(recv, len(index)-1) {
 		return nil, false
 	}
 	at := recv
-	holders := []*types.TypeName{named(at)}
+	holders := []*types.TypeName{r.holder(at)}
 	for _, i := range index[:len(index)-1] {
 		s, ok := deref(at).Underlying().(*types.Struct)
 		if !ok || i >= s.NumFields() {
 			return nil, false
 		}
 		at = s.Field(i).Type()
-		holders = append(holders, named(at))
+		holders = append(holders, r.holder(at))
 	}
 	if fn, ok := member.(*types.Func); ok {
 		// An interface can have the method from one that it embeds.
-		if r := fn.Origin().Signature().Recv(); r != nil {
-			if t := named(r.Type()); t != nil && t != holders[len(holders)-1] {
+		if recv := fn.Origin().Signature().Recv(); recv != nil {
+			if t := r.holder(recv.Type()); t != nil && t != holders[len(holders)-1] {
 				if !embedsKnown(at, 100) {
 					return nil, false
 				}
@@ -487,132 +417,6 @@ func holdersOf(recv types.Type, member types.Object, index []int) ([]*types.Type
 	return holders, true
 }
 
-// stillThere reports whether Go's type checker finds a name after the upgrade.
-// It has the last word on what is gone: without an answer, no method is.
-func (r *memberFinder) stillThere(dir, receiver, name string) bool {
-	return r.inTime(receiver != "", func() bool { found, _ := r.lookup(dir, receiver, name); return found })
-}
-
-// lacks reports whether the type checker knows all that receiver embeds after
-// the upgrade, and nothing there provides name. The checker sees this platform
-// only, so the code that uses the name must be built here.
-func (r *memberFinder) lacks(dir, receiver, name string, where golib.Platforms) bool {
-	if where != 0 && where&golib.Here() == 0 {
-		return false
-	}
-	return r.inTime(false, func() bool { found, sure := r.lookup(dir, receiver, name); return !found && sure })
-}
-
-// sameField reports whether receiver has the same field after the upgrade, though
-// it is another name for a type now. Like lacks, it holds for this platform.
-func (r *memberFinder) sameField(dir, receiver, name string, where golib.Platforms) bool {
-	if where != 0 && where&golib.Here() == 0 {
-		return false
-	}
-	field := func(c *golib.Checker, modulePath string) string {
-		p, err := c.Import(path.Join(modulePath, dir))
-		if err != nil {
-			return ""
-		}
-		t, ok := p.Scope().Lookup(receiver).(*types.TypeName)
-		if !ok {
-			return ""
-		}
-		s, ok := t.Type().Underlying().(*types.Struct)
-		if !ok {
-			return ""
-		}
-		for i := range s.NumFields() {
-			if f := s.Field(i); f.Name() == name && !unknownIn(f.Type()) {
-				return types.TypeString(f.Type(), func(p *types.Package) string {
-					if rest, ok := strings.CutPrefix(p.Path(), modulePath); ok {
-						return "library " + rest
-					}
-					return p.Path()
-				}) + " " + s.Tag(i)
-			}
-		}
-		return ""
-	}
-	return r.inTime(false, func() bool {
-		was := field(r.before, r.as)
-		return was != "" && was == field(r.after, r.target.Module)
-	})
-}
-
-// unknownIn reports whether a part of t has no known type.
-func unknownIn(t types.Type) bool {
-	return strings.Contains(types.TypeString(t, nil), "invalid type")
-}
-
-// inTime returns the answer, or otherwise if there is no time left for one.
-func (r *memberFinder) inTime(otherwise bool, answer func() bool) bool {
-	if r.timedOut {
-		return otherwise
-	}
-	done := make(chan bool, 1)
-	go func() { done <- answer() }()
-	select {
-	case out := <-done:
-		return out
-	case <-r.deadline:
-		r.timedOut = true
-		return otherwise
-	}
-}
-
-func (r *memberFinder) lookup(dir, receiver, name string) (found, sure bool) {
-	p, err := r.after.Import(path.Join(r.target.Module, dir))
-	if err != nil {
-		return false, false
-	}
-	if receiver == "" {
-		return p.Scope().Lookup(name) != nil, true
-	}
-	t, ok := p.Scope().Lookup(receiver).(*types.TypeName)
-	if !ok || invalid(t.Type()) {
-		return false, false
-	}
-	member, index, _ := types.LookupFieldOrMethod(t.Type(), true, p, name)
-	return member != nil, index == nil && embedsKnown(t.Type(), 100)
-}
-
-// staysPromoted reports whether, after the upgrade, the member of first is the
-// one that owner declares.
-func (r *memberFinder) staysPromoted(first *types.TypeName, member types.Object, owner *types.TypeName) bool {
-	if owner == nil {
-		return false
-	}
-	renamed := func(t *types.TypeName) string {
-		p := t.Pkg().Path()
-		if r.inLibrary(t) {
-			p = r.target.Module + strings.TrimPrefix(p, r.as)
-		}
-		return p + "." + t.Name()
-	}
-	p, err := r.after.Import(r.target.Module + strings.TrimPrefix(first.Pkg().Path(), r.as))
-	if err != nil {
-		return false
-	}
-	t, ok := p.Scope().Lookup(first.Name()).(*types.TypeName)
-	if !ok || invalid(t.Type()) {
-		return false
-	}
-	r.afterMu.Lock() // the checker completes types on demand
-	defer r.afterMu.Unlock()
-	was, wasIndex, wasIndirect := types.LookupFieldOrMethod(first.Type(), true, first.Pkg(), member.Name())
-	now, index, indirect := types.LookupFieldOrMethod(t.Type(), true, p, member.Name())
-	if was == nil || now == nil || len(index) != len(wasIndex) || indirect != wasIndirect {
-		return false
-	}
-	holders, ok := holdersOf(t.Type(), now, index)
-	return ok && holders[len(holders)-1] != nil && renamedIs(holders[len(holders)-1], renamed(owner))
-}
-
-func renamedIs(t *types.TypeName, name string) bool {
-	return t.Pkg() != nil && t.Pkg().Path()+"."+t.Name() == name
-}
-
 func deref(t types.Type) types.Type {
 	if p, ok := types.Unalias(t).(*types.Pointer); ok {
 		return p.Elem()
@@ -620,12 +424,24 @@ func deref(t types.Type) types.Type {
 	return t
 }
 
-// named returns the declared type that t is or points to, or nil.
-func named(t types.Type) *types.TypeName {
-	if n, ok := types.Unalias(deref(t)).(*types.Named); ok {
-		return n.Origin().Obj()
+// holder returns the declared type that t is or points to, or nil. Of several
+// names for it, one that the library declares comes first.
+func (r *memberFinder) holder(t types.Type) *types.TypeName {
+	for {
+		switch u := t.(type) {
+		case *types.Alias:
+			if r.inLibrary(u.Obj()) {
+				return u.Obj()
+			}
+			t = u.Rhs()
+		case *types.Pointer:
+			t = u.Elem()
+		case *types.Named:
+			return u.Origin().Obj()
+		default:
+			return nil
+		}
 	}
-	return nil
 }
 
 func invalid(t types.Type) bool {
