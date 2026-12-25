@@ -17,6 +17,12 @@
       "startLine": 7
     },
     {
+      "name": "label",
+      "kind": "function",
+      "filePath": "Shape.hs",
+      "startLine": 9
+    },
+    {
       "name": "Shape.Circle",
       "kind": "module",
       "filePath": "Shape.hs",
@@ -27,12 +33,10 @@
       "kind": "method",
       "filePath": "Shape.hs",
       "startLine": 13
-    },
-    {
-      "name": "label",
-      "kind": "function",
-      "filePath": "Shape.hs",
-      "startLine": 9
     }
-  ]
+  ],
+  "total": 5,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

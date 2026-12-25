@@ -5,16 +5,16 @@
   "edgeCount": 2,
   "affected": [
     {
-      "name": "Set",
-      "kind": "method",
-      "filePath": "internal/store/store.go",
-      "startLine": 40
-    },
-    {
       "name": "Warm",
       "kind": "method",
       "filePath": "internal/store/cache.go",
       "startLine": 24
+    },
+    {
+      "name": "Set",
+      "kind": "method",
+      "filePath": "internal/store/store.go",
+      "startLine": 40
     },
     {
       "name": "normalize",
@@ -22,5 +22,9 @@
       "filePath": "internal/store/store.go",
       "startLine": 62
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

@@ -5,6 +5,12 @@
   "edgeCount": 1,
   "affected": [
     {
+      "name": "run",
+      "kind": "function",
+      "filePath": "main.c",
+      "startLine": 6
+    },
+    {
       "name": "area",
       "kind": "function",
       "filePath": "shape.c",
@@ -15,12 +21,10 @@
       "kind": "function",
       "filePath": "shape.h",
       "startLine": 17
-    },
-    {
-      "name": "run",
-      "kind": "function",
-      "filePath": "main.c",
-      "startLine": 6
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

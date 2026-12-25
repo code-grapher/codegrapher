@@ -5,16 +5,10 @@
   "edgeCount": 7,
   "affected": [
     {
-      "name": "Circle",
-      "kind": "struct",
-      "filePath": "shapes.jl",
-      "startLine": 5
-    },
-    {
-      "name": "Rectangle",
-      "kind": "struct",
-      "filePath": "shapes.jl",
-      "startLine": 9
+      "name": "describe",
+      "kind": "function",
+      "filePath": "geometry.jl",
+      "startLine": 8
     },
     {
       "name": "Shape",
@@ -23,22 +17,10 @@
       "startLine": 3
     },
     {
-      "name": "area",
-      "kind": "function",
+      "name": "Circle",
+      "kind": "struct",
       "filePath": "shapes.jl",
-      "startLine": 14
-    },
-    {
-      "name": "describe",
-      "kind": "function",
-      "filePath": "geometry.jl",
-      "startLine": 8
-    },
-    {
-      "name": "h",
-      "kind": "field",
-      "filePath": "shapes.jl",
-      "startLine": 11
+      "startLine": 5
     },
     {
       "name": "r",
@@ -47,10 +29,32 @@
       "startLine": 6
     },
     {
+      "name": "Rectangle",
+      "kind": "struct",
+      "filePath": "shapes.jl",
+      "startLine": 9
+    },
+    {
       "name": "w",
       "kind": "field",
       "filePath": "shapes.jl",
       "startLine": 10
+    },
+    {
+      "name": "h",
+      "kind": "field",
+      "filePath": "shapes.jl",
+      "startLine": 11
+    },
+    {
+      "name": "area",
+      "kind": "function",
+      "filePath": "shapes.jl",
+      "startLine": 14
     }
-  ]
+  ],
+  "total": 8,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

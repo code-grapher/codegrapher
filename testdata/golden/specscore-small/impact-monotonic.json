@@ -3,5 +3,9 @@
   "depth": 2,
   "nodeCount": 0,
   "edgeCount": 0,
-  "affected": []
+  "affected": [],
+  "total": 0,
+  "tests": 0,
+  "truncated": false,
+  "direct": 0
 }

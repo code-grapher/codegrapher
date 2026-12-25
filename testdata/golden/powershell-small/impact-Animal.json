@@ -11,18 +11,6 @@
       "startLine": 6
     },
     {
-      "name": "Dog",
-      "kind": "class",
-      "filePath": "main.ps1",
-      "startLine": 3
-    },
-    {
-      "name": "Invoke-Main",
-      "kind": "function",
-      "filePath": "main.ps1",
-      "startLine": 9
-    },
-    {
       "name": "Name",
       "kind": "property",
       "filePath": "lib.ps1",
@@ -35,10 +23,26 @@
       "startLine": 9
     },
     {
+      "name": "Dog",
+      "kind": "class",
+      "filePath": "main.ps1",
+      "startLine": 3
+    },
+    {
       "name": "Speak",
       "kind": "method",
       "filePath": "main.ps1",
       "startLine": 4
+    },
+    {
+      "name": "Invoke-Main",
+      "kind": "function",
+      "filePath": "main.ps1",
+      "startLine": 9
     }
-  ]
+  ],
+  "total": 6,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

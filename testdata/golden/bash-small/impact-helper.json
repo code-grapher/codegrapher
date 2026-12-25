@@ -5,16 +5,16 @@
   "edgeCount": 2,
   "affected": [
     {
-      "name": "greet",
-      "kind": "function",
-      "filePath": "lib.sh",
-      "startLine": 8
-    },
-    {
       "name": "helper",
       "kind": "function",
       "filePath": "lib.sh",
       "startLine": 4
+    },
+    {
+      "name": "greet",
+      "kind": "function",
+      "filePath": "lib.sh",
+      "startLine": 8
     },
     {
       "name": "main.sh",
@@ -22,5 +22,9 @@
       "filePath": "main.sh",
       "startLine": 1
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

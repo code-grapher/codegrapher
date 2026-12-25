@@ -5,6 +5,12 @@
   "edgeCount": 2,
   "affected": [
     {
+      "name": "Lookup",
+      "kind": "method",
+      "filePath": "internal/store/cache.go",
+      "startLine": 15
+    },
+    {
       "name": "Get",
       "kind": "method",
       "filePath": "internal/store/store.go",
@@ -15,12 +21,10 @@
       "kind": "method",
       "filePath": "internal/store/store.go",
       "startLine": 29
-    },
-    {
-      "name": "Lookup",
-      "kind": "method",
-      "filePath": "internal/store/cache.go",
-      "startLine": 15
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

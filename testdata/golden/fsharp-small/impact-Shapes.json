@@ -11,28 +11,22 @@
       "startLine": 1
     },
     {
-      "name": "Area",
-      "kind": "method",
-      "filePath": "shapes.fs",
-      "startLine": 7
-    },
-    {
-      "name": "Circle",
-      "kind": "class",
-      "filePath": "shapes.fs",
-      "startLine": 5
-    },
-    {
-      "name": "Radius",
-      "kind": "property",
-      "filePath": "shapes.fs",
-      "startLine": 6
-    },
-    {
       "name": "Shapes",
       "kind": "import",
       "filePath": "app.fs",
       "startLine": 3
+    },
+    {
+      "name": "run",
+      "kind": "function",
+      "filePath": "app.fs",
+      "startLine": 5
+    },
+    {
+      "name": "c",
+      "kind": "variable",
+      "filePath": "app.fs",
+      "startLine": 6
     },
     {
       "name": "Shapes",
@@ -47,10 +41,10 @@
       "startLine": 3
     },
     {
-      "name": "c",
-      "kind": "variable",
-      "filePath": "app.fs",
-      "startLine": 6
+      "name": "Circle",
+      "kind": "class",
+      "filePath": "shapes.fs",
+      "startLine": 5
     },
     {
       "name": "radius",
@@ -59,10 +53,20 @@
       "startLine": 5
     },
     {
-      "name": "run",
-      "kind": "function",
-      "filePath": "app.fs",
-      "startLine": 5
+      "name": "Radius",
+      "kind": "property",
+      "filePath": "shapes.fs",
+      "startLine": 6
+    },
+    {
+      "name": "Area",
+      "kind": "method",
+      "filePath": "shapes.fs",
+      "startLine": 7
     }
-  ]
+  ],
+  "total": 10,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

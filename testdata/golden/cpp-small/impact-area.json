@@ -5,6 +5,12 @@
   "edgeCount": 2,
   "affected": [
     {
+      "name": "run",
+      "kind": "function",
+      "filePath": "shapes.cpp",
+      "startLine": 25
+    },
+    {
       "name": "area",
       "kind": "method",
       "filePath": "shapes.hpp",
@@ -15,12 +21,10 @@
       "kind": "method",
       "filePath": "shapes.hpp",
       "startLine": 35
-    },
-    {
-      "name": "run",
-      "kind": "function",
-      "filePath": "shapes.cpp",
-      "startLine": 25
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

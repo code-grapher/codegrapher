@@ -17,16 +17,16 @@
       "startLine": 3
     },
     {
+      "name": "run",
+      "kind": "method",
+      "filePath": "com/example/app/App.java",
+      "startLine": 7
+    },
+    {
       "name": "Circle",
       "kind": "class",
       "filePath": "com/example/shapes/Circle.java",
       "startLine": 4
-    },
-    {
-      "name": "Circle",
-      "kind": "method",
-      "filePath": "com/example/shapes/Circle.java",
-      "startLine": 9
     },
     {
       "name": "PI",
@@ -35,22 +35,26 @@
       "startLine": 5
     },
     {
-      "name": "area",
-      "kind": "method",
-      "filePath": "com/example/shapes/Circle.java",
-      "startLine": 14
-    },
-    {
       "name": "radius",
       "kind": "field",
       "filePath": "com/example/shapes/Circle.java",
       "startLine": 7
     },
     {
-      "name": "run",
+      "name": "Circle",
       "kind": "method",
-      "filePath": "com/example/app/App.java",
-      "startLine": 7
+      "filePath": "com/example/shapes/Circle.java",
+      "startLine": 9
+    },
+    {
+      "name": "area",
+      "kind": "method",
+      "filePath": "com/example/shapes/Circle.java",
+      "startLine": 14
     }
-  ]
+  ],
+  "total": 8,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

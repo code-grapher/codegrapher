@@ -148,10 +148,23 @@ combination from a partial update.
 Use relationship verbs when you need a wider or transitive answer:
 
 ```sh
-codegrapher callers "<symbol>" --format json
-codegrapher callees "<symbol>" --format json
-codegrapher impact "<symbol>" --format json
+codegrapher callers "<symbol>"
+codegrapher callees "<symbol>"
+codegrapher impact "<symbol>"
 ```
+
+Text is the cheapest form to read. Answers show 20 results, production code
+first, and state the total: when it says more exist, `--limit 0` shows all.
+`impact` lists direct callers; `--all` adds the indirect ones. A path indented
+under a directory continues that directory. JSON has `total` and `truncated`;
+`impact --format json` is complete, so give it `--limit` for shared symbols.
+
+In Go, `callers`, `callees`, `impact` and `path` accept `--across-repos` to
+include other repositories cloned nearby, each through its own index. Use it
+before changing an exported symbol, instead of searching each clone. Run it in
+the repository that declares the symbol. The answer may lack callers when it has a
+`Skipped`, `Not asked` or `Not listed` line, or calls an index older than its
+files; the first names the command that fixes it. `--limit 0` names all clones.
 
 Treat the graph as investigation evidence. `node --source` is the preferred
 source read for indexed symbols; use ordinary file reads for docs, configs, or

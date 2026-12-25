@@ -11,6 +11,12 @@
       "startLine": 3
     },
     {
+      "name": "run",
+      "kind": "method",
+      "filePath": "lib/app.dart",
+      "startLine": 6
+    },
+    {
       "name": "label",
       "kind": "method",
       "filePath": "lib/shapes.dart",
@@ -21,12 +27,10 @@
       "kind": "method",
       "filePath": "lib/shapes.dart",
       "startLine": 19
-    },
-    {
-      "name": "run",
-      "kind": "method",
-      "filePath": "lib/app.dart",
-      "startLine": 6
     }
-  ]
+  ],
+  "total": 4,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

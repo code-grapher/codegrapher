@@ -5,22 +5,16 @@
   "edgeCount": 9,
   "affected": [
     {
+      "name": "app.rs",
+      "kind": "file",
+      "filePath": "app.rs",
+      "startLine": 1
+    },
+    {
       "name": "Circle",
       "kind": "import",
       "filePath": "app.rs",
       "startLine": 2
-    },
-    {
-      "name": "Circle",
-      "kind": "import",
-      "filePath": "app.rs",
-      "startLine": 6
-    },
-    {
-      "name": "Circle",
-      "kind": "struct",
-      "filePath": "shapes.rs",
-      "startLine": 10
     },
     {
       "name": "app",
@@ -29,34 +23,22 @@
       "startLine": 5
     },
     {
-      "name": "app.rs",
-      "kind": "file",
+      "name": "Circle",
+      "kind": "import",
       "filePath": "app.rs",
-      "startLine": 1
+      "startLine": 6
     },
     {
-      "name": "area",
+      "name": "run",
       "kind": "method",
-      "filePath": "shapes.rs",
-      "startLine": 26
+      "filePath": "app.rs",
+      "startLine": 9
     },
     {
-      "name": "diameter",
-      "kind": "method",
+      "name": "Circle",
+      "kind": "struct",
       "filePath": "shapes.rs",
-      "startLine": 20
-    },
-    {
-      "name": "label",
-      "kind": "method",
-      "filePath": "shapes.rs",
-      "startLine": 30
-    },
-    {
-      "name": "new",
-      "kind": "method",
-      "filePath": "shapes.rs",
-      "startLine": 16
+      "startLine": 10
     },
     {
       "name": "radius",
@@ -65,10 +47,32 @@
       "startLine": 11
     },
     {
-      "name": "run",
+      "name": "new",
       "kind": "method",
-      "filePath": "app.rs",
-      "startLine": 9
+      "filePath": "shapes.rs",
+      "startLine": 16
+    },
+    {
+      "name": "diameter",
+      "kind": "method",
+      "filePath": "shapes.rs",
+      "startLine": 20
+    },
+    {
+      "name": "area",
+      "kind": "method",
+      "filePath": "shapes.rs",
+      "startLine": 26
+    },
+    {
+      "name": "label",
+      "kind": "method",
+      "filePath": "shapes.rs",
+      "startLine": 30
     }
-  ]
+  ],
+  "total": 11,
+  "tests": 0,
+  "truncated": false,
+  "direct": 3
 }

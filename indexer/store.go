@@ -77,25 +77,27 @@ func storeExtractionResult(
 		}
 	}
 
-	if len(result.UnresolvedReferences) > 0 {
-		refs := result.UnresolvedReferences[:0:0]
-		for _, r := range result.UnresolvedReferences {
-			if !insertedIDs[r.FromNodeID] {
-				continue
-			}
-			if r.FilePath == "" {
-				r.FilePath = filePath
-			}
-			if r.Language == "" {
-				r.Language = lang
-			}
-			refs = append(refs, r)
+	refs := result.UnresolvedReferences[:0:0]
+	for _, r := range result.UnresolvedReferences {
+		if !insertedIDs[r.FromNodeID] {
+			continue
 		}
-		if len(refs) > 0 {
-			if err := s.InsertUnresolvedRefs(refs); err != nil {
-				return err
-			}
+		if r.FilePath == "" {
+			r.FilePath = filePath
 		}
+		if r.Language == "" {
+			r.Language = lang
+		}
+		refs = append(refs, r)
+	}
+	external := result.ExternalReferences[:0:0]
+	for _, r := range result.ExternalReferences {
+		if insertedIDs[r.FromNodeID] {
+			external = append(external, r)
+		}
+	}
+	if err := s.InsertReferences(refs, external); err != nil {
+		return err
 	}
 
 	rec := model.FileRecord{

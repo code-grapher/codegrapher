@@ -17,16 +17,20 @@
       "startLine": 1
     },
     {
-      "name": "greeter",
-      "kind": "plan",
-      "filePath": "spec/plans/greeter.md",
-      "startLine": 1
-    },
-    {
       "name": "greeter-service",
       "kind": "idea",
       "filePath": "spec/ideas/greeter-service.md",
       "startLine": 1
+    },
+    {
+      "name": "greeter",
+      "kind": "plan",
+      "filePath": "spec/plans/greeter.md",
+      "startLine": 1
     }
-  ]
+  ],
+  "total": 4,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/specscore/codegrapher/indexer"
+	"github.com/specscore/codegrapher/internal/across"
 	"github.com/spf13/cobra"
 )
 
@@ -15,13 +16,16 @@ func newCallersCmd() *cobra.Command {
 	var pathFlag string
 	var scope string
 
-	var refresh bool
+	var refresh, acrossRepos bool
 
 	cmd := &cobra.Command{
 		Use:   "callers <symbol>",
 		Short: "Find all functions/methods that call a specific symbol",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkLimit(limit); err != nil {
+				return err
+			}
 			symbol := args[0]
 			var projectPath string
 			if pathFlag != "" {
@@ -42,16 +46,23 @@ func newCallersCmd() *cobra.Command {
 			}
 			defer func() { _ = idx.Close() }()
 
-			q := NewStoreQuerierWithLimit(limit, idx.StoresFiltered(splitCSV(scope))...)
+			stores := idx.StoresFiltered(splitCSV(scope))
+			fetch := limit
+			if acrossRepos {
+				fetch = 0 // the limit applies to the combined answer
+			}
+			q := NewStoreQuerierWithLimit(fetch, stores...)
 			result, err := q.Callers(symbol)
 			if err != nil {
 				printError(fmt.Sprintf("callers failed: %s", err))
 				os.Exit(1)
 			}
 
-			// Apply limit.
-			if limit > 0 && len(result.Callers) > limit {
-				result.Callers = result.Callers[:limit]
+			if acrossRepos {
+				result.Callers, result.Totals, result.Report, result.Note, err = verbAcross(idx.Indexer, stores, symbol, result.targets, result.Callers, limit, (*across.Set).Callers)
+				if err != nil {
+					return err
+				}
 			}
 
 			if wantsJSON(format, jsonOut) {
@@ -63,22 +74,25 @@ func newCallersCmd() *cobra.Command {
 				if idx.VersionStale() {
 					printWarn(oldFormatNotice)
 				}
-				return nil
+			} else {
+				writeVerbHead(cmd.OutOrStdout(), "Callers", symbol, len(result.Callers), result.Totals)
 			}
-			fmt.Println(bold(fmt.Sprintf("\nCallers of %q (%d):\n", symbol, len(result.Callers))))
-			for _, n := range result.Callers {
-				fmt.Printf("%s %s\n", cyan(padRight(string(n.Kind))), n.Name)
-				fmt.Println(dim(fmt.Sprintf("  %s:%d", n.FilePath, n.StartLine)))
-				fmt.Println()
+			if acrossRepos {
+				writeReport(cmd.OutOrStdout(), result.Report, result.Note)
+			}
+			writeRefs(cmd.OutOrStdout(), result.Callers)
+			if !acrossRepos {
+				hintAcross(cmd.OutOrStdout(), idx.Indexer, stores, result.targets)
 			}
 			return nil
 		},
 	}
 
 	addJSONOutputFlags(cmd, &format, &jsonOut)
-	cmd.Flags().IntVarP(&limit, "limit", "l", defaultVerbLimit, "Maximum results")
+	cmd.Flags().IntVarP(&limit, "limit", "l", defaultVerbLimit, limitUsage)
 	cmd.Flags().StringVarP(&pathFlag, "path", "p", "", "Project path")
 	cmd.Flags().StringVar(&scope, "scope", "", "Comma-separated scope keys to query (default: all scopes)")
 	addRefreshFlag(cmd, &refresh)
+	addAcrossReposFlag(cmd, &acrossRepos)
 	return cmd
 }

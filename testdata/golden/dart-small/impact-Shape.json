@@ -1,26 +1,20 @@
 {
   "symbol": "Shape",
   "depth": 2,
-  "nodeCount": 10,
-  "edgeCount": 9,
+  "nodeCount": 15,
+  "edgeCount": 14,
   "affected": [
     {
-      "name": "Base",
-      "kind": "class",
-      "filePath": "lib/shapes.dart",
-      "startLine": 13
+      "name": "describe",
+      "kind": "function",
+      "filePath": "lib/app.dart",
+      "startLine": 3
     },
     {
-      "name": "Base",
+      "name": "run",
       "kind": "method",
-      "filePath": "lib/shapes.dart",
-      "startLine": 16
-    },
-    {
-      "name": "Circle",
-      "kind": "class",
-      "filePath": "lib/shapes.dart",
-      "startLine": 22
+      "filePath": "lib/app.dart",
+      "startLine": 6
     },
     {
       "name": "Shape",
@@ -35,22 +29,16 @@
       "startLine": 4
     },
     {
-      "name": "describe",
-      "kind": "function",
-      "filePath": "lib/app.dart",
-      "startLine": 3
-    },
-    {
       "name": "label",
       "kind": "method",
       "filePath": "lib/shapes.dart",
       "startLine": 6
     },
     {
-      "name": "label",
-      "kind": "method",
+      "name": "Base",
+      "kind": "class",
       "filePath": "lib/shapes.dart",
-      "startLine": 19
+      "startLine": 13
     },
     {
       "name": "name",
@@ -59,10 +47,56 @@
       "startLine": 14
     },
     {
-      "name": "run",
+      "name": "Base",
       "kind": "method",
-      "filePath": "lib/app.dart",
-      "startLine": 6
+      "filePath": "lib/shapes.dart",
+      "startLine": 16
+    },
+    {
+      "name": "label",
+      "kind": "method",
+      "filePath": "lib/shapes.dart",
+      "startLine": 19
+    },
+    {
+      "name": "Circle",
+      "kind": "class",
+      "filePath": "lib/shapes.dart",
+      "startLine": 22
+    },
+    {
+      "name": "pi",
+      "kind": "constant",
+      "filePath": "lib/shapes.dart",
+      "startLine": 23
+    },
+    {
+      "name": "radius",
+      "kind": "field",
+      "filePath": "lib/shapes.dart",
+      "startLine": 25
+    },
+    {
+      "name": "Circle",
+      "kind": "method",
+      "filePath": "lib/shapes.dart",
+      "startLine": 27
+    },
+    {
+      "name": "Circle.unit",
+      "kind": "method",
+      "filePath": "lib/shapes.dart",
+      "startLine": 29
+    },
+    {
+      "name": "area",
+      "kind": "method",
+      "filePath": "lib/shapes.dart",
+      "startLine": 32
     }
-  ]
+  ],
+  "total": 15,
+  "tests": 0,
+  "truncated": false,
+  "direct": 4
 }

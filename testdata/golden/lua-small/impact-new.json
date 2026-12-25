@@ -11,16 +11,20 @@
       "startLine": 1
     },
     {
-      "name": "new",
-      "kind": "method",
-      "filePath": "shape.lua",
-      "startLine": 7
-    },
-    {
       "name": "run",
       "kind": "function",
       "filePath": "main.lua",
       "startLine": 4
+    },
+    {
+      "name": "new",
+      "kind": "method",
+      "filePath": "shape.lua",
+      "startLine": 7
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

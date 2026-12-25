@@ -16,6 +16,10 @@ func TestSemanticNodeSourceFromNestedGitModelTwins(t *testing.T) {
 	runGitForWatchTest(t, root, "init", "-q")
 	runGitForWatchTest(t, root, "config", "user.email", "codegrapher-test@example.invalid")
 	runGitForWatchTest(t, root, "config", "user.name", "CodeGrapher Test")
+	// The edit below keeps size and mtime. Git sees it by its ctime, unless the
+	// machine's configuration turns that off.
+	runGitForWatchTest(t, root, "config", "core.trustctime", "true")
+	runGitForWatchTest(t, root, "config", "core.checkStat", "default")
 	runGitForWatchTest(t, root, "remote", "add", "origin", "https://github.com/example/geo.git")
 	modelDir := filepath.Join(root, "model")
 	if err := os.MkdirAll(modelDir, 0o755); err != nil {

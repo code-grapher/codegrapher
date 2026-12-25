@@ -11,10 +11,10 @@
       "startLine": 1
     },
     {
-      "name": "describe",
-      "kind": "function",
-      "filePath": "src/store.ts",
-      "startLine": 34
+      "name": "report",
+      "kind": "method",
+      "filePath": "src/cache.ts",
+      "startLine": 23
     },
     {
       "name": "main",
@@ -23,10 +23,14 @@
       "startLine": 3
     },
     {
-      "name": "report",
-      "kind": "method",
-      "filePath": "src/cache.ts",
-      "startLine": 23
+      "name": "describe",
+      "kind": "function",
+      "filePath": "src/store.ts",
+      "startLine": 34
     }
-  ]
+  ],
+  "total": 4,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

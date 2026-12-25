@@ -5,10 +5,10 @@
   "edgeCount": 2,
   "affected": [
     {
-      "name": "Set",
-      "kind": "method",
-      "filePath": "internal/store/store.go",
-      "startLine": 40
+      "name": "main",
+      "kind": "function",
+      "filePath": "cmd/app/main.go",
+      "startLine": 11
     },
     {
       "name": "Warm",
@@ -17,10 +17,14 @@
       "startLine": 24
     },
     {
-      "name": "main",
-      "kind": "function",
-      "filePath": "cmd/app/main.go",
-      "startLine": 11
+      "name": "Set",
+      "kind": "method",
+      "filePath": "internal/store/store.go",
+      "startLine": 40
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

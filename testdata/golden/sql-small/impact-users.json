@@ -5,6 +5,18 @@
   "edgeCount": 4,
   "affected": [
     {
+      "name": "queries.sql",
+      "kind": "file",
+      "filePath": "queries.sql",
+      "startLine": 1
+    },
+    {
+      "name": "users",
+      "kind": "struct",
+      "filePath": "schema.sql",
+      "startLine": 1
+    },
+    {
       "name": "id",
       "kind": "field",
       "filePath": "schema.sql",
@@ -17,22 +29,14 @@
       "startLine": 3
     },
     {
-      "name": "queries.sql",
-      "kind": "file",
-      "filePath": "queries.sql",
-      "startLine": 1
-    },
-    {
       "name": "user_orders",
       "kind": "struct",
       "filePath": "schema.sql",
       "startLine": 11
-    },
-    {
-      "name": "users",
-      "kind": "struct",
-      "filePath": "schema.sql",
-      "startLine": 1
     }
-  ]
+  ],
+  "total": 5,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

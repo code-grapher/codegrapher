@@ -36,7 +36,7 @@ var schemaSQL string
 const DatabaseFilename = "codegraph.db"
 
 // CurrentSchemaVersion mirrors CURRENT_SCHEMA_VERSION in the original.
-const CurrentSchemaVersion = 9
+const CurrentSchemaVersion = 10
 
 // NowFunc returns the current time in Unix milliseconds. Injectable for tests.
 type NowFunc func() int64
@@ -52,6 +52,7 @@ type Store struct {
 	allowStale    bool
 	upgradeReason string
 	fastWrites    bool
+	busyTimeout   time.Duration
 }
 
 // Option configures a Store.
@@ -83,6 +84,12 @@ func WithAllowStale() Option {
 // store that holds any is written with fsync; see ProtectCoverage.
 func WithFastWrites() Option {
 	return func(s *Store) { s.fastWrites = true }
+}
+
+// WithBusyTimeout replaces the default wait for a locked database, for a reader
+// that has other places to look.
+func WithBusyTimeout(d time.Duration) Option {
+	return func(s *Store) { s.busyTimeout = d }
 }
 
 // tuneWrites applies WithFastWrites. It fails loudly if SQLite does not report
@@ -334,6 +341,12 @@ func OpenReadOnly(path string, opts ...Option) (*Store, error) {
 	s, err := openDSN(path, readOnlyDSN(path), opts)
 	if err != nil {
 		return nil, err
+	}
+	if s.busyTimeout > 0 {
+		if _, err := s.db.Exec(fmt.Sprintf("PRAGMA busy_timeout=%d", s.busyTimeout.Milliseconds())); err != nil {
+			_ = s.db.Close()
+			return nil, classify(path, err)
+		}
 	}
 	v, err := s.schemaVersion()
 	if err != nil {
@@ -648,6 +661,24 @@ var migrations = []migration{
 		ALTER TABLE node_coverage ADD COLUMN statements_covered INTEGER NOT NULL DEFAULT 0;
 		ALTER TABLE node_coverage ADD COLUMN statements_uncovered INTEGER NOT NULL DEFAULT 0;
 		ALTER TABLE node_coverage ADD COLUMN ref TEXT NOT NULL DEFAULT '';`},
+	{10, "Add references to declarations of other modules", `
+		CREATE TABLE IF NOT EXISTS external_symbols (
+			id INTEGER PRIMARY KEY,
+			name TEXT NOT NULL,
+			receiver TEXT NOT NULL,
+			package TEXT NOT NULL,
+			package_name TEXT NOT NULL,
+			UNIQUE (name, receiver, package, package_name)
+		);
+		CREATE TABLE IF NOT EXISTS external_refs (
+			symbol_id INTEGER NOT NULL,
+			from_node_id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			line INTEGER NOT NULL,
+			PRIMARY KEY (from_node_id, symbol_id, kind),
+			FOREIGN KEY (from_node_id) REFERENCES nodes(id) ON DELETE CASCADE
+		) WITHOUT ROWID;
+		CREATE INDEX IF NOT EXISTS idx_external_refs_symbol ON external_refs(symbol_id);`},
 }
 
 func (s *Store) runMigrations(from int) error {

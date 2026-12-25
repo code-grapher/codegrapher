@@ -5,6 +5,12 @@
   "edgeCount": 2,
   "affected": [
     {
+      "name": "run",
+      "kind": "method",
+      "filePath": "app.rs",
+      "startLine": 9
+    },
+    {
       "name": "label",
       "kind": "method",
       "filePath": "shapes.rs",
@@ -15,12 +21,10 @@
       "kind": "method",
       "filePath": "shapes.rs",
       "startLine": 30
-    },
-    {
-      "name": "run",
-      "kind": "method",
-      "filePath": "app.rs",
-      "startLine": 9
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

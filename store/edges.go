@@ -170,6 +170,23 @@ func (s *Store) GetIncomingEdges(targetID string, kinds []model.EdgeKind) ([]mod
 	return scanEdges(rows)
 }
 
+// GetIncomingEdgesOf returns the edges into any of targetIDs, oldest first.
+func (s *Store) GetIncomingEdgesOf(targetIDs []string) ([]model.Edge, error) {
+	if len(targetIDs) == 0 {
+		return nil, nil
+	}
+	data, err := json.Marshal(targetIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT `+edgeColumns+` FROM edges
+		WHERE target IN (SELECT value FROM json_each(?)) ORDER BY id`, string(data))
+	if err != nil {
+		return nil, err
+	}
+	return scanEdges(rows)
+}
+
 // GetOutgoingEdgesLimited returns deterministic immediate edges without
 // loading an unbounded adjacency list.
 func (s *Store) GetOutgoingEdgesLimited(sourceID string, limit int) ([]model.Edge, error) {

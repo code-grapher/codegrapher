@@ -135,7 +135,7 @@ func TestCoverageMigrationFromV8(t *testing.T) {
 		`ALTER TABLE node_coverage DROP COLUMN statements_covered`,
 		`ALTER TABLE node_coverage DROP COLUMN statements_uncovered`,
 		`ALTER TABLE node_coverage DROP COLUMN ref`,
-		`DELETE FROM schema_versions WHERE version = 9`,
+		`DELETE FROM schema_versions WHERE version >= 9`,
 		`INSERT INTO schema_versions (version, applied_at, description) VALUES (8, 0, 'v8')`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil {

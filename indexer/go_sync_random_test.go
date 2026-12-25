@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/specscore/codegrapher/model"
@@ -89,6 +90,7 @@ var goSyncFiles = map[string][]string{
 	"a/a.go": {
 		aSource(""),
 		aSource("\nfunc extra() { b.Get().Bar() }\n"),
+		aSource("\nfunc more(p ext.Pool) *ext.Conn { return p.Take() }\n"),
 	},
 	"a/other.go":   {"", "package a\n\ntype local struct{}\n\nfunc (local) Baz() {}\n"},
 	"a/dup.go":     {"", "package a\n\ntype local2 struct{}\n\nfunc (local2) Baz() {}\n"},
@@ -183,6 +185,36 @@ func allGoEdges(t *testing.T, idx *Indexer) []string {
 	return out
 }
 
+// allExternalRefs renders every record of a declaration in another module.
+func allExternalRefs(t *testing.T, idx *Indexer) []string {
+	t.Helper()
+	var out []string
+	for _, s := range idx.Stores() {
+		tracked, err := s.GetAllFiles()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range tracked {
+			nodes, err := s.GetNodesByFile(f.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range nodes {
+				refs, err := s.ExternalRefsFrom([]string{n.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range refs {
+					out = append(out, fmt.Sprintf("%s:%d %s =%s=> %s (%s) %s.%s line %d",
+						n.FilePath, n.StartLine, n.QualifiedName, r.Kind, r.Package, r.PackageName, r.Receiver, r.Name, r.Line))
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // goSyncRenames are files and directories that the random edits move back and
 // forth.
 var goSyncRenames = [][2]string{
@@ -267,8 +299,8 @@ func mustInit(t *testing.T, dir string) *Indexer {
 }
 
 // TestSyncMatchesFreshIndexAfterRandomEdits applies random series of edits and
-// renames, syncing after each, and compares every edge with those of a fresh
-// index.
+// renames, syncing after each, and compares every edge and every record of an
+// external reference with those of a fresh index.
 func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 	files := make([]string, 0, len(goSyncFiles))
 	for f := range goSyncFiles {
@@ -278,6 +310,12 @@ func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 	isGoMod := func(f string) bool { return strings.HasSuffix(f, "go.mod") }
 	goMods := slices.DeleteFunc(slices.Clone(files), func(f string) bool { return !isGoMod(f) })
 	sources := slices.DeleteFunc(slices.Clone(files), isGoMod)
+	var externalChanges atomic.Int64
+	t.Cleanup(func() {
+		if n := externalChanges.Load(); !t.Failed() && n < goSyncSeeds {
+			t.Errorf("the edits changed external references only %d times", n)
+		}
+	})
 	for seed := range uint64(goSyncSeeds) {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
 			t.Parallel()
@@ -292,6 +330,7 @@ func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 			defer func() { _ = idx.Close() }()
 
 			var history []string
+			external := map[string]bool{}
 			var changed []string // since the last completed update
 			for range 12 {
 				for range 1 + rnd.IntN(2) {
@@ -343,12 +382,61 @@ func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 				tree.write(t, freshDir)
 				fresh := mustInit(t, freshDir)
 				want, got := allGoEdges(t, fresh), allGoEdges(t, idx)
+				wantRefs := allExternalRefs(t, fresh)
+				want, got = append(want, wantRefs...), append(got, allExternalRefs(t, idx)...)
+				external[strings.Join(wantRefs, "\n")] = true
 				_ = fresh.Close()
 				if !slices.Equal(got, want) {
 					t.Fatalf("after %v:\n%s", history, diffLines(got, want))
 				}
 			}
+			externalChanges.Add(int64(len(external) - 1))
 		})
+	}
+}
+
+// The module that holds a file decides which of its references are external, so
+// a go.mod changes the records of files that no edit touched. An index of one
+// module has no other reason to requeue them.
+// Both ways to update an index must notice what an edit changes elsewhere.
+func TestUpdateRefreshesExternalReferencesOfUntouchedFiles(t *testing.T) {
+	files := goSyncTree{
+		"go.mod":    "module example.com/one\n\ngo 1.26\n",
+		"use/u.go":  "package use\n\nimport (\n\t\"example.com/one/lib\"\n\t\"example.net/ext\"\n)\n\nfunc Use(p ext.Pool) { lib.Do(); p.Take() }\n",
+		"lib/li.go": "package lib\n\nfunc Do() {}\n",
+	}
+	for name, edit := range map[string]struct{ file, content string }{
+		"module renamed":     {"go.mod", "module example.com/two\n\ngo 1.26\n"},
+		"nested module":      {"use/go.mod", "module example.com/one/use\n\ngo 1.26\n"},
+		"go.mod removed":     {"go.mod", ""},
+		"import file edited": {"lib/li.go", "package lib\n\nfunc Do() {}\n\nfunc More() {}\n"},
+	} {
+		for verb, update := range map[string]func(*testing.T, *Indexer){
+			"sync": func(t *testing.T, idx *Indexer) { mustSync(t, idx) },
+			"index": func(t *testing.T, idx *Indexer) {
+				if res := idx.IndexAll(Options{}); !res.Success {
+					t.Fatalf("IndexAll = %+v", res)
+				}
+			},
+		} {
+			t.Run(name+"/"+verb, func(t *testing.T) {
+				dir, freshDir := t.TempDir(), t.TempDir()
+				files.write(t, dir)
+				idx := mustInit(t, dir)
+				defer func() { _ = idx.Close() }()
+				writeGoSyncFile(t, dir, edit.file, edit.content)
+				update(t, idx)
+
+				files.write(t, freshDir)
+				writeGoSyncFile(t, freshDir, edit.file, edit.content)
+				fresh := mustInit(t, freshDir)
+				defer func() { _ = fresh.Close() }()
+				got, want := allExternalRefs(t, idx), allExternalRefs(t, fresh)
+				if len(want) == 0 || !slices.Equal(got, want) {
+					t.Errorf("records differ from those of a fresh index (%d):\n%s", len(want), diffLines(got, want))
+				}
+			})
+		}
 	}
 }
 
@@ -391,7 +479,8 @@ func interruptUpdate(t *testing.T, dir string, idx *Indexer, name string, change
 }
 
 // An interruption at any step of an update may cost the next one time, but no
-// links. The next one has an edit of its own, elsewhere.
+// links and no records of external references, and it leaves none behind. The
+// next one has an edit of its own, elsewhere.
 func TestUpdateAfterInterruption(t *testing.T) {
 	for _, name := range []string{"Sync", "SyncFiles", "IndexAll"} {
 		t.Run(name, func(t *testing.T) {
@@ -402,10 +491,12 @@ func TestUpdateAfterInterruption(t *testing.T) {
 				for f, versions := range goSyncFiles {
 					tree.set(t, dir, f, versions[0])
 				}
+				tree.set(t, dir, "a/a.go", goSyncFiles["a/a.go"][2])
 				idx := mustInit(t, dir)
+				tree.set(t, dir, "a/a.go", goSyncFiles["a/a.go"][0])
 				tree.set(t, dir, "c/c.go", goSyncFiles["c/c.go"][3])
 				tree.set(t, dir, "b/export_test.go", goSyncFiles["b/export_test.go"][1])
-				changed := []string{"c/c.go", "b/export_test.go"}
+				changed := []string{"a/a.go", "c/c.go", "b/export_test.go"}
 				idx = interruptUpdate(t, dir, idx, name, changed, at)
 
 				tree.set(t, dir, "a/other.go", goSyncFiles["a/other.go"][1])
@@ -417,6 +508,14 @@ func TestUpdateAfterInterruption(t *testing.T) {
 				fresh := mustInit(t, freshDir)
 				if want, got := allGoEdges(t, fresh), allGoEdges(t, idx); !slices.Equal(got, want) {
 					t.Errorf("interrupted at %d:\n%s", at, diffLines(got, want))
+				}
+				if want, got := allExternalRefs(t, fresh), allExternalRefs(t, idx); len(want) == 0 || !slices.Equal(got, want) {
+					t.Errorf("interrupted at %d, external references (%d):\n%s", at, len(want), diffLines(got, want))
+				}
+				for _, st := range idx.Stores() { // the edit removed the only use
+					if refs, err := st.ExternalRefsByName([]string{"Take"}); err != nil || len(refs) != 0 {
+						t.Errorf("interrupted at %d: records left behind: %+v, %v", at, refs, err)
+					}
 				}
 				_, _ = fresh.Close(), idx.Close()
 			}
@@ -458,12 +557,12 @@ func diffLines(got, want []string) string {
 	var b strings.Builder
 	for _, l := range got {
 		if !slices.Contains(want, l) {
-			b.WriteString("  only after sync:  " + l + "\n")
+			b.WriteString("  only after update:  " + l + "\n")
 		}
 	}
 	for _, l := range want {
 		if !slices.Contains(got, l) {
-			b.WriteString("  only when fresh:  " + l + "\n")
+			b.WriteString("  only when fresh:    " + l + "\n")
 		}
 	}
 	return b.String()

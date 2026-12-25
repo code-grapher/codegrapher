@@ -242,9 +242,16 @@ func extractBaseTerms(word string) []string {
 	return out
 }
 
-// IsTestFile checks whether a file path looks like a test file.
+// IsTestFile checks whether a file path looks like a test file, or lies in
+// another non-production directory such as examples/ or benchmarks/.
 // Mirrors isTestFile from src/search/query-utils.ts.
 func IsTestFile(filePath string) bool {
+	return IsTestCode(filePath) || matchesNonProductionDir(strings.ToLower(filePath))
+}
+
+// IsTestCode is IsTestFile without the example, sample and benchmark
+// directories: it holds only for code that exists to test other code.
+func IsTestCode(filePath string) bool {
 	lower := strings.ToLower(filePath)
 	fileName := filepath.Base(filePath)
 	lowerName := strings.ToLower(fileName)
@@ -265,10 +272,7 @@ func IsTestFile(filePath string) bool {
 		strings.HasPrefix(lower, "spec/") || strings.HasPrefix(lower, "specs/") {
 		return true
 	}
-	if reCapTestDir.MatchString(filePath) {
-		return true
-	}
-	return matchesNonProductionDir(lower)
+	return reCapTestDir.MatchString(filePath)
 }
 
 var (

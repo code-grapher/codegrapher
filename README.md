@@ -53,9 +53,9 @@ codegrapher node <symbol>    Symbol metadata/source/relations    (--source[=foot
 codegrapher path <from> <to> One bounded static call path        (--max-hops, --max-nodes, --max-edges, --source[=footer|inline], --json)
 codegrapher stacktrace [file] Map runtime frames to symbols       (--max-bytes, --max-frames, --revision, --source[=footer|inline], --json)
 codegrapher files            Indexed file tree                   (--json)
-codegrapher callers <symbol> What calls this symbol              (--json)
-codegrapher callees <symbol> What this symbol calls              (--json)
-codegrapher impact <symbol>  Blast-radius analysis               (--json)
+codegrapher callers <symbol> What calls this symbol              (-l limit, --across-repos, --json)
+codegrapher callees <symbol> What this symbol calls              (-l limit, --json)
+codegrapher impact <symbol>  Blast-radius analysis               (-l limit, --all, --json)
 codegrapher context <symbol...> Bounded test-writing bundle: source, types touched,
                               direct callees, existing tests, test helpers
                               (--coverage, --uncovered, --for test, --budget, --file, --line, --json)
@@ -128,7 +128,8 @@ work; dependencies outside the index are never fetched or read.
   They link to the replacement if it is indexed, and to nothing if it is not.
   `replace` directives in a `go.work` file are ignored.
 - A module whose go.mod has no `go` directive is stored separately and is not
-  linked with the others. Neither are separate indexes.
+  linked with the others. Separate indexes are linked only
+  on request; see [`--across-repos`](#answers-across-cloned-repositories).
 - A method call links across modules only when the receiver's type can be
   followed through the indexed source.
 
@@ -176,6 +177,61 @@ After refreshing, each command takes the index's short cross-process read lock
 while it resolves relationships and verifies source. If indexing is active it
 returns a busy/retry error rather than combining an old graph with new code.
 
+### Short answers
+
+`callers`, `callees` and `impact` show 20 results by default, production code
+before tests, and always state the total and how many are tests. `--limit N`
+changes the number and `--limit 0` shows all. `impact` prints a summary, the most
+affected packages and the direct callers; `--all` lists every affected symbol.
+
+```
+Impact of changing "OpenDB": 663 affected symbols (itself included), 364 of them in tests, up to 2 calls away
+Affected packages: 71; 10 with the most symbols shown
+  47 core/spaces/facade
+  …
+Direct callers: 152, 47 of them in tests; first 20 shown, --limit 0 shows all
+contacts/dal/
+  contact_entry.go:38 function GetContactSpace
+  get_contacts.go:33 function GetContactsByIDs
+  …
+```
+
+JSON adds `total`, `tests` and `truncated`, and `direct` for `impact`.
+`impact --json` stays complete unless `--limit` is given.
+
+### Answers across cloned repositories
+
+`callers`, `callees`, `impact` and `path` accept `--across-repos` for Go. Each
+clone keeps its own index; CodeGrapher links them by the module paths in
+`go.mod` when you ask, and only reads the others.
+
+```
+$ codegrapher callers Greet --across-repos
+Callers of "Greet": 105; first 20 shown, --limit 0 shows all
+Repositories:
+  15 this repository, indexed at 1a2b3c4d5
+  90 app (/src/app), indexed at 9f8e7d6c5; it requires example.com/core v1.2.0, not the indexed one (1a2b3c4d5)
+Skipped /src/old: its index has another format version; fix: codegrapher sync /src/old
+Not asked: /src/app-copy; /src/app is used for example.com/app
+```
+
+It looks in the folders listed in `CODEGRAPHER_REPOS` (separated like `PATH`;
+repositories or folders of them), then beside this repository and, in a linked
+worktree, beside its canonical clone, then in a `<host>/<owner>/<repo>` layout.
+Clones are found up to two folders below those places. A link to a clone directly
+in such a place is followed; other links, and an index behind a link, are not.
+The nearest clone of a module wins, and `replace` directives are followed.
+Every clone that may hold more of the answer is named: one that was skipped, not
+asked, or asked through an index older than its files. Of the clones not asked,
+five are named, with three modules each, and the total; `--limit 0` names all.
+
+Package-qualified names are followed, and methods when the calling file states
+the receiver type. Other method calls are not guessed. The answer says "at least
+N method calls" for them, because a type declared in another file cannot be
+traced. JSON adds `repo` to results, and `repositories`, `skipped`, `notAsked`,
+`notAskedTotal` and `unlinkedCallsAtLeast`. An incomplete index of another
+repository is `skipped`; one of this repository gives an `indexWarning` (below).
+
 ### Read-only reads, `--refresh`, and index upgrades
 
 Read commands (`status`, `query`, `node`, `callers`, `callees`, `impact`, `path`,
@@ -215,6 +271,9 @@ corrupt-index errors say. A database that holds coverage is written with fsync.
   (exit code 3), and warns when `.codegraph/` is not Git-ignored or is tracked.
   `init` and `sync` repair the ignore entries (`.codegraph/.gitignore`,
   `.git/info/exclude`; a tracked `.gitignore` is never edited).
+- With Git's `core.trustctime=false` or similar settings, `sync` can miss an edit
+  that keeps the file's size and restores its modification time (as `cp -p`
+  does); `codegrapher index` finds it.
 
 ### Git worktrees: seeded from the canonical clone
 

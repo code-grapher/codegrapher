@@ -5,16 +5,20 @@
   "edgeCount": 1,
   "affected": [
     {
-      "name": "area",
-      "kind": "method",
-      "filePath": "com/example/shapes/Circle.java",
-      "startLine": 14
-    },
-    {
       "name": "run",
       "kind": "method",
       "filePath": "com/example/app/App.java",
       "startLine": 7
+    },
+    {
+      "name": "area",
+      "kind": "method",
+      "filePath": "com/example/shapes/Circle.java",
+      "startLine": 14
     }
-  ]
+  ],
+  "total": 2,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

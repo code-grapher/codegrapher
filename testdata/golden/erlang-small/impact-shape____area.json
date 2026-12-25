@@ -5,16 +5,20 @@
   "edgeCount": 1,
   "affected": [
     {
-      "name": "area",
-      "kind": "function",
-      "filePath": "shape.erl",
-      "startLine": 7
-    },
-    {
       "name": "run",
       "kind": "function",
       "filePath": "app.erl",
       "startLine": 6
+    },
+    {
+      "name": "area",
+      "kind": "function",
+      "filePath": "shape.erl",
+      "startLine": 7
     }
-  ]
+  ],
+  "total": 2,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

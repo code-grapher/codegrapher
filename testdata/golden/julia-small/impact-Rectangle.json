@@ -11,22 +11,22 @@
       "startLine": 1
     },
     {
+      "name": "describe",
+      "kind": "function",
+      "filePath": "geometry.jl",
+      "startLine": 8
+    },
+    {
       "name": "Rectangle",
       "kind": "struct",
       "filePath": "shapes.jl",
       "startLine": 9
     },
     {
-      "name": "area",
-      "kind": "function",
+      "name": "w",
+      "kind": "field",
       "filePath": "shapes.jl",
-      "startLine": 14
-    },
-    {
-      "name": "describe",
-      "kind": "function",
-      "filePath": "geometry.jl",
-      "startLine": 8
+      "startLine": 10
     },
     {
       "name": "h",
@@ -35,10 +35,14 @@
       "startLine": 11
     },
     {
-      "name": "w",
-      "kind": "field",
+      "name": "area",
+      "kind": "function",
       "filePath": "shapes.jl",
-      "startLine": 10
+      "startLine": 14
     }
-  ]
+  ],
+  "total": 6,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

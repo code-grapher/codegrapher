@@ -5,23 +5,28 @@ import (
 	"os"
 
 	"github.com/specscore/codegrapher/indexer"
+	"github.com/specscore/codegrapher/query"
 	"github.com/spf13/cobra"
 )
 
 func newImpactCmd() *cobra.Command {
 	var jsonOut bool
 	var format string
-	var depth int
+	var depth, limit int
+	var all bool
 	var pathFlag string
 	var scope string
 
-	var refresh bool
+	var refresh, acrossRepos bool
 
 	cmd := &cobra.Command{
 		Use:   "impact <symbol>",
 		Short: "Analyze what code is affected by changing a symbol",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkLimit(limit); err != nil {
+				return err
+			}
 			symbol := args[0]
 			var projectPath string
 			if pathFlag != "" {
@@ -42,41 +47,43 @@ func newImpactCmd() *cobra.Command {
 			}
 			defer func() { _ = idx.Close() }()
 
-			q := NewStoreQuerier(idx.StoresFiltered(splitCSV(scope))...)
+			stores := idx.StoresFiltered(splitCSV(scope))
+			q := NewStoreQuerier(stores...)
 			result, err := q.Impact(symbol, depth)
 			if err != nil {
 				printError(fmt.Sprintf("impact failed: %s", err))
 				os.Exit(1)
 			}
 
+			if acrossRepos {
+				clones := clonesToName(limit)
+				if all {
+					clones = 0
+				}
+				if err := impactAcross(idx.Indexer, stores, result, depth, clones); err != nil {
+					return err
+				}
+			}
+
 			if wantsJSON(format, jsonOut) {
+				// Programs read the JSON, so only an explicit limit cuts it.
+				if cmd.Flags().Changed("limit") && !all {
+					result.Affected, result.Totals = query.Bound(result.Affected, limit)
+				}
 				return idx.encodeIndent(result)
 			}
 
 			if result.NodeCount == 0 {
 				printInfo(fmt.Sprintf("No affected symbols found for %q", symbol))
+				if acrossRepos {
+					writeReport(cmd.OutOrStdout(), result.Report, result.Note)
+				}
 				return nil
 			}
 
-			fmt.Println(bold(fmt.Sprintf("\nImpact of changing %q — %d affected symbols:\n", symbol, result.NodeCount)))
-
-			// Group by file.
-			byFile := map[string][]SymbolRef{}
-			fileOrder := []string{}
-			seen := map[string]bool{}
-			for _, n := range result.Affected {
-				if !seen[n.FilePath] {
-					seen[n.FilePath] = true
-					fileOrder = append(fileOrder, n.FilePath)
-				}
-				byFile[n.FilePath] = append(byFile[n.FilePath], n)
-			}
-			for _, file := range fileOrder {
-				fmt.Println(cyan(file))
-				for _, n := range byFile[file] {
-					fmt.Printf("  %s%s:%d\n", dim(padRight(string(n.Kind))), n.Name, n.StartLine)
-				}
-				fmt.Println()
+			writeImpactAnswer(cmd.OutOrStdout(), result, limit, all)
+			if !acrossRepos {
+				hintAcross(cmd.OutOrStdout(), idx.Indexer, stores, result.targets)
 			}
 			return nil
 		},
@@ -84,8 +91,11 @@ func newImpactCmd() *cobra.Command {
 
 	addJSONOutputFlags(cmd, &format, &jsonOut)
 	cmd.Flags().IntVarP(&depth, "depth", "d", 2, "Traversal depth")
+	cmd.Flags().IntVarP(&limit, "limit", "l", defaultVerbLimit, "Maximum direct callers to show; 0 shows all. With JSON: maximum affected symbols (default all)")
+	cmd.Flags().BoolVar(&all, "all", false, "List every affected symbol, not only the direct callers")
 	cmd.Flags().StringVarP(&pathFlag, "path", "p", "", "Project path")
 	cmd.Flags().StringVar(&scope, "scope", "", "Comma-separated scope keys to query (default: all scopes)")
 	addRefreshFlag(cmd, &refresh)
+	addAcrossReposFlag(cmd, &acrossRepos)
 	return cmd
 }

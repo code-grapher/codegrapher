@@ -5,16 +5,20 @@
   "edgeCount": 1,
   "affected": [
     {
-      "name": "handleGreet",
-      "kind": "function",
-      "filePath": "cmd/app/main.go",
-      "startLine": 22
-    },
-    {
       "name": "main",
       "kind": "function",
       "filePath": "cmd/app/main.go",
       "startLine": 11
+    },
+    {
+      "name": "handleGreet",
+      "kind": "function",
+      "filePath": "cmd/app/main.go",
+      "startLine": 22
     }
-  ]
+  ],
+  "total": 2,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

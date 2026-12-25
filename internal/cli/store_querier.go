@@ -21,7 +21,7 @@ import (
 // Tests use mockQuerier instead.
 type StoreQuerier struct {
 	stores []*store.Store
-	// verbLimit caps Callers and Callees; <= 0 returns every match.
+	// verbLimit caps the callers and callees returned; 0 returns all.
 	verbLimit int
 }
 
@@ -35,7 +35,7 @@ func NewStoreQuerier(stores ...*store.Store) GraphQuerier {
 }
 
 // NewStoreQuerierWithLimit is NewStoreQuerier with another cap on the number
-// of callers and callees read; limit <= 0 reads all of them.
+// of callers and callees returned; 0 returns all of them.
 func NewStoreQuerierWithLimit(limit int, stores ...*store.Store) GraphQuerier {
 	return &StoreQuerier{stores: stores, verbLimit: limit}
 }
@@ -143,63 +143,74 @@ func (q *StoreQuerier) storesForSymbol(symbol string) ([]*store.Store, error) {
 	return q.stores, nil
 }
 
+func matchesIn(s *store.Store, nodes []model.Node) []matchedNode {
+	out := make([]matchedNode, len(nodes))
+	for i, n := range nodes {
+		out[i] = matchedNode{node: n, store: s}
+	}
+	return out
+}
+
 func (q *StoreQuerier) Callers(symbol string) (*CallersResult, error) {
 	out := &CallersResult{Symbol: symbol, Callers: []SymbolRef{}}
-	seen := make(map[symbolRefKey]struct{})
+	seen := make(map[SymbolRef]struct{})
 	stores, err := q.storesForSymbol(symbol)
 	if err != nil {
 		return nil, err
 	}
 	for _, s := range stores {
-		r, err := query.CallersWithLimit(s, symbol, q.verbLimit)
+		r, err := query.CallersWithLimit(s, symbol, 0)
 		if err != nil {
 			return nil, err
 		}
 		if out.Symbol == "" {
 			out.Symbol = r.Symbol
 		}
-		for _, ref := range toSymbolRefs(r.Callers) {
-			k := refKey(ref)
-			if _, dup := seen[k]; dup {
+		out.targets = append(out.targets, matchesIn(s, r.Targets)...)
+		for _, ref := range r.Callers {
+			if _, dup := seen[ref]; dup {
 				continue
 			}
-			seen[k] = struct{}{}
+			seen[ref] = struct{}{}
 			out.Callers = append(out.Callers, ref)
 		}
 	}
+	out.Callers, out.Totals = query.Bound(out.Callers, q.verbLimit)
 	return out, nil
 }
 
 func (q *StoreQuerier) Callees(symbol string) (*CalleesResult, error) {
 	out := &CalleesResult{Symbol: symbol, Callees: []SymbolRef{}}
-	seen := make(map[symbolRefKey]struct{})
+	seen := make(map[SymbolRef]struct{})
 	stores, err := q.storesForSymbol(symbol)
 	if err != nil {
 		return nil, err
 	}
 	for _, s := range stores {
-		r, err := query.CalleesWithLimit(s, symbol, q.verbLimit)
+		r, err := query.CalleesWithLimit(s, symbol, 0)
 		if err != nil {
 			return nil, err
 		}
 		if out.Symbol == "" {
 			out.Symbol = r.Symbol
 		}
-		for _, ref := range toSymbolRefs(r.Callees) {
-			k := refKey(ref)
-			if _, dup := seen[k]; dup {
+		out.targets = append(out.targets, matchesIn(s, r.Targets)...)
+		for _, ref := range r.Callees {
+			if _, dup := seen[ref]; dup {
 				continue
 			}
-			seen[k] = struct{}{}
+			seen[ref] = struct{}{}
 			out.Callees = append(out.Callees, ref)
 		}
 	}
+	out.Callees, out.Totals = query.Bound(out.Callees, q.verbLimit)
 	return out, nil
 }
 
 func (q *StoreQuerier) Impact(symbol string, depth int) (*ImpactResult, error) {
 	out := &ImpactResult{Symbol: symbol, Affected: []SymbolRef{}}
-	seen := make(map[symbolRefKey]struct{})
+	seen := make(map[SymbolRef]struct{})
+	seenDirect := make(map[SymbolRef]bool)
 	stores, err := q.storesForSymbol(symbol)
 	if err != nil {
 		return nil, err
@@ -215,15 +226,23 @@ func (q *StoreQuerier) Impact(symbol string, depth int) (*ImpactResult, error) {
 		}
 		out.NodeCount += r.NodeCount
 		out.EdgeCount += r.EdgeCount
-		for _, ref := range toSymbolRefs(r.Affected) {
-			k := refKey(ref)
-			if _, dup := seen[k]; dup {
+		out.targets = append(out.targets, matchesIn(s, r.Targets)...)
+		for _, ref := range r.Affected {
+			if _, dup := seen[ref]; dup {
 				continue
 			}
-			seen[k] = struct{}{}
+			seen[ref] = struct{}{}
 			out.Affected = append(out.Affected, ref)
 		}
+		for _, ref := range r.DirectRefs {
+			if !seenDirect[ref] {
+				seenDirect[ref] = true
+				out.direct = append(out.direct, ref)
+			}
+		}
 	}
+	out.Affected, out.Totals = query.Bound(out.Affected, 0)
+	out.Direct = len(out.direct)
 	return out, nil
 }
 
@@ -305,30 +324,4 @@ func (q *StoreQuerier) Files() ([]FileInfo, error) {
 		}
 	}
 	return out, nil
-}
-
-// symbolRefKey identifies a SymbolRef for de-duplication across scopes.
-type symbolRefKey struct {
-	Name      string
-	Kind      model.NodeKind
-	FilePath  string
-	StartLine int
-}
-
-func refKey(r SymbolRef) symbolRefKey {
-	return symbolRefKey(r)
-}
-
-// toSymbolRefs converts a slice of query.SymbolRef to cli.SymbolRef.
-func toSymbolRefs(refs []query.SymbolRef) []SymbolRef {
-	out := make([]SymbolRef, len(refs))
-	for i, r := range refs {
-		out[i] = SymbolRef{
-			Name:      r.Name,
-			Kind:      r.Kind,
-			FilePath:  r.FilePath,
-			StartLine: r.StartLine,
-		}
-	}
-	return out
 }

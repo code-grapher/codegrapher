@@ -5,10 +5,10 @@
   "edgeCount": 2,
   "affected": [
     {
-      "name": "Area",
-      "kind": "method",
-      "filePath": "shapes.fs",
-      "startLine": 7
+      "name": "c",
+      "kind": "variable",
+      "filePath": "app.fs",
+      "startLine": 6
     },
     {
       "name": "area",
@@ -17,10 +17,14 @@
       "startLine": 3
     },
     {
-      "name": "c",
-      "kind": "variable",
-      "filePath": "app.fs",
-      "startLine": 6
+      "name": "Area",
+      "kind": "method",
+      "filePath": "shapes.fs",
+      "startLine": 7
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

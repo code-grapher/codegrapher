@@ -2,16 +2,19 @@
   "symbol": "describe",
   "callees": [
     {
-      "name": "speak",
-      "kind": "method",
-      "filePath": "models.rb",
-      "startLine": 35
-    },
-    {
       "name": "breed",
       "kind": "property",
       "filePath": "models.rb",
       "startLine": 27
+    },
+    {
+      "name": "speak",
+      "kind": "method",
+      "filePath": "models.rb",
+      "startLine": 35
     }
-  ]
+  ],
+  "total": 2,
+  "tests": 0,
+  "truncated": false
 }

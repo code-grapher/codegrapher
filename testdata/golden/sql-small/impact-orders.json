@@ -5,10 +5,10 @@
   "edgeCount": 4,
   "affected": [
     {
-      "name": "id",
-      "kind": "field",
-      "filePath": "schema.sql",
-      "startLine": 7
+      "name": "queries.sql",
+      "kind": "file",
+      "filePath": "queries.sql",
+      "startLine": 1
     },
     {
       "name": "orders",
@@ -17,10 +17,10 @@
       "startLine": 6
     },
     {
-      "name": "queries.sql",
-      "kind": "file",
-      "filePath": "queries.sql",
-      "startLine": 1
+      "name": "id",
+      "kind": "field",
+      "filePath": "schema.sql",
+      "startLine": 7
     },
     {
       "name": "user_id",
@@ -34,5 +34,9 @@
       "filePath": "schema.sql",
       "startLine": 11
     }
-  ]
+  ],
+  "total": 5,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

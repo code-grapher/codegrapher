@@ -221,3 +221,29 @@ CREATE TABLE IF NOT EXISTS trace_edges (
 CREATE INDEX IF NOT EXISTS idx_trace_nodes_reference ON trace_nodes(reference);
 CREATE INDEX IF NOT EXISTS idx_trace_edges_target ON trace_edges(target_id, relation, accepted);
 CREATE INDEX IF NOT EXISTS idx_trace_edges_source ON trace_edges(source_id, relation);
+
+-- =============================================================================
+-- External references (schema v10): uses of declarations held by other modules,
+-- by package path. They let the repository that declares a symbol find its users
+-- in this index. receiver '?' marks a call whose receiver type is not stated.
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS external_symbols (
+    id           INTEGER PRIMARY KEY,
+    name         TEXT NOT NULL,
+    receiver     TEXT NOT NULL,
+    package      TEXT NOT NULL,
+    package_name TEXT NOT NULL,
+    UNIQUE (name, receiver, package, package_name)
+);
+
+-- One row per user and kind of use; line is the first one.
+CREATE TABLE IF NOT EXISTS external_refs (
+    symbol_id    INTEGER NOT NULL,
+    from_node_id TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    line         INTEGER NOT NULL,
+    PRIMARY KEY (from_node_id, symbol_id, kind),
+    FOREIGN KEY (from_node_id) REFERENCES nodes(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_external_refs_symbol ON external_refs(symbol_id);

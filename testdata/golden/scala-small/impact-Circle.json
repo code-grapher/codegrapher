@@ -17,10 +17,28 @@
       "startLine": 3
     },
     {
+      "name": "run",
+      "kind": "method",
+      "filePath": "com/example/app/App.scala",
+      "startLine": 11
+    },
+    {
       "name": "Circle",
       "kind": "class",
       "filePath": "com/example/shapes/Circle.scala",
       "startLine": 3
+    },
+    {
+      "name": "radius",
+      "kind": "field",
+      "filePath": "com/example/shapes/Circle.scala",
+      "startLine": 3
+    },
+    {
+      "name": "area",
+      "kind": "method",
+      "filePath": "com/example/shapes/Circle.scala",
+      "startLine": 4
     },
     {
       "name": "Circle",
@@ -39,24 +57,10 @@
       "kind": "method",
       "filePath": "com/example/shapes/Circle.scala",
       "startLine": 10
-    },
-    {
-      "name": "area",
-      "kind": "method",
-      "filePath": "com/example/shapes/Circle.scala",
-      "startLine": 4
-    },
-    {
-      "name": "radius",
-      "kind": "field",
-      "filePath": "com/example/shapes/Circle.scala",
-      "startLine": 3
-    },
-    {
-      "name": "run",
-      "kind": "method",
-      "filePath": "com/example/app/App.scala",
-      "startLine": 11
     }
-  ]
+  ],
+  "total": 9,
+  "tests": 0,
+  "truncated": false,
+  "direct": 3
 }

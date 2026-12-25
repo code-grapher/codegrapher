@@ -5,6 +5,12 @@
   "edgeCount": 2,
   "affected": [
     {
+      "name": "warm",
+      "kind": "method",
+      "filePath": "src/cache.ts",
+      "startLine": 16
+    },
+    {
       "name": "main",
       "kind": "function",
       "filePath": "src/main.ts",
@@ -15,12 +21,10 @@
       "kind": "method",
       "filePath": "src/store.ts",
       "startLine": 21
-    },
-    {
-      "name": "warm",
-      "kind": "method",
-      "filePath": "src/cache.ts",
-      "startLine": 16
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

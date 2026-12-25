@@ -11,6 +11,12 @@
       "startLine": 5
     },
     {
+      "name": "area",
+      "kind": "method",
+      "filePath": "shapes.ex",
+      "startLine": 7
+    },
+    {
       "name": "Shape.Circle",
       "kind": "module",
       "filePath": "shapes.ex",
@@ -18,15 +24,13 @@
     },
     {
       "name": "area",
-      "kind": "method",
-      "filePath": "shapes.ex",
-      "startLine": 7
-    },
-    {
-      "name": "area",
       "kind": "function",
       "filePath": "shapes.ex",
       "startLine": 25
     }
-  ]
+  ],
+  "total": 4,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

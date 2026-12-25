@@ -603,6 +603,7 @@ func extractOne(rootDir, relPath string) extractJob {
 			Code:     "parse_error",
 		})
 	}
+	res.ExternalReferences = dropOwnModule(rootDir, relPath, res.ExternalReferences)
 	job.result = res
 	return job
 }

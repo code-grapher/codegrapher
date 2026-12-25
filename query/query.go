@@ -3,6 +3,7 @@ package query
 import (
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,18 +23,26 @@ type SymbolRef struct {
 	Kind      model.NodeKind `json:"kind"`
 	FilePath  string         `json:"filePath"`
 	StartLine int            `json:"startLine"`
+	// Repo names the other repository a result lies in, "" for this one.
+	Repo string `json:"repo,omitempty"`
 }
 
 // CallersResult is the JSON payload for `codegrapher callers <symbol>`.
 type CallersResult struct {
 	Symbol  string      `json:"symbol"`
 	Callers []SymbolRef `json:"callers"`
+	Totals
+	// Targets are the definitions the question was about.
+	Targets []model.Node `json:"-"`
 }
 
 // CalleesResult is the JSON payload for `codegrapher callees <symbol>`.
 type CalleesResult struct {
 	Symbol  string      `json:"symbol"`
 	Callees []SymbolRef `json:"callees"`
+	Totals
+	// Targets are the definitions the question was about.
+	Targets []model.Node `json:"-"`
 }
 
 // ImpactResult is the JSON payload for `codegrapher impact <symbol>`.
@@ -43,6 +52,14 @@ type ImpactResult struct {
 	NodeCount int         `json:"nodeCount"`
 	EdgeCount int         `json:"edgeCount"`
 	Affected  []SymbolRef `json:"affected"`
+	Totals
+	// Direct counts DirectRefs.
+	Direct int `json:"direct"`
+	// DirectRefs is the part of Affected that depends on the symbol itself, or
+	// on a member of it, rather than through another affected symbol.
+	DirectRefs []SymbolRef `json:"-"`
+	// Targets are the definitions the question was about.
+	Targets []model.Node `json:"-"`
 }
 
 // FileInfo is one entry in the `files` JSON array.
@@ -215,18 +232,20 @@ func SearchNodes(s *store.Store, rawQuery string, opts SearchOptions) ([]model.S
 // Symbol matching (CLI verb assembly)
 // -----------------------------------------------------------------------
 
-// verbMatches mirrors the CLI verbs' symbol resolution: a full searchNodes
-// pipeline call with limit 50 (src/bin/codegraph.ts callers/callees/impact).
-func verbMatches(s *store.Store, symbol string) ([]model.SearchResult, error) {
-	return SearchNodes(s, symbol, SearchOptions{Limit: 50})
-}
-
-// isExactVerbMatch mirrors the CLI's exact-match filter:
-// node.name === symbol || name.endsWith("."+symbol) || name.endsWith("::"+symbol).
-func isExactVerbMatch(name, symbol string) bool {
-	return name == symbol ||
-		strings.HasSuffix(name, "."+symbol) ||
-		strings.HasSuffix(name, "::"+symbol)
+// verbTargets returns the definitions that callers, callees and impact answer
+// for: every node named symbol, or `x.symbol` or `x::symbol`; without one, the
+// best search result. The original took them from one page of 50 search results,
+// which left definitions out without saying so.
+func verbTargets(s *store.Store, symbol string) ([]model.Node, error) {
+	exact, err := s.GetNodesByNameEnding(symbol)
+	if err != nil || len(exact) > 0 {
+		return exact, err
+	}
+	matches, err := SearchNodes(s, symbol, SearchOptions{Limit: 50})
+	if err != nil || len(matches) == 0 {
+		return nil, err
+	}
+	return []model.Node{matches[0].Node}, nil
 }
 
 // HasExactMatch reports whether s contains a symbol whose name exactly matches
@@ -236,16 +255,8 @@ func isExactVerbMatch(name, symbol string) bool {
 // substring hit from a scope where the symbol appears only as a substring
 // (e.g. "get" matching "Widget").
 func HasExactMatch(s *store.Store, symbol string) (bool, error) {
-	matches, err := verbMatches(s, symbol)
-	if err != nil {
-		return false, err
-	}
-	for _, m := range matches {
-		if isExactVerbMatch(m.Node.Name, symbol) {
-			return true, nil
-		}
-	}
-	return false, nil
+	exact, err := s.GetNodesByNameEnding(symbol)
+	return len(exact) > 0, err
 }
 
 // verbLimit is the default number of callers/callees returned.
@@ -261,16 +272,13 @@ func Callers(s *store.Store, symbol string) (*CallersResult, error) {
 	return CallersWithLimit(s, symbol, verbLimit)
 }
 
-// CallersWithLimit is Callers returning at most limit nodes; limit <= 0 returns all.
+// CallersWithLimit is Callers returning at most limit nodes; 0 returns all.
 func CallersWithLimit(s *store.Store, symbol string, limit int) (*CallersResult, error) {
-	matches, err := verbMatches(s, symbol)
+	targets, err := verbTargets(s, symbol)
 	if err != nil {
 		return nil, err
 	}
 	refs := []SymbolRef{}
-	if len(matches) == 0 {
-		return &CallersResult{Symbol: symbol, Callers: refs}, nil
-	}
 
 	seen := make(map[string]struct{})
 	collect := func(nodeID string) error {
@@ -288,24 +296,13 @@ func CallersWithLimit(s *store.Store, symbol string, limit int) (*CallersResult,
 		return nil
 	}
 
-	for _, m := range matches {
-		if !isExactVerbMatch(m.Node.Name, symbol) && len(matches) > 1 {
-			continue
-		}
-		if err := collect(m.Node.ID); err != nil {
+	for _, n := range targets {
+		if err := collect(n.ID); err != nil {
 			return nil, err
 		}
 	}
-	// Fallback: if the exact filter removed everything, use the top match.
-	if len(refs) == 0 {
-		if err := collect(matches[0].Node.ID); err != nil {
-			return nil, err
-		}
-	}
-	if limit > 0 && len(refs) > limit {
-		refs = refs[:limit]
-	}
-	return &CallersResult{Symbol: symbol, Callers: refs}, nil
+	refs, totals := Bound(refs, limit)
+	return &CallersResult{Symbol: symbol, Callers: refs, Totals: totals, Targets: targets}, nil
 }
 
 // Callees returns the set of nodes called by any definition matching symbol.
@@ -313,16 +310,13 @@ func Callees(s *store.Store, symbol string) (*CalleesResult, error) {
 	return CalleesWithLimit(s, symbol, verbLimit)
 }
 
-// CalleesWithLimit is Callees returning at most limit nodes; limit <= 0 returns all.
+// CalleesWithLimit is Callees returning at most limit nodes; 0 returns all.
 func CalleesWithLimit(s *store.Store, symbol string, limit int) (*CalleesResult, error) {
-	matches, err := verbMatches(s, symbol)
+	targets, err := verbTargets(s, symbol)
 	if err != nil {
 		return nil, err
 	}
 	refs := []SymbolRef{}
-	if len(matches) == 0 {
-		return &CalleesResult{Symbol: symbol, Callees: refs}, nil
-	}
 
 	seen := make(map[string]struct{})
 	collect := func(nodeID string) error {
@@ -340,104 +334,88 @@ func CalleesWithLimit(s *store.Store, symbol string, limit int) (*CalleesResult,
 		return nil
 	}
 
-	for _, m := range matches {
-		if !isExactVerbMatch(m.Node.Name, symbol) && len(matches) > 1 {
-			continue
-		}
-		if err := collect(m.Node.ID); err != nil {
+	for _, n := range targets {
+		if err := collect(n.ID); err != nil {
 			return nil, err
 		}
 	}
-	if len(refs) == 0 {
-		if err := collect(matches[0].Node.ID); err != nil {
-			return nil, err
-		}
-	}
-	if limit > 0 && len(refs) > limit {
-		refs = refs[:limit]
-	}
-	return &CalleesResult{Symbol: symbol, Callees: refs}, nil
+	refs, totals := Bound(refs, limit)
+	return &CalleesResult{Symbol: symbol, Callees: refs, Totals: totals, Targets: targets}, nil
 }
 
 // -----------------------------------------------------------------------
 // Impact
 // -----------------------------------------------------------------------
 
+// ImpactDepth is the depth Impact uses when asked for depth.
+func ImpactDepth(depth int) int {
+	if depth == 0 {
+		return 2
+	}
+	return min(max(depth, 1), 10)
+}
+
 // Impact returns the blast-radius subgraph for any definition matching symbol.
 // Mirrors the impact verb assembly in src/bin/codegraph.ts.
 func Impact(s *store.Store, symbol string, depth int) (*ImpactResult, error) {
-	if depth == 0 {
-		depth = 2
-	}
-	if depth < 1 {
-		depth = 1
-	}
-	if depth > 10 {
-		depth = 10
-	}
-	matches, err := verbMatches(s, symbol)
+	depth = ImpactDepth(depth)
+	targets, err := verbTargets(s, symbol)
 	if err != nil {
 		return nil, err
 	}
-	if len(matches) == 0 {
-		return &ImpactResult{Symbol: symbol, Depth: depth, Affected: []SymbolRef{}}, nil
-	}
 
-	// Merge impact subgraphs across all exact-matching symbols.
+	// Merge impact subgraphs across all the definitions.
 	mergedNodes := make(map[string]model.Node)
+	direct := make(map[string]model.Node)
 	seenEdges := make(map[string]struct{})
-	edgeCount := 0
-
-	for _, m := range matches {
-		if !isExactVerbMatch(m.Node.Name, symbol) && len(matches) > 1 {
-			continue
-		}
-		nodes, edges, err := getImpactRadius(s, m.Node.ID, depth)
-		if err != nil {
-			return nil, err
-		}
-		maps.Copy(mergedNodes, nodes)
-		for _, e := range edges {
-			key := e.Source + "->" + e.Target + ":" + string(e.Kind)
-			if _, ok := seenEdges[key]; !ok {
-				seenEdges[key] = struct{}{}
-				edgeCount++
+	merge := func(start model.Node) error {
+		r := NewImpactRadius(s, start)
+		frontier := []string{start.ID}
+		for i := 0; i < depth && len(frontier) > 0; i++ {
+			var err error
+			if _, frontier, err = r.Step(frontier); err != nil {
+				return err
+			}
+			if i == 0 {
+				for _, id := range frontier {
+					direct[id] = r.Nodes[id]
+				}
 			}
 		}
+		maps.Copy(mergedNodes, r.Nodes)
+		for _, e := range r.Edges {
+			seenEdges[e.Source+"->"+e.Target+":"+string(e.Kind)] = struct{}{}
+		}
+		return nil
 	}
 
-	// Fallback to top match if the exact filter removed everything.
-	if len(mergedNodes) == 0 {
-		nodes, edges, err := getImpactRadius(s, matches[0].Node.ID, depth)
-		if err != nil {
+	for _, n := range targets {
+		if err := merge(n); err != nil {
 			return nil, err
 		}
-		maps.Copy(mergedNodes, nodes)
-		edgeCount = len(edges)
 	}
 
-	affected := make([]SymbolRef, 0, len(mergedNodes))
-	for _, n := range mergedNodes {
-		affected = append(affected, nodeToRef(n))
-	}
-	// Deterministic output order (paritytest sorts affected, so any total order works).
-	sort.Slice(affected, func(i, j int) bool {
-		if affected[i].Name != affected[j].Name {
-			return affected[i].Name < affected[j].Name
-		}
-		if affected[i].FilePath != affected[j].FilePath {
-			return affected[i].FilePath < affected[j].FilePath
-		}
-		return affected[i].StartLine < affected[j].StartLine
-	})
-
+	affected, totals := Bound(refsOf(mergedNodes), 0)
+	directRefs, _ := Bound(refsOf(direct), 0)
 	return &ImpactResult{
-		Symbol:    symbol,
-		Depth:     depth,
-		NodeCount: len(mergedNodes),
-		EdgeCount: edgeCount,
-		Affected:  affected,
+		Symbol:     symbol,
+		Depth:      depth,
+		NodeCount:  len(mergedNodes),
+		EdgeCount:  len(seenEdges),
+		Affected:   affected,
+		Totals:     totals,
+		Direct:     len(directRefs),
+		DirectRefs: directRefs,
+		Targets:    targets,
 	}, nil
+}
+
+func refsOf(nodes map[string]model.Node) []SymbolRef {
+	refs := make([]SymbolRef, 0, len(nodes))
+	for _, n := range nodes {
+		refs = append(refs, nodeToRef(n))
+	}
+	return refs
 }
 
 // -----------------------------------------------------------------------
@@ -660,129 +638,90 @@ func getCalleesRecursive(
 	return nil
 }
 
-// getImpactRadius returns all nodes and edges in the impact subgraph of nodeID.
-// Faithful port of getImpactRadius from src/graph/traversal.ts.
-func getImpactRadius(s *store.Store, nodeID string, maxDepth int) (map[string]model.Node, []model.Edge, error) {
-	nodes := make(map[string]model.Node)
-	var edges []model.Edge
-	visited := make(map[string]struct{})
-
-	startNode, err := s.GetNodeByID(nodeID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if startNode == nil {
-		return nodes, nil, nil
-	}
-	nodes[nodeID] = *startNode
-
-	if err := impactRecursive(s, nodeID, maxDepth, 0, nodes, &edges, visited); err != nil {
-		return nil, nil, err
-	}
-	return nodes, edges, nil
-}
-
-// impactRecursive is a faithful port of getImpactRecursive (traversal.ts):
+// ImpactRadius collects what depends on some symbols of one store, nearest
+// first:
 //   - container nodes expand their children at the SAME depth (one symbol);
 //   - incoming edges of ALL kinds EXCEPT `contains` are followed upward
 //     (a container contains its members but does not depend on them, #536);
 //   - no provenance filtering: heuristic edges are followed like any other.
-func impactRecursive(
-	s *store.Store,
-	nodeID string,
-	maxDepth, currentDepth int,
-	nodes map[string]model.Node,
-	edges *[]model.Edge,
-	visited map[string]struct{},
-) error {
-	if currentDepth >= maxDepth {
-		return nil
-	}
-	if _, ok := visited[nodeID]; ok {
-		return nil
-	}
-	visited[nodeID] = struct{}{}
+//
+// The original walks depth-first, which drops the dependents of a node it first
+// meets at the maximum depth and later again closer to the symbol.
+type ImpactRadius struct {
+	Nodes map[string]model.Node
+	Edges []model.Edge // one per node reached
+	store *store.Store
+}
 
-	// For container nodes, traverse into their children so that callers of
-	// contained methods appear in impact.
-	focalNode, err := s.GetNodeByID(nodeID)
-	if err != nil {
-		return err
+// NewImpactRadius returns a radius that holds the given nodes of s.
+func NewImpactRadius(s *store.Store, nodes ...model.Node) *ImpactRadius {
+	r := &ImpactRadius{Nodes: make(map[string]model.Node), store: s}
+	for _, n := range nodes {
+		r.Nodes[n.ID] = n
 	}
-	containerKinds := map[model.NodeKind]bool{
-		model.KindClass: true, model.KindInterface: true, model.KindStruct: true,
-		model.KindTrait: true, model.KindProtocol: true, model.KindModule: true,
-		model.KindEnum: true,
-	}
-	if focalNode != nil && containerKinds[focalNode.Kind] {
-		containsEdges, err := s.GetOutgoingEdges(nodeID, []model.EdgeKind{model.EdgeContains}, "")
+	return r
+}
+
+// impactContainers are the kinds whose members count as the symbol itself.
+var impactContainers = map[model.NodeKind]bool{
+	model.KindClass: true, model.KindInterface: true, model.KindStruct: true,
+	model.KindTrait: true, model.KindProtocol: true, model.KindModule: true,
+	model.KindEnum: true,
+}
+
+// Step takes the nodes reached last and adds what depends on them. It returns
+// those nodes with their members, and the nodes that are new.
+func (r *ImpactRadius) Step(frontier []string) (expanded, next []string, err error) {
+	// Members join the frontier while it is walked, so nested containers
+	// expand too.
+	for i := 0; i < len(frontier); i++ {
+		if !impactContainers[r.Nodes[frontier[i]].Kind] {
+			continue
+		}
+		contains, err := r.store.GetOutgoingEdges(frontier[i], []model.EdgeKind{model.EdgeContains}, "")
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		if len(containsEdges) > 0 {
-			childIDs := make([]string, 0, len(containsEdges))
-			for _, e := range containsEdges {
-				childIDs = append(childIDs, e.Target)
-			}
-			childMap, err := s.GetNodesByIDs(childIDs)
-			if err != nil {
-				return err
-			}
-			for _, e := range containsEdges {
-				child, ok := childMap[e.Target]
-				if !ok {
-					continue
-				}
-				if _, vis := visited[child.ID]; vis {
-					continue
-				}
-				nodes[child.ID] = child
-				*edges = append(*edges, e)
-				// Recurse into children at the same depth (same symbol).
-				if err := impactRecursive(s, child.ID, maxDepth, currentDepth, nodes, edges, visited); err != nil {
-					return err
-				}
-			}
+		members, err := r.add(contains, func(e model.Edge) string { return e.Target })
+		if err != nil {
+			return nil, nil, err
 		}
+		frontier = append(frontier, members...)
 	}
+	incoming, err := r.store.GetIncomingEdgesOf(frontier)
+	if err != nil {
+		return nil, nil, err
+	}
+	incoming = slices.DeleteFunc(incoming, func(e model.Edge) bool { return e.Kind == model.EdgeContains })
+	next, err = r.add(incoming, func(e model.Edge) string { return e.Source })
+	return frontier, next, err
+}
 
-	// All incoming edges (things that depend on this node), excluding `contains`.
-	allIncoming, err := s.GetIncomingEdges(nodeID, nil)
-	if err != nil {
-		return err
-	}
-	incoming := allIncoming[:0:0]
-	for _, e := range allIncoming {
-		if e.Kind != model.EdgeContains {
-			incoming = append(incoming, e)
+// add records the nodes that end selects from edges and that are new to r, and
+// returns their IDs in edge order.
+func (r *ImpactRadius) add(edges []model.Edge, end func(model.Edge) string) ([]string, error) {
+	ids := make([]string, 0, len(edges))
+	for _, e := range edges {
+		if _, known := r.Nodes[end(e)]; !known {
+			ids = append(ids, end(e))
 		}
 	}
-	if len(incoming) == 0 {
-		return nil
-	}
-	sourceIDs := make([]string, 0, len(incoming))
-	for _, e := range incoming {
-		sourceIDs = append(sourceIDs, e.Source)
-	}
-	sources, err := s.GetNodesByIDs(sourceIDs)
+	nodes, err := r.store.GetNodesByIDs(ids)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, e := range incoming {
-		n, ok := sources[e.Source]
-		if !ok {
+	added := ids[:0]
+	for _, e := range edges {
+		id := end(e)
+		n, ok := nodes[id]
+		if _, known := r.Nodes[id]; known || !ok {
 			continue
 		}
-		if _, already := nodes[n.ID]; already {
-			continue
-		}
-		nodes[n.ID] = n
-		*edges = append(*edges, e)
-		if err := impactRecursive(s, n.ID, maxDepth, currentDepth+1, nodes, edges, visited); err != nil {
-			return err
-		}
+		r.Nodes[id] = n
+		r.Edges = append(r.Edges, e)
+		added = append(added, id)
 	}
-	return nil
+	return added, nil
 }
 
 // -----------------------------------------------------------------------
