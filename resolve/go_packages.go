@@ -106,6 +106,9 @@ type goPackages struct {
 	byDir    map[string][]string // directory → indexed Go files, sorted
 	loaded   map[string]map[string]*goPackage
 	overlays map[string]map[string]*goPackage
+	// testView is the package with in-package test files that the file being
+	// resolved belongs to or tests; nil for a non-test file.
+	testView *goPackage
 	// ambiguous records each module path that an import hit while several
 	// indexed modules declared it.
 	ambiguous map[string][]*goModule
@@ -290,16 +293,30 @@ func (ps *goPackages) open(file string) *goFile {
 		f.pkg = base
 		return f
 	}
-	overlay, ok := ps.overlays[dir]
+	f.pkg = ps.testPackages(dir)[name]
+	return f
+}
+
+// testPackages returns the packages the test files of dir declare, by name.
+func (ps *goPackages) testPackages(dir string) map[string]*goPackage {
+	pkgs, ok := ps.overlays[dir]
 	if !ok {
-		overlay = ps.packagesIn(dir, true)
-		for name, p := range overlay {
+		pkgs = ps.packagesIn(dir, true)
+		for name, p := range pkgs {
 			p.base = ps.packages(dir)[name]
 		}
-		ps.overlays[dir] = overlay
+		ps.overlays[dir] = pkgs
 	}
-	f.pkg = overlay[name]
-	return f
+	return pkgs
+}
+
+// testViewOf returns the package with in-package tests that the test file f is
+// compiled with, or nil when there is none.
+func (ps *goPackages) testViewOf(f *goFile) *goPackage {
+	if !f.isTest() {
+		return nil
+	}
+	return ps.testPackages(goDirOf(f.path))[strings.TrimSuffix(f.syntax.Name.Name, "_test")]
 }
 
 // goImportState classifies what a package qualifier denotes.
@@ -358,7 +375,13 @@ func (ps *goPackages) imported(f *goFile, importPath string) *goPackage {
 	if !ok {
 		return nil
 	}
-	return ps.importable(dir)
+	p := ps.importable(dir)
+	// An external test imports the package under test together with the
+	// declarations its in-package test files add (export_test.go).
+	if v := ps.testView; v != nil && v.base == p && v.dir == goDirOf(f.path) && f.isTest() {
+		return v
+	}
+	return p
 }
 
 var goMajorSegment = regexp.MustCompile(`^v[0-9]+$`)

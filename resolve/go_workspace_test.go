@@ -594,6 +594,59 @@ import "example.com/lib/db"
 
 func Run() { db.Helper() }
 `, []string{"external calls lib/db/db.go:Open"}},
+		{"test files see test declarations of the package under test", `-- go.mod --
+module example.com/root
+
+go 1.26
+-- tools/go.mod --
+module example.com/root/tools
+
+go 1.26
+-- b/b.go --
+package b
+
+type T struct{ In }
+
+type In struct{}
+
+func (In) Name() {}
+-- b/export_test.go --
+package b
+
+func Hid() {}
+
+func (T) Name() {}
+-- b/in_test.go --
+package b
+
+func inside(t T) { t.Name() }
+-- b/b_test.go --
+package b_test
+
+import "example.com/root/b"
+
+func external(t b.T) {
+	b.Hid()
+	t.Name()
+}
+-- a/a.go --
+package a
+
+import "example.com/root/b"
+
+func use(t b.T) {
+	b.Hid()
+	t.Name()
+}
+`, []string{
+			"external calls b/export_test.go:Hid",
+			"external calls b/export_test.go:T::Name",
+			"external references b/b.go:T",
+			"inside calls b/export_test.go:T::Name",
+			"inside references b/b.go:T",
+			"use calls b/b.go:In::Name",
+			"use references b/b.go:T",
+		}},
 		{"unparseable go.mod still bounds its files", goModLib + `-- lib/tmpl/go.mod --
 module {{path}}
 -- lib/tmpl/t.go --

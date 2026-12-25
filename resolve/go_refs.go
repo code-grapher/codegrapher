@@ -46,6 +46,8 @@ func (ps *goPackages) fileTargets(file string) map[goRefKey]goTarget {
 	if f == nil {
 		return nil
 	}
+	ps.testView = ps.testViewOf(f)
+	defer func() { ps.testView = nil }()
 	w := &goFileRefs{ps: ps, file: f, targets: map[goRefKey]goTarget{}}
 	for _, decl := range f.syntax.Decls {
 		switch d := decl.(type) {

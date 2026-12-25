@@ -136,11 +136,17 @@ func (ps *goPackages) layer(t goType) goLayer {
 // embeds. Embedded interfaces are flattened into the interface's own layer.
 func (ps *goPackages) layerMembers(l goLayer, only string) (members []goMember, embedded []goType, status goStatus) {
 	if l.decl != nil {
-		for p := l.decl.file.pkg; p != nil; p = p.base {
+		p := l.decl.file.pkg
+		if v := ps.testView; v != nil && v.base == p {
+			p = v // test files may add methods
+		}
+		declared := map[string]bool{}
+		for ; p != nil; p = p.base {
 			for name, m := range p.methods[l.decl.name] {
-				if only != "" && name != only {
+				if only != "" && name != only || declared[name] {
 					continue
 				}
+				declared[name] = true
 				scope := l.scope
 				if _, params := goReceiver(m.fn); len(params) > 0 {
 					scope = receiverScope(l.decl.typ.TypeParams, params, l.scope)
