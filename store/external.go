@@ -62,6 +62,13 @@ func (s *Store) ExternalRefsFrom(nodeIDs []string) ([]model.ExternalReference, e
 	return s.externalRefs(`r.from_node_id`, nodeIDs)
 }
 
+// AllExternalRefs returns every use of an external declaration.
+func (s *Store) AllExternalRefs() ([]model.ExternalReference, error) {
+	return scanExternalRefs(s.db.Query(`SELECT ` + externalRefColumns + `
+		FROM external_refs r JOIN external_symbols s ON r.symbol_id = s.id
+		ORDER BY r.from_node_id, s.id, r.kind`))
+}
+
 func (s *Store) externalRefs(column string, values []string) ([]model.ExternalReference, error) {
 	if len(values) == 0 {
 		return nil, nil
@@ -70,10 +77,13 @@ func (s *Store) externalRefs(column string, values []string) ([]model.ExternalRe
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT `+externalRefColumns+`
+	return scanExternalRefs(s.db.Query(`SELECT `+externalRefColumns+`
 		FROM external_symbols s JOIN external_refs r ON r.symbol_id = s.id
 		WHERE `+column+` IN (SELECT value FROM json_each(?))
-		ORDER BY r.from_node_id, s.id, r.kind`, string(data))
+		ORDER BY r.from_node_id, s.id, r.kind`, string(data)))
+}
+
+func scanExternalRefs(rows *sql.Rows, err error) ([]model.ExternalReference, error) {
 	if err != nil {
 		return nil, err
 	}

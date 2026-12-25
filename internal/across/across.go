@@ -214,7 +214,7 @@ func (s *Set) Users(targets []Located) []Located {
 			continue
 		}
 		s.methods = s.methods || len(methods) > 0
-		out = append(out, s.usersIn(r, names, func(ref model.ExternalReference, l link) (Located, bool) {
+		out = append(out, s.usersIn(r, names, false, func(ref model.ExternalReference, l link) (Located, bool) {
 			for _, t := range bySymbol[symbol{ref.Package, ref.Receiver, ref.Name}] {
 				if t.Repo == l.used.repo && t.Repo.declares(t.Node, ref) {
 					return t, true
@@ -269,7 +269,8 @@ func (s *Set) mayUse(r *Repo, repos map[*Repo]bool) bool {
 
 // usersIn returns the nodes of r whose references by one of the names match
 // accepts. It gets the reference with the package path that its target goes by.
-func (s *Set) usersIn(r *Repo, names []string, match func(model.ExternalReference, link) (Located, bool)) []Located {
+// Uses that the graph of one index does not record count only with mentions.
+func (s *Set) usersIn(r *Repo, names []string, mentions bool, match func(model.ExternalReference, link) (Located, bool)) []Located {
 	var out []Located
 	for _, st := range r.stores {
 		refs, err := st.ExternalRefsByName(names)
@@ -288,7 +289,7 @@ func (s *Set) usersIn(r *Repo, names []string, match func(model.ExternalReferenc
 		}
 		for _, ref := range refs {
 			n, ok := nodes[ref.FromNodeID]
-			if !ok {
+			if !ok || !mentions && !inGraph(ref) {
 				continue
 			}
 			user := r.owner(dirOf(n.FilePath))
@@ -309,6 +310,11 @@ func (s *Set) usersIn(r *Repo, names []string, match func(model.ExternalReferenc
 		}
 	}
 	return out
+}
+
+// inGraph reports whether an index records such a use of its own declarations.
+func inGraph(ref model.ExternalReference) bool {
+	return ref.Kind != model.EdgeUses && ref.Kind != model.EdgeFields
 }
 
 // edgeKind is the kind the graph gives a reference to target: converting to a
@@ -348,7 +354,7 @@ func (s *Set) Used(r *Repo, st *store.Store, nodes []model.Node) []Located {
 	var out []Located
 	for _, ref := range refs {
 		user := r.owner(dirOf(files[ref.FromNodeID]))
-		if user == nil {
+		if user == nil || !inGraph(ref) {
 			continue
 		}
 		l, pkg, ok := s.importOf(ref.Package, user)

@@ -7,6 +7,7 @@ package extract
 // test oracle only.
 
 import (
+	"cmp"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -45,7 +46,34 @@ func (e *extractor) walkGoFallback(src []byte, fullFallback bool) {
 			e.fallbackGenDecl(d, src, fset, existingIDs)
 		}
 	}
-	e.externalRefs = goExternalRefs(f, fset, e.unresolvedRefs)
+	e.externalRefs = goExternalRefs(f, fset, e.unresolvedRefs, e.goDeclaringNode(fset, existingIDs))
+}
+
+// goDeclaringNode returns the ID of the node that a use in decl or, for a group,
+// in spec belongs to: the file's when the declaration has none.
+func (e *extractor) goDeclaringNode(fset *token.FileSet, nodes map[string]bool) func(ast.Decl, ast.Spec) string {
+	return func(decl ast.Decl, spec ast.Spec) string {
+		id := func(kind model.NodeKind, name *ast.Ident, pos token.Pos) string {
+			if id := model.GenerateNodeID(e.filePath, kind, name.Name, fset.Position(pos).Line); nodes[id] {
+				return id
+			}
+			return ""
+		}
+		found := ""
+		switch s := spec.(type) {
+		case nil:
+			if d, ok := decl.(*ast.FuncDecl); ok && d.Name != nil {
+				found = cmp.Or(id(model.KindFunction, d.Name, d.Pos()), id(model.KindMethod, d.Name, d.Pos()))
+			}
+		case *ast.TypeSpec:
+			found = cmp.Or(id(model.KindStruct, s.Name, s.Pos()), id(model.KindInterface, s.Name, s.Pos()), id(model.KindTypeAlias, s.Name, s.Pos()))
+		case *ast.ValueSpec:
+			for _, name := range s.Names {
+				found = cmp.Or(found, id(model.KindVariable, name, name.Pos()), id(model.KindConstant, name, name.Pos()))
+			}
+		}
+		return cmp.Or(found, e.nodes[0].ID)
+	}
 }
 
 // fallbackFunc extracts a single top-level function or method declaration.

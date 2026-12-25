@@ -275,6 +275,17 @@ type ExternalReference struct {
 // whose type the calling file does not state.
 const UnknownReceiver = "?"
 
+// Kinds of use that only an ExternalReference has: the graph itself does not
+// record them, so callers and callees leave them out.
+const (
+	// EdgeUses is any other use of a declaration than a call, a composite
+	// literal or a type in a function signature.
+	EdgeUses EdgeKind = "uses"
+	// EdgeFields stands for all uses of fields of the type Name by one node,
+	// UnknownReceiver when the file does not state the type.
+	EdgeFields EdgeKind = "fields"
+)
+
 // ExtractionResult is the outcome of parsing one source file.
 type ExtractionResult struct {
 	Nodes                []Node
