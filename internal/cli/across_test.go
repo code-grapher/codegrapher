@@ -598,6 +598,48 @@ var shared *core.Client
 	}
 }
 
+// Callees are only called incomplete when a method call could be missing.
+func TestAcrossReposCalleesWithoutMethodCalls(t *testing.T) {
+	dir := t.TempDir()
+	coreRepo(t, filepath.Join(dir, "core"))
+	app := repo(t, filepath.Join(dir, "app"), map[string]string{
+		"go.mod": requireCore("example.com/acme/app", "v1.0.0"),
+		"a.go": `package app
+
+import (
+	"strings"
+
+	c "example.com/acme/core"
+)
+
+func None() {}
+
+func Packages() { c.Greet(); None(); _ = strings.ToUpper("") }
+
+func Unexported(s service) { s.close() }
+
+func OtherFile(s service) { s.client.Send() }
+
+func Shadowed(c service) { c.Send() }
+
+func Global() { shared.Send() }
+
+func Counted() { c.New().Send() }
+`,
+		"b.go": "package app\n\nimport \"example.com/acme/core\"\n\ntype service struct{ client *core.Client }\n\nfunc (s service) close() {}\n\nfunc (s service) Send() {}\n\nvar shared *core.Client\n",
+	})
+	for name, may := range map[string]bool{
+		"None": false, "Packages": false, "Unexported": false, "OtherFile": true, "Shadowed": true, "Global": true, "Counted": true,
+	} {
+		if out := mustRun(t, "callees", name, "-p", app, "--across-repos"); strings.Contains(out, "Not listed") != may {
+			t.Errorf("%s: want a line on method calls: %t, got:\n%s", name, may, out)
+		}
+		if r := runAcross(t, "callees", name, "-p", app); (r.UnlinkedCalls != nil) != may {
+			t.Errorf("%s: unlinked calls = %v, want a number: %t", name, r.UnlinkedCalls, may)
+		}
+	}
+}
+
 func TestAcrossReposVersionTagOfASubdirectory(t *testing.T) {
 	for _, tt := range []struct{ dir, module, tag string }{
 		{"v2", "example.com/acme/multi/v2", "v2.1.0"},

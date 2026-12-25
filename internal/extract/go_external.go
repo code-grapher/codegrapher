@@ -2,6 +2,7 @@ package extract
 
 import (
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"path"
 	"regexp"
@@ -463,4 +464,37 @@ func goImportBaseName(importPath string) string {
 		name = name[:i]
 	}
 	return name
+}
+
+// GoMayCallMethods reports whether the given lines of a Go file could call an
+// exported method: they call an exported name of something that is not known to
+// be an imported package. It does for a file that cannot be parsed.
+func GoMayCallMethods(src []byte, startLine, endLine int) bool {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "", src, 0)
+	if err != nil {
+		return true
+	}
+	packages := map[string]bool{}
+	for _, spec := range f.Imports {
+		if spec.Name != nil {
+			packages[spec.Name.Name] = true
+		} else if p, err := strconv.Unquote(spec.Path.Value); err == nil {
+			packages[goImportBaseName(p)] = true
+		}
+	}
+	found := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		if n == nil || found || fset.Position(n.End()).Line < startLine || fset.Position(n.Pos()).Line > endLine {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && sel.Sel.IsExported() {
+				id, isIdent := sel.X.(*ast.Ident)
+				found = !isIdent || goDecl(id) != nil || !packages[id.Name]
+			}
+		}
+		return !found
+	})
+	return found
 }

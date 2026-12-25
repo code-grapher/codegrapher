@@ -9,6 +9,7 @@ import (
 
 	"github.com/specscore/codegrapher/gomod"
 	"github.com/specscore/codegrapher/indexer"
+	"github.com/specscore/codegrapher/internal/extract"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/query"
 	"github.com/specscore/codegrapher/store"
@@ -313,6 +314,16 @@ func edgeKind(kind model.EdgeKind, target model.Node) model.EdgeKind {
 	return kind
 }
 
+// mayCallMethods reports whether n could call methods of other repositories. It
+// does when its source cannot be read.
+func (r *Repo) mayCallMethods(n model.Node) bool {
+	if n.Language != model.LangGo || n.Kind != model.KindFunction && n.Kind != model.KindMethod {
+		return false
+	}
+	src := readRegularFile(r.Root, n.FilePath)
+	return src == nil || extract.GoMayCallMethods(src, n.StartLine, n.EndLine)
+}
+
 // Used returns the declarations of other repositories that the given nodes of r
 // call or reference.
 func (s *Set) Used(r *Repo, st *store.Store, nodes []model.Node) []Located {
@@ -320,7 +331,7 @@ func (s *Set) Used(r *Repo, st *store.Store, nodes []model.Node) []Located {
 	files := map[string]string{}
 	for i, n := range nodes {
 		ids[i], files[n.ID] = n.ID, n.FilePath
-		s.methods = s.methods || n.Language == model.LangGo && (n.Kind == model.KindFunction || n.Kind == model.KindMethod)
+		s.methods = s.methods || r.mayCallMethods(n)
 	}
 	refs, err := st.ExternalRefsFrom(ids)
 	if err != nil {
