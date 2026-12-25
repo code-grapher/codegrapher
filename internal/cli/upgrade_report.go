@@ -169,6 +169,9 @@ func writeUpgradeReport(w io.Writer, r *upgrade.Report, limit int) {
 			_, _ = fmt.Fprintf(w, "cd %s && ", across.ShellQuote(dir))
 		}
 		_, _ = fmt.Fprint(w, m.Prove)
+		if m.ProveNote != "" {
+			_, _ = fmt.Fprint(w, "\n"+m.ProveNote)
+		}
 	}
 	_, _ = fmt.Fprintln(w)
 }

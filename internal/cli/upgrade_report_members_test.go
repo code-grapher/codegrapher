@@ -427,6 +427,13 @@ func TestUpgradeReportReplacedVersion(t *testing.T) {
 			if m.Replaced != c.by || m.Prove != want {
 				t.Errorf("replaced by %q, prove %q; want %q, %q", m.Replaced, m.Prove, c.by, want)
 			}
+			note := ""
+			if c.by != "" {
+				note = "This builds and tests the replacement that " + c.by + " names, not the published v1.1.0"
+			}
+			if m.ProveNote != note {
+				t.Errorf("note on the proof = %q, want %q", m.ProveNote, note)
+			}
 		})
 	}
 
@@ -446,12 +453,74 @@ func TestUpgradeReportReplacedVersion(t *testing.T) {
 	}
 	writeFiles(t, app, map[string]string{"go.mod": goMod(always + "./fork\n"), "fork/go.mod": "module " + libModule + "\n", "fork/lib.go": without})
 	reindex(t, app)
-	contains(t, mustRun(t, "upgrade-report", target, "-p", app), "changes nothing until that directive is removed")
+	contains(t, mustRun(t, "upgrade-report", target, "-p", app), "changes nothing until that directive is removed",
+		"go get "+target+proof+"\nThis builds and tests the replacement that go.mod names, not the published v1.1.0\n")
+	// The replacement is the published version.
+	inCache(t, cache, libModule, "v1.1.0", map[string]string{"lib.go": without})
+	writeFiles(t, app, map[string]string{"go.mod": goMod(always + libModule + " v1.1.0\n")})
+	reindex(t, app)
+	if m := upgradeReport(t, app, target); m.Replaced != "go.mod" || m.ProveNote != "" {
+		t.Errorf("replaced by %q, note on the proof = %q", m.Replaced, m.ProveNote)
+	}
 
 	out, err = runCLI(t, "upgrade-report", libModule+"/v3@v3.0.0", "-p", app, "--json")
 	if err == nil || !strings.Contains(out, `"missing"`) || !strings.Contains(out, `"prove"`) {
 		t.Errorf("a missing version: %v\n%s", err, out)
 	}
+}
+
+// AC nested-replace: Go ignores a directive for a module that nothing requires.
+func TestUpgradeReportNestedReplace(t *testing.T) {
+	const nested = libModule + "/sub"
+	const split = "the package is not in this version; a module of its own may provide it now"
+	lib := map[string]string{"lib.go": "package lib\n"}
+	withSub := map[string]string{"lib.go": "package lib\n", "sub/sub.go": "package sub\n\ntype T struct{}\n\nfunc (T) M() {}\n\nfunc F() {}\n"}
+	cache := moduleCache(t)
+	inCache(t, cache, libModule, "v1.0.0", withSub)
+	inCache(t, cache, libModule, "v1.1.0", lib)
+	inCache(t, cache, libModule, "v1.2.0", map[string]string{"lib.go": "package lib\n", "sub/sub.go": "package sub\n\ntype T struct{}\n"})
+	inCache(t, cache, libModule, "v0.9.0", lib)
+	inCache(t, cache, nested, "v0.1.0", map[string]string{"sub.go": withSub["sub/sub.go"]})
+	const source = "package app\n\nimport \"" + nested + "\"\n\nfunc Run(t sub.T) { t.M(); sub.F() }\n"
+	report := func(t *testing.T, inUse, more, version string, files map[string]string) upgrade.Module {
+		t.Helper()
+		all := map[string]string{"app.go": source, "x/go.mod": "module " + nested + "\n", "x/sub.go": withSub["sub/sub.go"],
+			"go.mod": "module example.com/acme/app\n\ngo 1.24\n\nrequire " + libModule + " " + inUse + "\n\n" + more}
+		maps.Copy(all, files)
+		return upgradeReports(t, consumer(t, "", all), libModule+"@"+version)[0]
+	}
+	for what, directive := range map[string]string{
+		"a folder": nested + " => ./x", "a folder for a version": nested + " v0.1.0 => ./x",
+		"a module": nested + " => " + nested + " v0.1.0",
+	} {
+		t.Run(what, func(t *testing.T) {
+			m := report(t, "v1.0.0", "replace "+directive+"\n", "v1.1.0", nil)
+			wantNames(t, "gone", m.Gone)
+			for _, name := range []string{"sub.F", "sub.T", "sub.T.M"} {
+				if n := nameIn(t, m.Unchecked.Group, name); n.Reason != split || !n.Missing {
+					t.Errorf("%s: %+v", name, n)
+				}
+			}
+			m = report(t, "v1.0.0", "replace "+directive+"\n", "v1.2.0", nil)
+			wantNames(t, "gone", m.Gone, "sub.F", "sub.T.M")
+		})
+	}
+	t.Run("required", func(t *testing.T) {
+		m := report(t, "v0.9.0", "require "+nested+" v0.1.0\n\nreplace "+nested+" => ./x\n", "v1.1.0", nil)
+		wantNames(t, "gone", m.Gone)
+		wantNames(t, "unchecked", m.Unchecked.Group)
+	})
+	// That go.mod is not looked at, so the uses are unchecked, not left out.
+	t.Run("required by another module of the go.work", func(t *testing.T) {
+		m := report(t, "v0.9.0", "replace "+nested+" => ./x\n", "v1.1.0", map[string]string{"go.work": "go 1.24\n\nuse (\n\t.\n\t./tool\n)\n",
+			"tool/go.mod": "module example.com/acme/tool\n\ngo 1.24\n\nrequire " + nested + " v0.1.0\n", "tool/t.go": "package tool\n",
+			"app.go": source + "\nfunc Chain() { sub.New().Own() }\n"})
+		wantNames(t, "gone", m.Gone)
+		wantNames(t, "unchecked", m.Unchecked.Group, "sub.F", "sub.New", "sub.T", "sub.T.M")
+		if len(m.Unavailable) != 1 || m.Unavailable[0].Module != nested {
+			t.Errorf("what sub.New returns is not known: %+v", m.Unavailable)
+		}
+	})
 }
 
 // AC workspace-version

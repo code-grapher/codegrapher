@@ -273,6 +273,9 @@ downloaded or run. If a version is missing, the answer names the
 sources, for at most one minute and with at most 3 GiB of memory; if that does
 not do, the answer says so and compares nothing. A new major version is given by
 its own path, such as `example.com/lib/v2@v2.0.0`.
+If a `replace` directive applies to that version, the report reads the
+replacement, and says that the command at its end does not test the published
+version.
 
 The report cannot know about changed behaviour, uses through reflection or in
 generated files that are not indexed, new methods of an interface that your code

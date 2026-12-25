@@ -106,7 +106,9 @@ func Uses(root string, stores []*store.Store) ([]Module, error) {
 	return mods, nil
 }
 
-// Holder returns the longest module path known to m that can hold pkg.
+// Holder returns the longest module path known to m that can hold pkg. One that
+// is only replaced does not count: Go ignores the directive until something
+// requires the module, and takes the package from the module above.
 func (m *Module) Holder(pkg string) string {
 	best := ""
 	consider := func(p string) {
@@ -117,9 +119,6 @@ func (m *Module) Holder(pkg string) string {
 	consider(m.Path)
 	for _, r := range m.File.Requires {
 		consider(r.Path)
-	}
-	for _, r := range m.File.Replaces {
-		consider(r.OldPath)
 	}
 	return best
 }

@@ -174,6 +174,9 @@ func (r *memberFinder) find(importPath string) (*golib.Version, string) {
 		consider(p)
 	}
 	dir, _ := under(held)
+	if held == r.as && r.inUse.Package(dir).Missing != "" {
+		held = "" // a module provides it that this go.mod does not require
+	}
 	switch held {
 	case r.m.Path:
 		return r.own, dir
