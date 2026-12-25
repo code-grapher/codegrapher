@@ -223,6 +223,13 @@ that is an array otherwise (`query`, `files`, `node`) is then an object with
 `indexWarning` and `results`. It concerns only the repository that you ask in:
 the incomplete index of another one is left out and listed in `skipped`.
 
+### Go API of `resolve`
+
+`resolve.ResolveOpenFlangeDirectivesAcrossStores` and
+`ResolveOpenFlangeDirectivesAcrossStoresWithFederation` return an additional
+`error`, last. They used to drop read errors, so a damaged index looked like one
+without matches. Programs that import the package must handle it.
+
 ### Deliberately reproduced upstream bugs
 
 - **UB-2:** Exported TS/JS declarations lose their doc comments (export wrapper
