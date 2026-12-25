@@ -111,6 +111,20 @@ func printIndexResult(result indexer.IndexResult, projectPath string) {
 			printInfo("The index is fully usable — only the failed files are missing.")
 		}
 	}
+	printWarnings(unlinkedImports(result.Errors))
+}
+
+// unlinkedImports returns the messages of warnings about references that were
+// left out of the graph. Queries under-report because of them, which the user
+// cannot tell from the results.
+func unlinkedImports(errors []model.ExtractionError) []string {
+	var out []string
+	for _, e := range errors {
+		if e.Code == "ambiguous_go_module" {
+			out = append(out, e.Message)
+		}
+	}
+	return out
 }
 
 func printErrorBreakdown(errors []model.ExtractionError) {

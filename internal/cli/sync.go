@@ -135,6 +135,7 @@ func newSyncCmdWithRunner(runSync syncRunner) *cobra.Command {
 					formatNumber(result.NodesUpdated),
 					formatDuration(result.DurationMs)))
 			}
+			printWarnings(unlinkedImports(result.Errors))
 			return nil
 		},
 	}

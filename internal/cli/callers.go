@@ -43,7 +43,7 @@ func newCallersCmd() *cobra.Command {
 			}
 			defer func() { _ = idx.Close() }()
 
-			q := NewStoreQuerier(idx.StoresFiltered(splitCSV(scope))...)
+			q := NewStoreQuerierWithLimit(limit, idx.StoresFiltered(splitCSV(scope))...)
 			result, err := q.Callers(symbol)
 			if err != nil {
 				printError(fmt.Sprintf("callers failed: %s", err))
@@ -74,7 +74,7 @@ func newCallersCmd() *cobra.Command {
 	}
 
 	addJSONOutputFlags(cmd, &format, &jsonOut)
-	cmd.Flags().IntVarP(&limit, "limit", "l", 20, "Maximum results")
+	cmd.Flags().IntVarP(&limit, "limit", "l", defaultVerbLimit, "Maximum results")
 	cmd.Flags().StringVarP(&pathFlag, "path", "p", "", "Project path")
 	cmd.Flags().StringVar(&scope, "scope", "", "Comma-separated scope keys to query (default: all scopes)")
 	addRefreshFlag(cmd, &refresh)

@@ -248,7 +248,7 @@ func HasExactMatch(s *store.Store, symbol string) (bool, error) {
 	return false, nil
 }
 
-// verbLimit is the CLI default --limit for callers/callees.
+// verbLimit is the default number of callers/callees returned.
 const verbLimit = 20
 
 // -----------------------------------------------------------------------
@@ -258,6 +258,11 @@ const verbLimit = 20
 // Callers returns the set of nodes that call any definition matching symbol.
 // Mirrors the callers verb assembly in src/bin/codegraph.ts.
 func Callers(s *store.Store, symbol string) (*CallersResult, error) {
+	return CallersWithLimit(s, symbol, verbLimit)
+}
+
+// CallersWithLimit is Callers returning at most limit nodes; limit <= 0 returns all.
+func CallersWithLimit(s *store.Store, symbol string, limit int) (*CallersResult, error) {
 	matches, err := verbMatches(s, symbol)
 	if err != nil {
 		return nil, err
@@ -297,14 +302,19 @@ func Callers(s *store.Store, symbol string) (*CallersResult, error) {
 			return nil, err
 		}
 	}
-	if len(refs) > verbLimit {
-		refs = refs[:verbLimit]
+	if limit > 0 && len(refs) > limit {
+		refs = refs[:limit]
 	}
 	return &CallersResult{Symbol: symbol, Callers: refs}, nil
 }
 
 // Callees returns the set of nodes called by any definition matching symbol.
 func Callees(s *store.Store, symbol string) (*CalleesResult, error) {
+	return CalleesWithLimit(s, symbol, verbLimit)
+}
+
+// CalleesWithLimit is Callees returning at most limit nodes; limit <= 0 returns all.
+func CalleesWithLimit(s *store.Store, symbol string, limit int) (*CalleesResult, error) {
 	matches, err := verbMatches(s, symbol)
 	if err != nil {
 		return nil, err
@@ -343,8 +353,8 @@ func Callees(s *store.Store, symbol string) (*CalleesResult, error) {
 			return nil, err
 		}
 	}
-	if len(refs) > verbLimit {
-		refs = refs[:verbLimit]
+	if limit > 0 && len(refs) > limit {
+		refs = refs[:limit]
 	}
 	return &CalleesResult{Symbol: symbol, Callees: refs}, nil
 }

@@ -113,6 +113,22 @@ context returns structured `coverage` data. The older
 `--uncovered` marker remains available; it includes partial lines and suppresses
 stale coverage.
 
+### Index several Go modules together
+
+Run `codegrapher init` in a directory that holds several Go modules, such as a
+folder of cloned repositories. An import path resolves to the indexed module
+with the longest matching module path, so `callers`, `callees`, `impact` and
+`path` follow calls from one module into another. Nested modules and `/vN` paths
+work; dependencies outside the index are never fetched or read.
+
+- If two indexed modules declare the same module path, imports of it from other
+  modules are not linked, and `init` or `sync` prints a warning.
+- `replace` directives are ignored.
+- A module whose go.mod has no `go` directive is stored separately and is not
+  linked with the others. Neither are separate indexes.
+- A method call links across modules only when the receiver's type can be
+  followed through the indexed source.
+
 ### Trace a precise code route
 
 Use `path` when the entry and target symbols are known but the intermediate

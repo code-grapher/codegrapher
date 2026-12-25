@@ -1,0 +1,252 @@
+package indexer
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/specscore/codegrapher/model"
+)
+
+const (
+	libDB = `package db
+
+type Conn struct{}
+
+func Open() *Conn { return nil }
+
+func (*Conn) Close() error { return nil }
+`
+	appMain = `package app
+
+import "example.com/lib/db"
+
+type Closer interface{ Close() error }
+
+func Run() {
+	c := db.Open()
+	c.Close()
+	db.Later()
+}
+`
+)
+
+// newGoModulesProject indexes two sibling modules, app calling into lib.
+func newGoModulesProject(t *testing.T) (string, *Indexer) {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "lib", "go.mod"), "module example.com/lib\n\ngo 1.26\n")
+	writeFile(t, filepath.Join(dir, "lib", "db", "db.go"), libDB)
+	writeFile(t, filepath.Join(dir, "app", "go.mod"), "module example.com/app\n\ngo 1.26\n")
+	writeFile(t, filepath.Join(dir, "app", "main.go"), appMain)
+	idx, res, err := Init(dir, Options{})
+	if err != nil || !res.Success {
+		t.Fatalf("Init: %v %+v", err, res)
+	}
+	t.Cleanup(func() { _ = idx.Close() })
+	return dir, idx
+}
+
+// goEdges returns every Go edge except contains and imports, duplicates
+// included, so that two indexes of the same tree can be compared.
+func goEdges(t *testing.T, idx *Indexer) []string {
+	t.Helper()
+	var out []string
+	for _, s := range idx.Stores() {
+		edges, err := s.AllEdges()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range edges {
+			if e.Kind == model.EdgeContains || e.Kind == model.EdgeImports {
+				continue
+			}
+			nodes, err := s.GetNodesByIDs([]string{e.Source, e.Target})
+			if err != nil {
+				t.Fatal(err)
+			}
+			from, to := nodes[e.Source], nodes[e.Target]
+			if from.Language == model.LangGo {
+				out = append(out, from.QualifiedName+" "+string(e.Kind)+" "+to.FilePath+":"+to.QualifiedName)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// assertSameAsFreshIndex is the contract of an incremental sync: its edges are
+// those a full index of the same tree has.
+func assertSameAsFreshIndex(t *testing.T, dir string, idx *Indexer) []string {
+	t.Helper()
+	got := goEdges(t, idx)
+	fresh := t.TempDir()
+	if err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".codegraph" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, p)
+		data, err := os.ReadFile(p)
+		if err == nil {
+			writeFile(t, filepath.Join(fresh, rel), string(data))
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	other, res, err := Init(fresh, Options{})
+	if err != nil || !res.Success {
+		t.Fatalf("Init: %v %+v", err, res)
+	}
+	defer func() { _ = other.Close() }()
+	if want := goEdges(t, other); !slices.Equal(got, want) {
+		t.Errorf("edges after sync:\n  %s\nfresh index:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+	return got
+}
+
+func mustSync(t *testing.T, idx *Indexer) SyncResult {
+	t.Helper()
+	res := idx.Sync(Options{})
+	if len(res.Errors) != 0 {
+		t.Fatalf("sync errors: %+v", res.Errors)
+	}
+	return res
+}
+
+func TestInitLinksGoModules(t *testing.T) {
+	dir, idx := newGoModulesProject(t)
+	want := []string{
+		"Closer::Close calls lib/db/db.go:Conn::Close",
+		"Conn implements app/main.go:Closer",
+		"Open references lib/db/db.go:Conn",
+		"Run calls lib/db/db.go:Conn::Close",
+		"Run calls lib/db/db.go:Open",
+	}
+	if got := assertSameAsFreshIndex(t, dir, idx); !slices.Equal(got, want) {
+		t.Errorf("edges:\n  %s", strings.Join(got, "\n  "))
+	}
+}
+
+func TestSyncGoModules(t *testing.T) {
+	const later = "\nfunc Later() {}\n"
+	tests := []struct {
+		name  string
+		edit  func(t *testing.T, dir string)
+		has   string // edge expected after the sync
+		lacks string // edge that must be gone
+	}{
+		{"calling module changes", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "app", "main.go"), appMain+"\nfunc Again() { db.Open() }\n")
+		}, "Again calls lib/db/db.go:Open", ""},
+		{"defining module changes a body", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "lib", "db", "db.go"), strings.Replace(libDB, "return nil }\n\nfunc (", "return &Conn{} }\n\nfunc (", 1))
+		}, "Run calls lib/db/db.go:Open", ""},
+		{"defining module adds the missing function", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "lib", "db", "db.go"), libDB+later)
+		}, "Run calls lib/db/db.go:Later", ""},
+		{"defining module adds it in a new file", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "lib", "db", "later.go"), "package db\n"+later)
+		}, "Run calls lib/db/later.go:Later", ""},
+		{"signature changes the receiver of a later call", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "lib", "db", "db.go"), strings.Replace(libDB, "func Open() *Conn", "type Other struct{}\n\nfunc (Other) Close() {}\n\nfunc Open() *Other", 1))
+		}, "Run calls lib/db/db.go:Other::Close", "Run calls lib/db/db.go:Conn::Close"},
+		{"function moves to another file", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "lib", "db", "db.go"), strings.Replace(libDB, "func Open() *Conn { return nil }\n", "", 1))
+			writeFile(t, filepath.Join(dir, "lib", "db", "open.go"), "package db\n\nfunc Open() *Conn { return nil }\n")
+		}, "Run calls lib/db/open.go:Open", "Run calls lib/db/db.go:Open"},
+		{"file is renamed", func(t *testing.T, dir string) {
+			if err := os.Rename(filepath.Join(dir, "lib", "db", "db.go"), filepath.Join(dir, "lib", "db", "conn.go")); err != nil {
+				t.Fatal(err)
+			}
+		}, "Run calls lib/db/conn.go:Conn::Close", "Run calls lib/db/db.go:Open"},
+		{"struct stops implementing the interface", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "lib", "db", "db.go"), strings.Replace(libDB, "Close() error { return nil }", "Close() {}", 1))
+		}, "Run calls lib/db/db.go:Conn::Close", "Conn implements app/main.go:Closer"},
+		{"module path changes", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "lib", "go.mod"), "module example.com/renamed\n\ngo 1.26\n")
+		}, "Open references lib/db/db.go:Conn", "Run calls lib/db/db.go:Open"},
+		{"module goes away", func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "lib", "go.mod")); err != nil {
+				t.Fatal(err)
+			}
+		}, "", "Run calls lib/db/db.go:Open"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, idx := newGoModulesProject(t)
+			tt.edit(t, dir)
+			mustSync(t, idx)
+			got := assertSameAsFreshIndex(t, dir, idx)
+			if tt.has != "" && !slices.Contains(got, tt.has) {
+				t.Errorf("missing %q", tt.has)
+			}
+			if slices.Contains(got, tt.lacks) {
+				t.Errorf("stale %q", tt.lacks)
+			}
+		})
+	}
+}
+
+// Files re-resolved because their imports changed were not modified and must
+// not be reported as such.
+func TestSyncGoDependentsAreNotCountedAsChanges(t *testing.T) {
+	dir, idx := newGoModulesProject(t)
+	writeFile(t, filepath.Join(dir, "lib", "db", "db.go"), libDB+"\nfunc Later() {}\n")
+	res := mustSync(t, idx)
+	if res.FilesModified != 1 || res.FilesAdded != 0 || !slices.Equal(res.ChangedFilePaths, []string{"lib/db/db.go"}) {
+		t.Errorf("sync result = %+v", res)
+	}
+}
+
+func TestSyncDoesNotDuplicateHeuristicEdges(t *testing.T) {
+	dir := t.TempDir()
+	const src = "package app\n\ntype I interface{ Do() }\n\ntype S struct{}\n\nfunc (S) Do() {}\n"
+	writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo 1.26\n")
+	writeFile(t, filepath.Join(dir, "a.go"), src)
+	writeFile(t, filepath.Join(dir, "b.go"), "package app\n")
+	idx, res, err := Init(dir, Options{})
+	if err != nil || !res.Success {
+		t.Fatalf("Init: %v %+v", err, res)
+	}
+	defer func() { _ = idx.Close() }()
+	writeFile(t, filepath.Join(dir, "b.go"), "package app\n\nfunc B() {}\n")
+	mustSync(t, idx)
+	assertSameAsFreshIndex(t, dir, idx)
+}
+
+func TestInitReportsAmbiguousGoModule(t *testing.T) {
+	dir := t.TempDir()
+	for _, m := range []string{"one", "two"} {
+		writeFile(t, filepath.Join(dir, m, "go.mod"), "module example.com/lib\n\ngo 1.26\n")
+		writeFile(t, filepath.Join(dir, m, "db", "db.go"), libDB)
+	}
+	writeFile(t, filepath.Join(dir, "app", "go.mod"), "module example.com/app\n\ngo 1.26\n")
+	writeFile(t, filepath.Join(dir, "app", "main.go"), appMain)
+	idx, res, err := Init(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idx.Close() }()
+	if !res.Success {
+		t.Errorf("an ambiguous module must not fail the index: %+v", res)
+	}
+	if !slices.ContainsFunc(res.Errors, func(e model.ExtractionError) bool {
+		return e.Code == "ambiguous_go_module" && e.Severity == "warning"
+	}) {
+		t.Errorf("errors = %+v, want ambiguous_go_module", res.Errors)
+	}
+	for _, e := range goEdges(t, idx) {
+		if strings.HasPrefix(e, "Run ") && !strings.Contains(e, " app/") {
+			t.Errorf("ambiguous import was linked: %s", e)
+		}
+	}
+}

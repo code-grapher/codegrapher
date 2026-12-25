@@ -89,6 +89,7 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 	// Removals: tracked in the DB but no longer a present source file. Check
 	// the filesystem directly — `git ls-files` still lists a file deleted
 	// from disk but not yet staged.
+	goModRemoved := false
 	for _, rec := range tracked {
 		exists := true
 		if _, err := os.Stat(filepath.Join(idx.root, filepath.FromSlash(rec.Path))); err != nil {
@@ -106,6 +107,9 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 			}
 			if deleted {
 				result.FilesRemoved++
+				// The files below a removed go.mod now belong to the enclosing
+				// module, and its module path no longer resolves here.
+				goModRemoved = goModRemoved || filepath.Base(rec.Path) == "go.mod"
 			}
 		}
 	}
@@ -170,7 +174,7 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 			result.FilesModified++
 		}
 	}
-	if requiresScopeRebuild(result.ChangedFilePaths) {
+	if goModRemoved || requiresScopeRebuild(result.ChangedFilePaths) {
 		return idx.fullRebuildLocked(opts, start, now)
 	}
 
@@ -495,6 +499,12 @@ func (idx *Indexer) syncChangedFiles(filesToIndex []string, opts Options, result
 		return
 	}
 	sort.Strings(filesToIndex)
+	goBefore, err := idx.goAPIOf(filesToIndex)
+	if err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "go_dependents_error"})
+		return
+	}
+
 	backups, err := idx.captureIncomingEdges(filesToIndex)
 	if err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "edge_backup_error"})
@@ -506,6 +516,9 @@ func (idx *Indexer) syncChangedFiles(filesToIndex []string, opts Options, result
 	if err := idx.restoreIncomingEdges(backups); err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "edge_restore_error"})
 		return
+	}
+	if err := idx.requeueGoDependents(goBefore, filesToIndex); err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "go_dependents_error"})
 	}
 	// nodesUpdated is the sum of nodes now stored for the changed files
 	// (the original's `nodesUpdated += result.nodes.length`).

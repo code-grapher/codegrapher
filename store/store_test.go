@@ -578,3 +578,57 @@ func TestMigrations_FromV1(t *testing.T) {
 		t.Errorf("return_type column after migration: %v", err)
 	}
 }
+
+func TestReplaceHeuristicEdges(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.InsertNodes([]model.Node{testNode("a", "A", "a.go", 1), testNode("b", "B", "b.go", 1)}); err != nil {
+		t.Fatal(err)
+	}
+	direct := model.Edge{Source: "a", Target: "b", Kind: model.EdgeCalls, Line: 2}
+	guess := model.Edge{Source: "b", Target: "a", Kind: model.EdgeCalls, Line: 1, Provenance: "heuristic"}
+	impl := model.Edge{Source: "a", Target: "b", Kind: model.EdgeImplements, Line: 1, Provenance: "heuristic"}
+	if err := s.InsertEdges([]model.Edge{direct, guess, impl}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.ReplaceHeuristicEdges(model.EdgeCalls, []model.Edge{guess, {Source: "b", Target: "gone", Kind: model.EdgeCalls}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if edges, err := s.AllEdges(); err != nil || len(edges) != 3 {
+		t.Errorf("edges = %+v (%v), want the three original ones", edges, err)
+	}
+	if err := s.ReplaceHeuristicEdges(model.EdgeCalls, nil); err != nil {
+		t.Fatal(err)
+	}
+	if edges, err := s.AllEdges(); err != nil || len(edges) != 2 {
+		t.Errorf("edges = %+v (%v), want the outdated guess gone", edges, err)
+	}
+}
+
+func TestRequeueReferences(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.InsertNodes([]model.Node{testNode("a", "A", "a.go", 1), testNode("b", "B", "b.go", 1)}); err != nil {
+		t.Fatal(err)
+	}
+	keep := []model.Edge{
+		{Source: "a", Target: "b", Kind: model.EdgeImports, Line: 1},
+		{Source: "a", Target: "b", Kind: model.EdgeCalls, Line: 1, Provenance: "heuristic"},
+		{Source: "b", Target: "a", Kind: model.EdgeCalls, Line: 2},
+	}
+	if err := s.InsertEdges(append(keep, model.Edge{Source: "a", Target: "b", Kind: model.EdgeCalls, Line: 3})); err != nil {
+		t.Fatal(err)
+	}
+	ref := model.UnresolvedReference{FromNodeID: "a", ReferenceName: "B", ReferenceKind: model.EdgeCalls, Line: 3, FilePath: "a.go", Language: model.LangGo}
+	for range 2 {
+		if err := s.RequeueReferences("a.go", []model.EdgeKind{model.EdgeCalls}, []model.UnresolvedReference{ref}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if edges, err := s.AllEdges(); err != nil || len(edges) != len(keep) {
+		t.Errorf("edges = %+v (%v), want %+v", edges, err, keep)
+	}
+	if refs, err := s.GetUnresolvedReferences(); err != nil || len(refs) != 1 || refs[0].ReferenceName != "B" {
+		t.Errorf("unresolved = %+v (%v)", refs, err)
+	}
+}

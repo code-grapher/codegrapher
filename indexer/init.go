@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"sync"
 
@@ -305,17 +306,44 @@ func (idx *Indexer) resolveAll(opts Options, result *IndexResult) {
 		total += n
 	}
 	opts.progress(IndexProgress{Phase: PhaseResolving, Current: 0, Total: total})
+	goModFiles, err := idx.goModFiles()
+	if err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{
+			Message: err.Error(), Severity: "error",
+		})
+		return
+	}
 	// Each scope resolves independently; cross-language references stay
 	// unresolved (their targets live in another scope's database).
 	for _, s := range stores {
-		if _, err := resolve.Resolve(s, idx.root); err != nil {
+		stats, err := resolve.ResolveWithOptions(s, idx.root, resolve.Options{GoModFiles: goModFiles})
+		if err != nil {
 			result.Errors = append(result.Errors, model.ExtractionError{
 				Message: err.Error(), Severity: "error",
 			})
 			return
 		}
+		result.Errors = append(result.Errors, stats.Warnings...)
 	}
 	opts.progress(IndexProgress{Phase: PhaseResolving, Current: total, Total: total})
+}
+
+// goModFiles returns the tracked go.mod files of every scope. Modules on
+// different Go major versions live in different stores, but each still bounds
+// the import paths it owns.
+func (idx *Indexer) goModFiles() ([]string, error) {
+	tracked, err := idx.allTrackedFiles()
+	if err != nil {
+		return nil, err
+	}
+	files := []string{}
+	for _, f := range tracked {
+		if filepath.Base(f.Path) == "go.mod" {
+			files = append(files, f.Path)
+		}
+	}
+	sort.Strings(files)
+	return files, nil
 }
 
 // extractJob carries one file through the read → parse → store pipeline.

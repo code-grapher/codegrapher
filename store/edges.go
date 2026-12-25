@@ -46,20 +46,43 @@ func (s *Store) InsertEdges(edges []model.Edge) error {
 	if err != nil {
 		return err
 	}
+	return s.Transaction(func(tx *sql.Tx) error { return insertEdges(tx, edges, existing) })
+}
+
+// ReplaceHeuristicEdges replaces every heuristic edge of one kind. The passes
+// that synthesize these edges recompute all of them on each resolution, so
+// adding to the previous set would duplicate it and keep outdated guesses.
+func (s *Store) ReplaceHeuristicEdges(kind model.EdgeKind, edges []model.Edge) error {
+	endpointSet := make([]string, 0, len(edges)*2)
+	for _, e := range edges {
+		endpointSet = append(endpointSet, e.Source, e.Target)
+	}
+	existing, err := s.ExistingNodeIDs(endpointSet)
+	if err != nil {
+		return err
+	}
 	return s.Transaction(func(tx *sql.Tx) error {
-		for _, e := range edges {
-			if _, ok := existing[e.Source]; !ok {
-				continue
-			}
-			if _, ok := existing[e.Target]; !ok {
-				continue
-			}
-			if err := insertEdge(tx, e); err != nil {
-				return err
-			}
+		if _, err := tx.Exec(`DELETE FROM edges WHERE provenance = 'heuristic' AND kind = ?`, string(kind)); err != nil {
+			return err
 		}
-		return nil
+		return insertEdges(tx, edges, existing)
 	})
+}
+
+// insertEdges inserts the edges whose endpoints both exist.
+func insertEdges(tx *sql.Tx, edges []model.Edge, existing map[string]struct{}) error {
+	for _, e := range edges {
+		if _, ok := existing[e.Source]; !ok {
+			continue
+		}
+		if _, ok := existing[e.Target]; !ok {
+			continue
+		}
+		if err := insertEdge(tx, e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // EdgeExists reports whether this exact persisted relationship survived a

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -392,5 +393,52 @@ func TestSplitCSV(t *testing.T) {
 				t.Fatalf("splitCSV(%q) = %v, want %v", c.in, got, c.want)
 			}
 		}
+	}
+}
+
+// --- Callers/Callees limit ---
+
+func TestStoreQuerierWithLimit(t *testing.T) {
+	const n = defaultVerbLimit + 5
+	s := newMemStore(t)
+	mustInsertNodes(t, s, fn("hub", "Hub", "hub.go", 1))
+	for i := range n {
+		caller := fn(fmt.Sprintf("in%d", i), fmt.Sprintf("In%d", i), "in.go", 10*i+1)
+		callee := fn(fmt.Sprintf("out%d", i), fmt.Sprintf("Out%d", i), "out.go", 10*i+1)
+		mustInsertNodes(t, s, caller, callee)
+		mustInsertEdges(t, s,
+			model.Edge{Source: caller.ID, Target: "hub", Kind: model.EdgeCalls, Line: 1},
+			model.Edge{Source: "hub", Target: callee.ID, Kind: model.EdgeCalls, Line: 1})
+	}
+	for _, tt := range []struct {
+		name string
+		q    GraphQuerier
+		want int
+	}{
+		{"default", NewStoreQuerier(s), defaultVerbLimit},
+		{"lower", NewStoreQuerierWithLimit(3, s), 3},
+		{"higher", NewStoreQuerierWithLimit(1000, s), n},
+		{"unlimited", NewStoreQuerierWithLimit(0, s), n},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			callers, err := tt.q.Callers("Hub")
+			if err != nil || len(callers.Callers) != tt.want {
+				t.Errorf("callers = %d (%v), want %d", len(callers.Callers), err, tt.want)
+			}
+			callees, err := tt.q.Callees("Hub")
+			if err != nil || len(callees.Callees) != tt.want {
+				t.Errorf("callees = %d (%v), want %d", len(callees.Callees), err, tt.want)
+			}
+		})
+	}
+}
+
+func TestUnlinkedImports(t *testing.T) {
+	got := unlinkedImports([]model.ExtractionError{
+		{Code: "size_exceeded", Message: "big", Severity: "warning"},
+		{Code: "ambiguous_go_module", Message: "dup", Severity: "warning"},
+	})
+	if len(got) != 1 || got[0] != "dup" {
+		t.Errorf("unlinkedImports = %v", got)
 	}
 }

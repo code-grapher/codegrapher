@@ -18,6 +18,11 @@ import (
 // Options configures optional cross-repository resolution behavior.
 type Options struct {
 	Federation *federation.Registry
+
+	// GoModFiles lists the project-relative go.mod files of the whole index.
+	// A store holds one language scope, so a caller with several stores passes
+	// the union here; nil means the go.mod files tracked by the store itself.
+	GoModFiles []string
 }
 
 // Stats reports how many references were resolved vs. left unresolved.
@@ -25,6 +30,9 @@ type Stats struct {
 	Resolved    int
 	Unresolved  int
 	Diagnostics []federation.PinStatus
+
+	// Warnings reports references that were deliberately left unlinked.
+	Warnings []model.ExtractionError
 }
 
 // Resolve processes all unresolved_refs in s, inserts edges for every ref that
@@ -43,6 +51,12 @@ func ResolveWithOptions(s *store.Store, projectRoot string, opts Options) (Stats
 	}
 
 	goModulePath := loadGoModulePath(projectRoot)
+
+	// Non-nil only when the index covers more than a single root module.
+	goWS, err := newGoWorkspace(s, projectRoot, opts.GoModFiles)
+	if err != nil {
+		return Stats{}, err
+	}
 
 	// Build a per-file import-mapping cache (populated lazily from the store).
 	importCache := make(map[string][]importMapping) // filePath → mappings
@@ -65,7 +79,7 @@ func ResolveWithOptions(s *store.Store, projectRoot string, opts Options) (Stats
 	stats := Stats{}
 
 	for _, ref := range refs {
-		edge := resolveRef(ref, s, projectRoot, goModulePath, importCache, pyVarTypeCache, jvmCtxCache, specsCoreCache, openFlangeCache, opts.Federation, &fedNodes, &diags)
+		edge := resolveRef(ref, s, projectRoot, goModulePath, goWS, importCache, pyVarTypeCache, jvmCtxCache, specsCoreCache, openFlangeCache, opts.Federation, &fedNodes, &diags)
 		if edge != nil {
 			edges = append(edges, *edge)
 			stats.Resolved++
@@ -74,6 +88,14 @@ func ResolveWithOptions(s *store.Store, projectRoot string, opts Options) (Stats
 		}
 	}
 	stats.Diagnostics = diags
+	if goWS != nil {
+		dropped := 0
+		if edges, dropped, err = goWS.dropMissingTargets(s, edges); err != nil {
+			return stats, err
+		}
+		stats.Resolved -= dropped
+		stats.Unresolved += dropped
+	}
 
 	if len(fedNodes) > 0 {
 		if err := s.InsertNodes(dedupeNodesByID(fedNodes)); err != nil {
@@ -87,11 +109,14 @@ func ResolveWithOptions(s *store.Store, projectRoot string, opts Options) (Stats
 
 	// Heuristic pass 1: Go implicit interface satisfaction (struct → interface).
 	// Must be inserted before pass 2 so the interface-override pass can read them.
-	implEdges, err := synthesizeGoImplementsEdges(s)
+	implEdges, err := synthesizeGoImplementsEdges(s, goWS)
 	if err != nil {
 		return stats, err
 	}
-	if err := s.InsertEdges(implEdges); err != nil {
+	if goWS != nil {
+		implEdges = append(implEdges, goWS.packages.crossModuleImplements()...)
+	}
+	if err := s.ReplaceHeuristicEdges(model.EdgeImplements, implEdges); err != nil {
 		return stats, err
 	}
 
@@ -101,8 +126,12 @@ func ResolveWithOptions(s *store.Store, projectRoot string, opts Options) (Stats
 	if err != nil {
 		return stats, err
 	}
-	if err := s.InsertEdges(overrideEdges); err != nil {
+	if err := s.ReplaceHeuristicEdges(model.EdgeCalls, overrideEdges); err != nil {
 		return stats, err
+	}
+
+	if goWS != nil {
+		stats.Warnings = goWS.warnings()
 	}
 
 	if err := s.ClearUnresolvedReferences(); err != nil {
@@ -122,6 +151,7 @@ func resolveRef(
 	s *store.Store,
 	projectRoot string,
 	goModulePath string,
+	goWS *goWorkspace,
 	importCache map[string][]importMapping,
 	pyVarTypeCache map[string]map[string]string,
 	jvmCtxCache map[string]*jvmFileContext,
@@ -149,7 +179,7 @@ func resolveRef(
 
 	switch ref.Language {
 	case model.LangGo:
-		return resolveGoRef(ref, s, projectRoot, goModulePath, importCache)
+		return resolveGoRef(ref, s, projectRoot, goModulePath, goWS, importCache)
 	case model.LangPython:
 		return resolvePythonRef(ref, s, pyVarTypeCache)
 	case model.LangCSharp:
@@ -3052,22 +3082,36 @@ var goStdlibPackages = map[string]bool{
 	"plugin": true, "race": true, "ioutil": true, "utf8": true, "utf16": true,
 }
 
+// goNodeLookup finds candidate nodes by name for the Go name heuristics.
+type goNodeLookup interface {
+	GetNodesByName(name string) ([]model.Node, error)
+}
+
 func resolveGoRef(
 	ref model.UnresolvedReference,
 	s *store.Store,
 	projectRoot string,
 	goModulePath string,
+	goWS *goWorkspace,
 	importCache map[string][]importMapping,
 ) *model.Edge {
+	var nodes goNodeLookup = s
+	if goWS != nil && ref.ReferenceKind != model.EdgeImports {
+		if edge, final := goWS.resolve(ref); final {
+			return edge
+		}
+		// Name heuristics never cross a module boundary.
+		nodes = goWS.ownModule(s, ref.FilePath)
+	}
 	switch ref.ReferenceKind {
 	case model.EdgeImports:
 		return resolveGoImportsRef(ref, s)
 	case model.EdgeInstantiates:
-		return resolveGoInstantiatesRef(ref, s, projectRoot, goModulePath, importCache)
+		return resolveGoInstantiatesRef(ref, nodes, projectRoot, goModulePath, importCache)
 	case model.EdgeReferences:
-		return resolveGoReferencesRef(ref, s)
+		return resolveGoReferencesRef(ref, nodes)
 	case model.EdgeCalls:
-		return resolveGoCallsRef(ref, s, projectRoot, goModulePath, importCache)
+		return resolveGoCallsRef(ref, nodes, projectRoot, goModulePath, importCache)
 	default:
 		return resolveGenericRef(ref, s)
 	}
@@ -3100,7 +3144,7 @@ func resolveGoImportsRef(ref model.UnresolvedReference, s *store.Store) *model.E
 // resolveGoCrossPackageReference in import-resolver.ts).
 func resolveGoInstantiatesRef(
 	ref model.UnresolvedReference,
-	s *store.Store,
+	s goNodeLookup,
 	projectRoot string,
 	goModulePath string,
 	importCache map[string][]importMapping,
@@ -3174,7 +3218,7 @@ func resolveGoInstantiatesRef(
 // It looks for any matching node (type or function) in same package first.
 func resolveGoReferencesRef(
 	ref model.UnresolvedReference,
-	s *store.Store,
+	s goNodeLookup,
 ) *model.Edge {
 	name := ref.ReferenceName
 	if goBuiltIns[name] {
@@ -3209,7 +3253,7 @@ func resolveGoReferencesRef(
 //   - bare calls in same package:  normalize       → normalize in same dir
 func resolveGoCallsRef(
 	ref model.UnresolvedReference,
-	s *store.Store,
+	s goNodeLookup,
 	projectRoot string,
 	goModulePath string,
 	importCache map[string][]importMapping,
@@ -3262,7 +3306,7 @@ func resolveGoCallsRef(
 // finds a node with the given name whose file is under that directory.
 func resolveCrossPackageGoCall(
 	ref model.UnresolvedReference,
-	s *store.Store,
+	s goNodeLookup,
 	symbol string,
 	importPath string,
 	goModulePath string,
@@ -3317,7 +3361,7 @@ func resolveCrossPackageGoCall(
 //   - multiple candidates → require word-overlap score ≥ 2 between receiver
 //     words and the method's qualified-name words (splitCamelCase, length > 1),
 //     plus a +1 language bonus; returns nil if no candidate reaches the threshold
-func resolveGoMethodCall(ref model.UnresolvedReference, s *store.Store, methodName, receiverName string) *model.Edge {
+func resolveGoMethodCall(ref model.UnresolvedReference, s goNodeLookup, methodName, receiverName string) *model.Edge {
 	if goBuiltIns[methodName] {
 		return nil
 	}
@@ -3421,7 +3465,7 @@ func splitCamelCase(s string) []string {
 // resolveGoBareName resolves a bare name (no dot notation) by finding a
 // function, method, or constant with that name in the same package first,
 // then globally within the same language.
-func resolveGoBareName(ref model.UnresolvedReference, s *store.Store, name string) *model.Edge {
+func resolveGoBareName(ref model.UnresolvedReference, s goNodeLookup, name string) *model.Edge {
 	candidates, err := s.GetNodesByName(name)
 	if err != nil || len(candidates) == 0 {
 		return nil
@@ -5052,7 +5096,10 @@ func collectNodesByKind(s *store.Store, kind model.NodeKind) ([]model.Node, erro
 // a struct implicitly satisfies an interface when its method-name set covers the
 // interface's method-name set (structural typing). Ported from goImplementsEdges
 // in callback-synthesizer.ts. Line is set to struct.StartLine, col is 0 (null).
-func synthesizeGoImplementsEdges(s *store.Store) ([]model.Edge, error) {
+//
+// In a multi-module index goWS is set and only pairs within one module are
+// considered here; see goPackages.crossModuleImplements for the others.
+func synthesizeGoImplementsEdges(s *store.Store, goWS *goWorkspace) ([]model.Edge, error) {
 	// Collect nodes first so we never issue nested queries while a cursor is open.
 	allInterfaces, err := collectNodesByKind(s, model.KindInterface)
 	if err != nil {
@@ -5102,6 +5149,9 @@ func synthesizeGoImplementsEdges(s *store.Store) ([]model.Edge, error) {
 			return nil, err
 		}
 		for _, iface := range ifaces {
+			if goWS != nil && !goWS.sameModule(structNode.FilePath, iface.node.FilePath) {
+				continue
+			}
 			// Struct must have all methods the interface requires.
 			if len(structMethods) < len(iface.methods) {
 				continue
