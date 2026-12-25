@@ -254,10 +254,15 @@ lib.New (function)
   now: func New(ctx context.Context, url string) *Client
   app/main.go:12 function main
 Unchecked: at least 3 uses
-  the calling file does not state the receiver type: lib.?.Close (3)
+  3, a field that is gone or declared in another way: lib.Client.Timeout (2), lib.Options.Retry (1)
 
 This does not prove that the upgrade works. To prove it: go get example.com/lib@v1.4.0 && go build ./... && go test ./...
 ```
+
+Methods and fields are resolved with Go's type checker, from the sources in Go's
+module cache. If a module is missing there, the answer names the command that
+fetches it, and what could not be resolved is counted as unchecked. `--limit 0`
+lists every unchecked name.
 
 It works for a repository that does not build, and changes nothing. Both versions
 are read from Go's module cache, or else from a clone found as above; nothing is
