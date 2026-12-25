@@ -13,10 +13,48 @@ import (
 	"github.com/specscore/codegrapher/store"
 )
 
+// goSyncSeeds is the number of random series.
+const goSyncSeeds = 12
+
 // goSyncFiles lists the versions each file of a multi-module tree can take. An
 // empty version means that the file does not exist. Module a imports b, which
-// imports c and d; a imports neither of those.
+// imports c and d; a imports neither of those. No package imports a/inner or
+// b/inner, so only the name heuristics reach them.
 var goSyncFiles = map[string][]string{
+	"a/go.mod": {
+		"module example.com/a\n\ngo 1.26\n",
+		"module example.com/a\n\ngo 1.26\n\nreplace example.com/b => ../bfork\n",
+		"module example.com/a\n\ngo 1.26\n\nreplace example.com/b => ../gone\n",
+	},
+	"b/go.mod": {
+		"module example.com/b\n\ngo 1.26\n",
+		"module example.com/b\n\ngo 1.26\n\nreplace example.com/c => ../d\n",
+		"module example.com/renamed\n\ngo 1.26\n",
+	},
+	"c/go.mod": {
+		"module example.com/c\n\ngo 1.26\n",
+		"module example.com/d\n\ngo 1.26\n",
+		"",
+	},
+	"d/go.mod":        {"module example.com/d\n\ngo 1.26\n"},
+	"bfork/go.mod":    {"", "module example.com/fork\n\ngo 1.26\n", "module example.com/b\n\ngo 1.26\n"},
+	"bfork/b.go":      {"package b\n\ntype E struct{}\n\nfunc (E) Foo() {}\n\nfunc Get() E { return E{} }\n"},
+	"a/nested/go.mod": {"", "module example.com/a/nested\n\ngo 1.26\n"},
+	"a/nested/n.go":   {"", "package nested\n\ntype N struct{}\n\nfunc (N) Baz() {}\n\nfunc (N) Nest() {}\n"},
+	"a/inner/inner.go": {
+		"",
+		"package inner\n\ntype I struct{}\n\nfunc (I) Baz() {}\n\nfunc (I) Solo() {}\n",
+		"package inner\n\ntype I struct{}\n\nfunc (I) Solo() {}\n\nfunc (I) Qux() {}\n\nfunc run() { ext.New().Nest() }\n",
+		"package inner\n\ntype J struct{}\n\nfunc (*J) Solo() {}\n",
+	},
+	"a/inner/more.go": {
+		"",
+		"package inner\n\ntype K struct{}\n\nfunc (K) Qux() {}\n",
+	},
+	"b/inner/inner.go": {
+		"",
+		"package inner\n\nimport \"example.com/c\"\n\ntype I struct{ c.T }\n\nfunc (I) Baz() {}\n\nfunc run(i I) { i.Foo() }\n",
+	},
 	"c/c.go": {
 		"package c\n\ntype T struct{}\n\nfunc (T) Foo() {}\n\nfunc New() T { return T{} }\n",
 		"package c\n\ntype T struct{}\n\nfunc (T) Foo() {}\n\nfunc (T) Bar() {}\n\nfunc New() T { return T{} }\n",
@@ -88,7 +126,10 @@ func in() {
 func aSource(tail string) string {
 	return `package a
 
-import "example.com/b"
+import (
+	"example.com/b"
+	"example.net/ext"
+)
 
 func use(e b.E, f b.F, x any) {
 	e.Foo()
@@ -98,6 +139,12 @@ func use(e b.E, f b.F, x any) {
 	b.Get().Foo()
 	b.Helper()
 	x.(interface{ Get() any }).Get().Baz()
+}
+
+func guess() {
+	ext.New().Baz()
+	ext.New().Solo()
+	ext.New().Qux()
 }
 ` + tail
 }
@@ -133,14 +180,68 @@ func allGoEdges(t *testing.T, idx *Indexer) []string {
 	return out
 }
 
-func writeGoSyncTree(t *testing.T, dir string, state map[string]int) {
+// goSyncRenames are files and directories that the random edits move back and
+// forth.
+var goSyncRenames = [][2]string{
+	{"c/foo.go", "c/moved.go"},
+	{"a/inner", "a/moved"},
+	{"b/inner", "b/moved"},
+	{"bfork", "bfork2"},
+	{"c", "c2"},
+}
+
+// goSyncTree maps the files of a tree to their content.
+type goSyncTree map[string]string
+
+func (tree goSyncTree) write(t *testing.T, dir string) {
 	t.Helper()
-	for _, m := range []string{"a", "b", "c", "d"} {
-		writeFile(t, filepath.Join(dir, m, "go.mod"), "module example.com/"+m+"\n\ngo 1.26\n")
+	for file, content := range tree {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(file)), content)
 	}
-	for file, version := range state {
-		writeGoSyncFile(t, dir, file, goSyncFiles[file][version])
+}
+
+func (tree goSyncTree) set(t *testing.T, dir, file, content string) {
+	t.Helper()
+	writeGoSyncFile(t, dir, file, content)
+	if content == "" {
+		delete(tree, file)
+	} else {
+		tree[file] = content
 	}
+}
+
+// rename moves from to to, or back, and reports whether exactly one of them
+// existed.
+func (tree goSyncTree) rename(t *testing.T, dir, from, to string) bool {
+	t.Helper()
+	under := func(name string) (files []string) {
+		for file := range tree {
+			if file == name || strings.HasPrefix(file, name+"/") {
+				files = append(files, file)
+			}
+		}
+		return files
+	}
+	files := under(from)
+	if len(files) == 0 {
+		from, to = to, from
+		files = under(from)
+	}
+	if len(files) == 0 || len(under(to)) != 0 {
+		return false
+	}
+	target := filepath.Join(dir, filepath.FromSlash(to))
+	if err := os.RemoveAll(target); err != nil { // may be left as an empty directory
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, filepath.FromSlash(from)), target); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		tree[to+strings.TrimPrefix(file, from)] = tree[file]
+		delete(tree, file)
+	}
+	return true
 }
 
 func writeGoSyncFile(t *testing.T, dir, file, content string) {
@@ -162,62 +263,78 @@ func mustInit(t *testing.T, dir string) *Indexer {
 	return idx
 }
 
-// TestSyncMatchesFreshIndexAfterRandomEdits applies random series of edits,
-// syncing after each, and compares every edge with those of a fresh index.
+// TestSyncMatchesFreshIndexAfterRandomEdits applies random series of edits and
+// renames, syncing after each, and compares every edge with those of a fresh
+// index.
 func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 	files := make([]string, 0, len(goSyncFiles))
 	for f := range goSyncFiles {
 		files = append(files, f)
 	}
 	slices.Sort(files)
-	for seed := range uint64(6) {
+	isGoMod := func(f string) bool { return strings.HasSuffix(f, "go.mod") }
+	goMods := slices.DeleteFunc(slices.Clone(files), func(f string) bool { return !isGoMod(f) })
+	sources := slices.DeleteFunc(slices.Clone(files), isGoMod)
+	for seed := range uint64(goSyncSeeds) {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
+			t.Parallel()
 			rnd := rand.New(rand.NewPCG(seed, 1))
-			state := map[string]int{}
-			for _, f := range files {
-				state[f] = rnd.IntN(len(goSyncFiles[f]))
-			}
 			dir := t.TempDir()
-			writeGoSyncTree(t, dir, state)
+			tree := goSyncTree{}
+			for _, f := range files {
+				versions := goSyncFiles[f]
+				tree.set(t, dir, f, versions[rnd.IntN(len(versions))])
+			}
 			idx := mustInit(t, dir)
 			defer func() { _ = idx.Close() }()
 
+			var history []string
 			for step := range 12 {
-				var edits []string
+				var changed []string
 				for range 1 + rnd.IntN(2) {
-					f := files[rnd.IntN(len(files))]
-					state[f] = rnd.IntN(len(goSyncFiles[f]))
-					writeGoSyncFile(t, dir, f, goSyncFiles[f][state[f]])
-					edits = append(edits, fmt.Sprintf("%s=%d", f, state[f]))
+					pool := sources
+					switch rnd.IntN(8) {
+					case 0: // rebuilds the index, so keep it rare
+						pool = goMods
+					case 1:
+						r := goSyncRenames[rnd.IntN(len(goSyncRenames))]
+						if tree.rename(t, dir, r[0], r[1]) {
+							changed = append(changed, r[0], r[1])
+							history = append(history, r[0]+" <-> "+r[1])
+						}
+						continue
+					}
+					f := pool[rnd.IntN(len(pool))]
+					v := rnd.IntN(len(goSyncFiles[f]))
+					tree.set(t, dir, f, goSyncFiles[f][v])
+					changed = append(changed, f)
+					history = append(history, fmt.Sprintf("%s=%d", f, v))
 				}
+				var res SyncResult
 				if step%2 == 0 {
-					mustSync(t, idx)
-				} else if res := idx.SyncFiles(editedFiles(edits), Options{}); len(res.Errors) != 0 {
-					t.Fatalf("sync files: %+v", res.Errors)
+					history = append(history, "Sync")
+					res = idx.Sync(Options{})
+				} else {
+					history = append(history, "SyncFiles")
+					res = idx.SyncFiles(changed, Options{})
+				}
+				for _, e := range res.Errors {
+					if e.Severity == "error" {
+						t.Fatalf("after %v: %+v", history, e)
+					}
 				}
 
 				freshDir := t.TempDir()
-				writeGoSyncTree(t, freshDir, state)
+				tree.write(t, freshDir)
 				fresh := mustInit(t, freshDir)
 				want, got := allGoEdges(t, fresh), allGoEdges(t, idx)
 				_ = fresh.Close()
 				if !slices.Equal(got, want) {
-					t.Fatalf("step %d, after %v (state %v):\n%s", step, edits, state, diffLines(got, want))
+					t.Fatalf("after %v:\n%s", history, diffLines(got, want))
 				}
 			}
 		})
 	}
-}
-
-func editedFiles(edits []string) []string {
-	var out []string
-	for _, e := range edits {
-		file, _, _ := strings.Cut(e, "=")
-		if !slices.Contains(out, file) {
-			out = append(out, file)
-		}
-	}
-	return out
 }
 
 func diffLines(got, want []string) string {
@@ -250,15 +367,14 @@ func TestSyncRequeuesTransitiveImporters(t *testing.T) {
 		{"unexported helper result", nil, "b/b.go", 3, "use -calls-> d/d.go:5 T::Foo", ""},
 		{"added method", nil, "c/c.go", 1, "use -calls-> c/c.go:7 T::Bar", ""},
 		{"moved method", map[string]int{"c/c.go": 2}, "c/foo.go", 1, "use -calls-> c/foo.go:3 T::Foo", ""},
+		{"name heuristic in another package", nil, "a/inner/inner.go", 1, "guess -calls-> a/inner/inner.go:5 I::Baz", ""},
 		{"removed build-tagged twin", map[string]int{"c/twin_a.go": 1, "c/twin_b.go": 1}, "c/twin_a.go", 0, "in -calls-> c/twin_b.go:5 Twin", "twin_a.go"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			state := map[string]int{}
-			for f := range goSyncFiles {
-				state[f] = tt.start[f]
-			}
 			dir := t.TempDir()
-			writeGoSyncTree(t, dir, state)
+			for f, versions := range goSyncFiles {
+				writeGoSyncFile(t, dir, f, versions[tt.start[f]])
+			}
 			idx := mustInit(t, dir)
 			defer func() { _ = idx.Close() }()
 			writeGoSyncFile(t, dir, tt.file, goSyncFiles[tt.file][tt.version])
