@@ -20,6 +20,8 @@ import (
 
 type goExternalScope struct {
 	imports []goExternalImport
+	// cases holds the types listed in a type switch, by the assignment in it.
+	cases map[ast.Node][]ast.Expr
 }
 
 type goExternalImport struct {
@@ -37,7 +39,7 @@ type goExternalTarget struct {
 // goExternalRefs returns those of refs that denote declarations of other
 // packages. refs must have been extracted from f.
 func goExternalRefs(f *ast.File, fset *token.FileSet, refs []model.UnresolvedReference) []model.ExternalReference {
-	x := &goExternalScope{}
+	x := &goExternalScope{cases: map[ast.Node][]ast.Expr{}}
 	external := false
 	for _, spec := range f.Imports {
 		p, err := strconv.Unquote(spec.Path.Value)
@@ -55,6 +57,17 @@ func goExternalRefs(f *ast.File, fset *token.FileSet, refs []model.UnresolvedRef
 	if !external {
 		return nil
 	}
+
+	ast.Inspect(f, func(n ast.Node) bool {
+		if sw, ok := n.(*ast.TypeSwitchStmt); ok {
+			for _, clause := range sw.Body.List {
+				if c, ok := clause.(*ast.CaseClause); ok {
+					x.cases[sw.Assign] = append(x.cases[sw.Assign], c.List...)
+				}
+			}
+		}
+		return true
+	})
 
 	// A reference is identified the way the extractor records it. Two calls of
 	// one name can start at the same position (a.F().F()); when they denote
@@ -133,6 +146,9 @@ func goDecl(id *ast.Ident) any {
 func (x *goExternalScope) selected(sel *ast.SelectorExpr) []goExternalTarget {
 	if t := x.packageMember(sel); t != nil {
 		return t
+	}
+	if !sel.Sel.IsExported() {
+		return nil
 	}
 	receiver := x.typeOf(sel.X, 0)
 	if receiver == nil {
@@ -319,8 +335,10 @@ func (x *goExternalScope) namedType(typ ast.Expr, depth int) []goExternalTarget 
 	return nil
 }
 
-// origin returns the package of the call or value that e is derived from, for
-// an e whose type the file does not state.
+// origin returns something of each package that the type of e can come from, for
+// an e whose type the file does not state. It is what tells that a method call
+// may lead to another module; more than one package means that it is not known
+// which.
 func (x *goExternalScope) origin(e ast.Expr, depth int) []goExternalTarget {
 	if depth > goMaxInference {
 		return nil
@@ -330,9 +348,20 @@ func (x *goExternalScope) origin(e ast.Expr, depth int) []goExternalTarget {
 		return x.origin(e.X, depth+1)
 	case *ast.StarExpr:
 		return x.origin(e.X, depth+1)
+	case *ast.UnaryExpr: // &x, <-x and, in a range clause, range x
+		return x.origin(e.X, depth+1)
 	case *ast.IndexExpr:
 		return x.origin(e.X, depth+1)
+	case *ast.SliceExpr:
+		return x.origin(e.X, depth+1)
+	case *ast.CompositeLit:
+		return x.packagesIn(e.Type, depth+1)
+	case *ast.TypeAssertExpr:
+		return x.packagesIn(e.Type, depth+1)
 	case *ast.CallExpr:
+		if fun, ok := e.Fun.(*ast.Ident); ok && (fun.Name == "new" || fun.Name == "make") && goDecl(fun) == nil && len(e.Args) > 0 {
+			return x.packagesIn(e.Args[0], depth+1)
+		}
 		return x.origin(e.Fun, depth+1)
 	case *ast.SelectorExpr:
 		if t := x.packageMember(e); t != nil {
@@ -341,13 +370,82 @@ func (x *goExternalScope) origin(e ast.Expr, depth int) []goExternalTarget {
 		if t := x.typeOf(e.X, depth+1); t != nil {
 			return t
 		}
+		if typ := goFieldType(e, depth); typ != nil {
+			return x.packagesIn(typ, depth+1)
+		}
 		return x.origin(e.X, depth+1)
 	case *ast.Ident:
-		if assign, ok := goDecl(e).(*ast.AssignStmt); ok && len(assign.Rhs) == 1 {
-			return x.origin(assign.Rhs[0], depth+1)
+		switch d := goDecl(e).(type) {
+		case *ast.FuncDecl:
+			return x.packagesIn(d.Type, depth+1)
+		case *ast.TypeSpec:
+			return x.packagesIn(e, depth+1)
+		case *ast.AssignStmt:
+			if types := x.cases[d]; types != nil {
+				var out []goExternalTarget
+				for _, typ := range types {
+					out = append(out, x.packagesIn(typ, depth+1)...)
+				}
+				return out
+			}
+			if len(d.Rhs) == 1 {
+				return x.origin(d.Rhs[0], depth+1)
+			}
 		}
-		if _, value := goDeclared(e); value != nil {
+		typ, value := goDeclared(e)
+		if typ != nil {
+			return x.packagesIn(typ, depth+1)
+		}
+		if value != nil {
 			return x.origin(value, depth+1)
+		}
+	}
+	return nil
+}
+
+// packagesIn returns the names of other packages in typ that a method called on
+// a value of the type, or on what is taken out of it, can come from.
+func (x *goExternalScope) packagesIn(typ ast.Expr, depth int) []goExternalTarget {
+	if depth > goMaxInference {
+		return nil
+	}
+	fields := func(list *ast.FieldList, embedded bool) (out []goExternalTarget) {
+		if list == nil {
+			return nil
+		}
+		for _, field := range list.List {
+			if !embedded || len(field.Names) == 0 {
+				out = append(out, x.packagesIn(field.Type, depth+1)...)
+			}
+		}
+		return out
+	}
+	switch t := typ.(type) {
+	case *ast.ParenExpr:
+		return x.packagesIn(t.X, depth+1)
+	case *ast.StarExpr:
+		return x.packagesIn(t.X, depth+1)
+	case *ast.ArrayType:
+		return x.packagesIn(t.Elt, depth+1)
+	case *ast.Ellipsis:
+		return x.packagesIn(t.Elt, depth+1)
+	case *ast.ChanType:
+		return x.packagesIn(t.Value, depth+1)
+	case *ast.MapType:
+		return append(x.packagesIn(t.Key, depth+1), x.packagesIn(t.Value, depth+1)...)
+	case *ast.IndexExpr:
+		return append(x.packagesIn(t.X, depth+1), x.packagesIn(t.Index, depth+1)...)
+	case *ast.FuncType:
+		return fields(t.Results, false)
+	case *ast.StructType:
+		return fields(t.Fields, true)
+	case *ast.InterfaceType:
+		return fields(t.Methods, true)
+	case *ast.SelectorExpr:
+		return x.packageMember(t)
+	case *ast.Ident:
+		if spec, ok := goDecl(t).(*ast.TypeSpec); ok {
+			return x.packagesIn(spec.Type, depth+1)
 		}
 	}
 	return nil

@@ -15,9 +15,11 @@ type Report struct {
 	Skipped      []Skipped    `json:"skipped,omitempty"`
 	// NotAsked lists clones left out for another clone of the same module.
 	NotAsked []NotAsked `json:"notAsked,omitempty"`
-	// UnlinkedCalls counts method calls that may belong to the answer, but
-	// whose receiver type would have to be inferred across repositories.
-	UnlinkedCalls int `json:"unlinkedCalls,omitempty"`
+	// UnlinkedCalls is how many method calls at least may belong to the answer,
+	// but are not in it because the calling file does not state their receiver
+	// type. There can be more: a field or variable of another file does not tell
+	// where its type comes from. It is nil when the answer cannot lack such calls.
+	UnlinkedCalls *int `json:"unlinkedCallsAtLeast,omitempty"`
 }
 
 // NotAsked names the clones of a module that could hold more of the answer, but
@@ -67,11 +69,15 @@ func (s *Set) Report(refs []query.SymbolRef) *Report {
 	}
 	slices.SortStableFunc(used[1:], func(a, b *Repo) int { return strings.Compare(a.Name, b.Name) })
 
-	out := &Report{Repositories: make([]RepoReport, len(used)), UnlinkedCalls: 0}
-	for call := range s.unlinked {
-		if call.repo.failure == nil {
-			out.UnlinkedCalls++
+	out := &Report{Repositories: make([]RepoReport, len(used))}
+	if s.methods {
+		n := 0
+		for call := range s.unlinked {
+			if call.repo.failure == nil {
+				n++
+			}
 		}
+		out.UnlinkedCalls = &n
 	}
 	inParallel(len(used), func(i int) {
 		r := used[i]

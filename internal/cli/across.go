@@ -105,8 +105,10 @@ func writeReport(w io.Writer, r *across.Report, note string) {
 		}
 		_, _ = fmt.Fprintf(w, "Not asked: %s; %s is used for %s\n", clones, n.Used, n.Module)
 	}
-	if r.UnlinkedCalls > 0 {
-		_, _ = fmt.Fprintf(w, "Not listed: %d calls that may belong here; their receiver type is not written in the calling file\n", r.UnlinkedCalls)
+	if n := r.UnlinkedCalls; n != nil && *n > 0 {
+		_, _ = fmt.Fprintf(w, "Not listed: at least %d method calls that may belong here; the calling file does not state their receiver type\n", *n)
+	} else if n != nil {
+		_, _ = fmt.Fprintln(w, "Not listed: method calls, if any, whose receiver type the calling file does not state")
 	}
 	if note != "" {
 		_, _ = fmt.Fprintln(w, note)
@@ -259,6 +261,9 @@ func findCallPathAcross(idx *indexer.Indexer, scopes []string, local PathResult,
 		refs[i] = SymbolRef{Repo: s.Symbol.Repo}
 	}
 	result.Report = set.Report(refs)
+	if result.Status == "ok" {
+		result.Report.UnlinkedCalls = nil // the path does not rest on them
+	}
 	return result, set.Err()
 }
 

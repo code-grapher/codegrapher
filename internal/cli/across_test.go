@@ -108,8 +108,8 @@ func TestAcrossRepos(t *testing.T) {
 
 		r = runAcross(t, "callers", "Send", "-p", core)
 		wantRefs(t, r.Callers, "app:app.go:9:Notify")
-		if r.UnlinkedCalls != 1 {
-			t.Errorf("unlinked calls = %d, want the one in Guess", r.UnlinkedCalls)
+		if n := r.UnlinkedCalls; n == nil || *n != 1 {
+			t.Errorf("unlinked calls = %v, want the one in Guess", n)
 		}
 		wantRefs(t, runAcross(t, "impact", "inner", "-p", core).Affected,
 			":core.go:11:inner", ":core.go:9:Greet", "app:app.go:5:Run")
@@ -238,13 +238,13 @@ func TestAcrossReposAgreesWithSharedIndex(t *testing.T) {
 		wantRefs(t, runAcross(t, "callers", "Make", "-p", base).Callers, "user:a.go:24:Inferred", "user:a.go:32:Chain")
 		do := runAcross(t, "callers", "Do", "-p", base)
 		wantRefs(t, do.Callers, ":base.go:11:Do", "user:a.go:12:Field", "user:a.go:18:Declared", "user:a.go:22:Literal")
-		if do.UnlinkedCalls != 2 {
-			t.Errorf("unlinked calls = %d, want those in Inferred and Chain", do.UnlinkedCalls)
+		if n := do.UnlinkedCalls; n == nil || *n != 2 {
+			t.Errorf("unlinked calls = %v, want those in Inferred and Chain", n)
 		}
 		wantRefs(t, runAcross(t, "callers", "Do", "-p", other).Callers, "user:a.go:20:Typed", "user:a.go:28:Shadowed")
 		promoted := runAcross(t, "callers", "Promoted", "-p", base)
-		if len(promoted.Callers) != 0 || promoted.UnlinkedCalls != 1 {
-			t.Errorf("Promoted: callers %v, unlinked %d; want none, 1", promoted.Callers, promoted.UnlinkedCalls)
+		if n := promoted.UnlinkedCalls; len(promoted.Callers) != 0 || n == nil || *n != 1 {
+			t.Errorf("Promoted: callers %v, unlinked %v; want none, 1", promoted.Callers, promoted.UnlinkedCalls)
 		}
 	})
 
@@ -484,6 +484,69 @@ func TestAcrossReposNamesWhatMayBeMissing(t *testing.T) {
 			t.Errorf("a clone that does not use this module is named:\n%s", out)
 		}
 	})
+}
+
+// Calls that are not listed are counted when the calling file shows where the
+// receiver comes from, and the count is never presented as complete.
+func TestAcrossReposCountsUnlinkedCalls(t *testing.T) {
+	dir := t.TempDir()
+	core := coreRepo(t, filepath.Join(dir, "core"))
+	app := repo(t, filepath.Join(dir, "app"), map[string]string{
+		"go.mod": requireCore("example.com/acme/app", "v1.0.0"),
+		"a.go": `package app
+
+import "example.com/acme/core"
+
+type wrapped struct{ *core.Client }
+
+type pool struct{ byName map[string]*core.Client }
+
+func Promoted(w wrapped) { w.Send() }
+
+func Ranged(list []*core.Client) { for _, c := range list { c.Send() } }
+
+func FromMap(m map[string]*core.Client) { m["a"].Send() }
+
+func FromField(p pool) { p.byName["a"].Send() }
+
+func FromMapOK(m map[string]*core.Client) { c, ok := m["a"]; if ok { c.Send() } }
+
+func Switched(v any) { switch c := v.(type) { case *core.Client: c.Send() } }
+
+func local() *core.Client { return nil }
+
+func FromLocal() { local().Send() }
+
+func Received(ch chan *core.Client) { (<-ch).Send() }
+
+type service struct{ client *core.Client }
+
+var shared *core.Client
+`,
+		"b.go": "package app\n\nfunc OtherFile(s service) { s.client.Send() }\n",
+	})
+	r := runAcross(t, "callers", "Send", "-p", core)
+	wantRefs(t, r.Callers)
+	if n := r.UnlinkedCalls; n == nil || *n != 8 {
+		t.Errorf("unlinked calls = %v, want 8", *n)
+	}
+	contains(t, mustRun(t, "callers", "Send", "-p", core, "--across-repos"), "at least 8 method calls")
+
+	// Only another file states the type: such calls are not counted, but the
+	// answer still says that it leaves some out.
+	if err := os.Remove(filepath.Join(app, "a.go")); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, app, map[string]string{"a.go": "package app\n\nimport \"example.com/acme/core\"\n\ntype service struct{ client *core.Client }\n"})
+	reindex(t, app)
+	if r := runAcross(t, "callers", "Send", "-p", core); r.UnlinkedCalls == nil || *r.UnlinkedCalls != 0 {
+		t.Errorf("unlinked calls = %v, want 0 as a lower bound", r.UnlinkedCalls)
+	}
+	contains(t, mustRun(t, "callers", "Send", "-p", core, "--across-repos"), "Not listed: method calls")
+	// A function has no receiver, so its callers are all known.
+	if out := mustRun(t, "callers", "Greet", "-p", core, "--across-repos"); strings.Contains(out, "Not listed") {
+		t.Errorf("the callers of a function are called incomplete:\n%s", out)
+	}
 }
 
 func TestAcrossReposFindsClones(t *testing.T) {

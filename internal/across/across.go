@@ -27,6 +27,7 @@ type Set struct {
 	links    map[link]bool
 	results  map[*Repo]int
 	unlinked map[unlinkedCall]bool
+	methods  bool // method calls were looked for, and some may be missing
 }
 
 // link says that an answer used a declaration of used in user, which imports it
@@ -209,6 +210,7 @@ func (s *Set) Users(targets []Located) []Located {
 		if !s.mayUse(r, declaring) || !r.open() {
 			continue
 		}
+		s.methods = s.methods || len(methods) > 0
 		out = append(out, s.usersIn(r, names, func(ref model.ExternalReference, l link) (Located, bool) {
 			for _, t := range bySymbol[symbol{ref.Package, ref.Receiver, ref.Name}] {
 				if t.Repo == l.used.repo && t.Repo.declares(t.Node, ref) {
@@ -322,6 +324,7 @@ func (s *Set) Used(r *Repo, st *store.Store, nodes []model.Node) []Located {
 	files := map[string]string{}
 	for i, n := range nodes {
 		ids[i], files[n.ID] = n.ID, n.FilePath
+		s.methods = s.methods || n.Language == model.LangGo && (n.Kind == model.KindFunction || n.Kind == model.KindMethod)
 	}
 	refs, err := st.ExternalRefsFrom(ids)
 	if err != nil {
