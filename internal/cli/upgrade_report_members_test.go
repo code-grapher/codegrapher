@@ -1,0 +1,391 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/specscore/codegrapher/internal/upgrade"
+)
+
+// libraryPair puts two versions of the library in a new module cache.
+func libraryPair(t *testing.T, before, after string) string {
+	t.Helper()
+	cache := moduleCache(t)
+	inCache(t, cache, libModule, "v1.0.0", map[string]string{"lib.go": before})
+	inCache(t, cache, libModule, "v1.1.0", map[string]string{"lib.go": after})
+	return cache
+}
+
+func reasonOf(t *testing.T, m upgrade.Module, symbol, reason string) {
+	t.Helper()
+	if n := nameIn(t, m.Unchecked.Group, symbol); !strings.Contains(n.Reason, reason) {
+		t.Errorf("reason for %s = %q, want %q", symbol, n.Reason, reason)
+	}
+}
+
+const libImport = "import \"example.com/acme/lib\"\n\n"
+
+// AC types-across-files
+func TestUpgradeReportTypesAcrossFiles(t *testing.T) {
+	libraryPair(t, "package lib\n\ntype Client struct{ Name string }\n\nfunc (*Client) Send() {}\n\nfunc (*Client) Stay() {}\n\ntype Base struct{}\n\nfunc (Base) Valid() {}\n",
+		"package lib\n\ntype Client struct{ Name string }\n\nfunc (*Client) Stay() {}\n\ntype Base struct{}\n")
+	app := consumer(t, "v1.0.0", map[string]string{
+		"a.go":        "package app\n\n" + libImport + "type S struct{ c *lib.Client }\n\ntype own struct{ lib.Base }\n\nfunc client() *lib.Client { return nil }\n",
+		"b.go":        "package app\n\nfunc (s *S) Run(o own) string {\n\ts.c.Send()\n\ts.c.Stay()\n\to.Valid()\n\treturn client().Name\n}\n",
+		"a_test.go":   "package app\n\nfunc check(s S) { s.c.Send() }\n",
+		"out_test.go": "package app_test\n\nimport \"example.com/acme/app/deep\"\n\nfunc check() { deep.C.Send() }\n",
+		"deep/d.go":   "package deep\n\n" + libImport + "var C lib.Client\n",
+		"other_js.go": "package app\n\nfunc other(s S) { s.c.Send() }\n", "other_plan9.go": "package app\n\nfunc other(s S) { s.c.Send() }\n",
+	})
+	m := upgradeReport(t, app, libModule+"@v1.1.0")
+	wantNames(t, "gone", m.Gone, "lib.Base.Valid", "lib.Client.Send")
+	wantNames(t, "unchecked", m.Unchecked.Group)
+	var lines []string
+	for _, u := range nameIn(t, m.Gone, "lib.Client.Send").Uses {
+		lines = append(lines, u.FilePath+" "+u.Name)
+	}
+	if want := []string{"b.go Run", "a_test.go check", "out_test.go check"}; !slices.Equal(lines, want) {
+		t.Errorf("uses = %q, want %q", lines, want)
+	}
+	if m.NoChangeFound != 4 { // Client, Base, Stay, Name
+		t.Errorf("without a change = %d", m.NoChangeFound)
+	}
+	if m.OtherFiles != 2 || m.StaleFiles != 0 {
+		t.Errorf("files without types: %d for other platforms, %d stale", m.OtherFiles, m.StaleFiles)
+	}
+	contains(t, mustRun(t, "upgrade-report", libModule+"@v1.1.0", "-p", app), "Uses may be missing: a build on this machine leaves out")
+
+	// A file that changed since keeps what the index says, and is counted.
+	writeFiles(t, app, map[string]string{"b.go": "package app\n\n\n\n"})
+	m = upgradeReport(t, app, libModule+"@v1.1.0")
+	if m.StaleFiles != 1 {
+		t.Errorf("stale files = %d", m.StaleFiles)
+	}
+	contains(t, mustRun(t, "upgrade-report", libModule+"@v1.1.0", "-p", app), "1 file changed since the index was built", "codegrapher sync")
+}
+
+// AC unstated-types: what cannot be resolved is counted, not dropped.
+func TestUpgradeReportUnresolvedTypes(t *testing.T) {
+	lib := "package lib\n\ntype T struct{ Name string }\n\nfunc (T) Do() {}\n\nfunc New() T { return T{} }\n"
+	libraryPair(t, lib, lib)
+	app := consumer(t, "v1.0.0", map[string]string{
+		"go.mod": "module example.com/acme/app\n\ngo 1.24\n\nrequire (\n\t" + libModule + " v1.0.0\n\texample.com/acme/far v0.1.0\n)\n",
+		"a.go":   "package app\n\nimport \"example.com/acme/far\"\n\ntype S struct{ f far.F }\n",
+		"b.go":   "package app\n\n" + libImport + "func Run(s S) { s.f.T.Do(); s.f.Unrelated(); lib.New() }\n",
+		// Left out here, so only the index speaks for it.
+		"c.go": "//go:build special\n\npackage app\n\n" + libImport + "func c() string { t := lib.New(); t.Do(); return t.Name }\n",
+	})
+	m := upgradeReport(t, app, libModule+"@v1.1.0")
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib", "lib.?.Do", "lib.?.Do")
+	reasonOf(t, m, "lib", "fields")
+	reasons := map[string]int{}
+	for _, r := range m.Unchecked.Reasons {
+		reasons[r.Reason] = r.Uses
+	}
+	if len(reasons) != 3 || m.Unchecked.UsesAtLeast != 3 {
+		t.Errorf("reasons = %v", m.Unchecked.Reasons)
+	}
+	if len(m.Unavailable) != 1 || m.Unavailable[0].Module != "example.com/acme/far" {
+		t.Errorf("unavailable = %+v", m.Unavailable)
+	}
+}
+
+// AC checked-members
+func TestUpgradeReportMembers(t *testing.T) {
+	const same = "\n\ntype Inner struct{ Deep int }\n\ntype Same struct{ Inner; A int }\n\nfunc (Same) Get() int { return 0 }\n\ntype Doer interface{ Do() }\n\ntype Both interface{ Doer }\n\nfunc New() Same { return Same{} }\n"
+	libraryPair(t, "package lib"+same+"\ntype Changed struct{ Keep int; Drop, Only int }\n\ntype E1 struct{}\n\nfunc (E1) Move() {}\n\ntype E2 struct{}\n\ntype Mixed struct{ E1; E2 }\n\ntype Plain struct{ A, B int }\n\ntype Shell struct{ E1 }\n\nfunc (Shell) Lost() {}\n\nfunc (Shell) Hidden() {}\n",
+		"package lib"+same+"\ntype Changed struct{ Keep int; New int }\n\ntype E1 struct{}\n\nfunc (E1) Move() {}\n\ntype E2 struct{}\n\nfunc (E2) Move() {}\n\ntype Mixed struct{ E1; E2 }\n\ntype Plain struct{ A, B, C int }\n\ntype Shell struct{ E1 }\n\ntype shell = Shell\n\nfunc (shell) Hidden() {}\n")
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\n" + libImport +
+		"func Run(b lib.Both, c lib.Changed, m lib.Mixed, h lib.Shell) {\n\th.Lost()\n\th.Hidden()\n\ts := lib.New()\n\t_ = s.Get() + s.A + s.Deep\n\tb.Do()\n\t_ = c.Keep + c.Drop\n\tm.Move()\n\t_ = []lib.Plain{{1, 2}}\n\t_ = lib.Changed{Only: 1}\n}\n"})
+	m := upgradeReport(t, app, libModule+"@v1.1.0")
+	wantNames(t, "gone", m.Gone, "lib.Shell.Lost") // E1 does not provide it
+	wantNames(t, "changed", m.Changed, "lib.Changed", "lib.Plain")
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib.Changed.Drop", "lib.Changed.Only", "lib.Mixed.Move", "lib.Plain")
+	reasonOf(t, m, "lib.Changed.Drop", "field")
+	if n := nameIn(t, m.Unchecked.Group, "lib.Plain"); len(n.ChangedFields) != 0 {
+		t.Errorf("A and B did not change: %+v", n)
+	}
+	// Both, Mixed, Shell, New; Get, A, Deep, Do, Keep, Hidden
+	if m.NoChangeFound != 10 {
+		t.Errorf("without a change = %d", m.NoChangeFound)
+	}
+}
+
+// AC promoted-from-other-module: the library's new version selects a newer
+// version of a module whose type it embeds.
+func TestUpgradeReportPromotedFromOtherModule(t *testing.T) {
+	cache := moduleCache(t)
+	const far = "example.com/acme/far"
+	lib := map[string]string{"lib.go": "package lib\n\nimport \"example.com/acme/far\"\n\ntype T struct{ far.Base }\n"}
+	with := func(v string) map[string]string {
+		return map[string]string{"lib.go": lib["lib.go"], "go.mod": "module " + libModule + "\n\ngo 1.24\n\nrequire " + far + " " + v + "\n"}
+	}
+	inCache(t, cache, libModule, "v1.0.0", with("v0.1.0"))
+	inCache(t, cache, libModule, "v1.0.1", with("v0.1.0"))
+	inCache(t, cache, libModule, "v1.1.0", with("v0.2.0"))
+	inCache(t, cache, libModule, "v1.2.0", with("v0.3.0"))
+	inCache(t, cache, far, "v0.1.0", map[string]string{"far.go": "package far\n\ntype Base struct{}\n\nfunc (Base) Do() {}\n"})
+	inCache(t, cache, far, "v0.2.0", map[string]string{"far.go": "package far\n\ntype Base struct{}\n"})
+	app := consumer(t, "", map[string]string{
+		"go.mod": "module example.com/acme/app\n\ngo 1.24\n\nrequire (\n\t" + libModule + " v1.0.0\n\t" + far + " v0.1.0 // indirect\n)\n",
+		"app.go": "package app\n\n" + libImport + "func Run(t lib.T) { t.Do() }\n"})
+	wantNames(t, "unchanged", upgradeReport(t, app, libModule+"@v1.0.1").Unchecked.Group)
+	for _, v := range []string{"v1.1.0", "v1.2.0"} { // the method is gone; the newer version is not here
+		wantNames(t, v, upgradeReport(t, app, libModule+"@"+v).Unchecked.Group, "lib.T.Do")
+	}
+}
+
+// AC old-go-mod: before Go 1.17, go.mod does not list all dependencies.
+func TestUpgradeReportOldGoMod(t *testing.T) {
+	cache := moduleCache(t)
+	const far, mid = "example.com/acme/far", "example.com/acme/mid"
+	goMod := func(mod, requires string) string {
+		return "module " + mod + "\n\ngo 1.16\n\nrequire (\n" + requires + ")\n"
+	}
+	for _, v := range []string{"v1.0.0", "v1.0.5", "v1.1.0"} {
+		inCache(t, cache, libModule, v, map[string]string{"go.mod": goMod(libModule, "\t"+far+" v0.1.0\n"),
+			"lib.go": "package lib\n\nimport \"example.com/acme/far\"\n\nfunc New() far.F { return far.F{} }\n\ntype T struct{ far.F }\n\ntype List []int\n\ntype Like Named\n\ntype Named struct{ A int }\n"})
+	}
+	inCache(t, cache, mid, "v1.0.0", map[string]string{"go.mod": goMod(mid, "\t"+libModule+" v1.0.5\n"), "mid.go": "package mid\n"})
+	inCache(t, cache, far, "v0.1.0", map[string]string{"far.go": "package far\n\ntype F struct{}\n\nfunc (F) Do() {}\n"})
+	app := consumer(t, "", map[string]string{"go.mod": goMod("example.com/acme/app", "\t"+libModule+" v1.0.0\n\t"+mid+" v1.0.0\n"),
+		"app.go": "package app\n\n" + libImport + "func Run(t lib.T) { lib.New().Do(); t.Do(); _ = lib.Like{A: 1} }\n"})
+	m := upgradeReport(t, app, libModule+"@v1.1.0")
+	if m.InUse.Version != "v1.0.5" || len(m.Unavailable) != 0 {
+		t.Errorf("in use = %+v, unavailable %+v", m.InUse, m.Unavailable)
+	}
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib.Like.A")
+	reasonOf(t, m, "lib.Like.A", "declared through")
+
+	// Without that list, the report says what is missing.
+	if err := os.Remove(filepath.Join(cache, "cache", "download", filepath.FromSlash(libModule), "@v", "v1.0.5.mod")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(cache, "cache", "download", filepath.FromSlash(libModule), "@v", "v1.0.0.mod")); err != nil {
+		t.Fatal(err)
+	}
+	m = upgradeReport(t, app, libModule+"@v1.1.0")
+	if len(m.Unavailable) != 1 || m.Unavailable[0].Module != far || m.Unavailable[0].Fix != "go mod download" {
+		t.Errorf("unavailable = %+v", m.Unavailable)
+	}
+}
+
+// AC moved-type: the type has another name now, and the old one stands for it.
+func TestUpgradeReportMovedType(t *testing.T) {
+	cache := moduleCache(t)
+	inCache(t, cache, libModule, "v1.0.0", map[string]string{"lib.go": "package lib\n\ntype P struct{}\n\ntype T struct {\n\tKeep string\n\tLost int\n\tOther []P\n\tTag int `json:\"a\"`\n\tDeep int\n}\n"})
+	inCache(t, cache, libModule, "v1.1.0", map[string]string{"lib.go": "package lib\n\nimport \"example.com/acme/lib/sub\"\n\ntype P = sub.P\n\ntype T = sub.T\n",
+		"sub/sub.go": "package sub\n\ntype P struct{}\n\ntype Base struct{ Deep int }\n\ntype T struct {\n\tKeep string\n\tOther []P\n\tTag int `json:\"b\"`\n\tBase\n}\n"})
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\n" + libImport + "func Run(t lib.T) { _, _, _, _ = t.Keep, t.Lost, t.Other, t.Tag; _ = lib.T{Deep: 1} }\n"})
+	m := upgradeReport(t, app, libModule+"@v1.1.0")
+	wantNames(t, "changed", m.Changed, "lib.T")
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib.T.Deep", "lib.T.Lost", "lib.T.Other", "lib.T.Tag")
+}
+
+// AC hidden-receiver
+func TestUpgradeReportHiddenReceiver(t *testing.T) {
+	libraryPair(t, "package lib\n\ntype T struct{}\n\nfunc (*T) M() {}\n\nfunc (*T) N() {}\n\ntype L[E any] struct{}\n\nfunc (*L[E]) Add(e E) {}\n\nfunc Map[A, B any](a A) (b B) { return }\n\nfunc Any[A any](a A) {}\n",
+		"package lib\n\ntype T struct{}\n\ntype hidden = T\n\ntype pointer = *hidden\n\nfunc (*hidden) M() {}\n\nfunc (pointer) N() {}\n\ntype L[X any] struct{}\n\nfunc (*L[X]) Add(e X) {}\n\nfunc Map[In, Out any](a In) (b Out) { return }\n\nfunc Any[A comparable](a A) {}\n")
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\n" + libImport + "func Run(t *lib.T, l *lib.L[int]) { t.M(); t.N(); l.Add(1); _ = lib.Map[int, int](1); lib.Any(1) }\n"})
+	m := upgradeReport(t, app, libModule+"@v1.1.0")
+	wantNames(t, "gone", m.Gone)
+	wantNames(t, "unchecked", m.Unchecked.Group)
+	wantNames(t, "changed", m.Changed, "lib.Any", "lib.T.N")
+	if n := nameIn(t, m.Changed, "lib.Any"); n.Before != "func Any[A any](a A)" || n.After != "func Any[A comparable](a A)" {
+		t.Errorf("a changed constraint is not shown: %q, %q", n.Before, n.After)
+	}
+}
+
+// AC two-majors
+func TestUpgradeReportTwoMajorVersions(t *testing.T) {
+	cache := moduleCache(t)
+	inCache(t, cache, libModule, "v1.0.0", map[string]string{"lib.go": goLibrary})
+	inCache(t, cache, libModule+"/v2", "v2.0.0", map[string]string{"lib.go": goLibraryNext})
+	inCache(t, cache, libModule+"/v2", "v2.1.0", map[string]string{"lib.go": goLibraryNext})
+	require := "module example.com/acme/app\n\ngo 1.24\n\nrequire (\n\t" + libModule + " v1.0.0\n\t" + libModule + "/v2 v2.0.0\n)\n"
+	app := consumer(t, "", map[string]string{"go.mod": require, "app.go": goConsumer})
+
+	mods := upgradeReports(t, app, libModule+"/v2@v2.1.0")
+	if len(mods) != 2 || mods[0].Requires != libModule+"/v2" || mods[1].Requires != libModule {
+		t.Fatalf("modules = %+v", mods)
+	}
+	wantNames(t, "gone for v2", mods[0].Gone)
+	wantNames(t, "gone for v1", mods[1].Gone, "lib.Removed")
+	if mods[0].ChangeImports || !mods[1].ChangeImports {
+		t.Errorf("change the imports: %v, %v", mods[0].ChangeImports, mods[1].ChangeImports)
+	}
+	contains(t, mustRun(t, "upgrade-report", libModule+"/v2@v2.1.0", "-p", app), "1 gone", "change the imports of "+libModule+" to "+libModule+"/v2")
+	// The other way round, v2 stays as it is.
+	inCache(t, cache, libModule, "v1.1.0", map[string]string{"lib.go": goLibrary})
+	if m := upgradeReport(t, app, libModule+"@v1.1.0"); m.Requires != libModule || m.NoChangeFound != 5 {
+		t.Errorf("v1 alone = %+v", m)
+	}
+	writeFiles(t, app, map[string]string{"new.go": "package app\n\nimport lib2 \"example.com/acme/lib/v2\"\n\nfunc New() { lib2.Same() }\n"})
+	reindex(t, app)
+	contains(t, mustRun(t, "upgrade-report", libModule+"@v1.1.0", "-p", app), "go.mod also requires "+libModule+"/v2, with at least 1 use")
+}
+
+// AC renamed-package
+func TestUpgradeReportRenamedPackage(t *testing.T) {
+	libraryPair(t, goLibrary, strings.Replace(goLibrary, "package lib", "package library", 1))
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": goConsumer,
+		"named.go": "package app\n\nimport lib \"example.com/acme/lib\"\n\nfunc Named() { lib.Same() }\n"})
+	m := upgradeReport(t, app, libModule+"@v1.1.0")
+	wantNames(t, "changed", m.Changed, "lib")
+	if n := nameIn(t, m.Changed, "lib"); n.Kind != "package" || n.After != "package library" || len(n.Uses) != 1 || n.Uses[0].FilePath != "app.go" {
+		t.Errorf("the package = %+v", n)
+	}
+}
+
+// AC build-constraints
+func TestUpgradeReportBuildConstraints(t *testing.T) {
+	cache := moduleCache(t)
+	inCache(t, cache, libModule, "v1.0.0", map[string]string{"lib.go": goLibrary, "gen.go": "//go:build ignore\n\npackage other\n"})
+	inCache(t, cache, libModule, "v1.1.0", map[string]string{
+		"lib.go": "package lib\n\nfunc Widened(a int) {}\n\nfunc Moved() {}\n",
+		"old.go": "//go:build ignore\n\npackage lib\n\nfunc Removed() {}\n", "tag.go": "//go:build legacy\n\npackage lib\n\nfunc Old() {}\n",
+		"same_windows.go": "package lib\n\nfunc Same() {}\n", "moved.go": "//go:build ignore\n\npackage lib\n\nfunc Moved(a int) {}\n"})
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": goConsumer})
+	m := upgradeReport(t, app, libModule+"@v1.1.0")
+	wantNames(t, "gone", m.Gone)
+	wantNames(t, "changed", m.Changed)
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib.Old", "lib.Removed", "lib.Same")
+	reasonOf(t, m, "lib.Removed", "build tag")
+	reasonOf(t, m, "lib.Same", "no longer declared on linux")
+
+	// Code for one platform needs the library only there, and what the go
+	// command ignores needs nothing.
+	app = consumer(t, "v1.0.0", map[string]string{"app_windows.go": goConsumer, "testdata/x.go": goConsumer, "_old/x.go": goConsumer})
+	m = upgradeReport(t, app, libModule+"@v1.1.0")
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib.Old", "lib.Removed")
+	if n := nameIn(t, m.Unchecked.Group, "lib.Old"); len(n.Uses) != 1 || n.Uses[0].FilePath != "app_windows.go" {
+		t.Errorf("uses = %+v", n.Uses)
+	}
+}
+
+// AC proof-command
+func TestUpgradeReportProof(t *testing.T) {
+	cache := moduleCache(t)
+	inCache(t, cache, libModule, "v1.0.0", map[string]string{"lib.go": goLibrary})
+	inCache(t, cache, libModule, "v1.1.0", map[string]string{"lib.go": goLibrary})
+	inCache(t, cache, "example.com/fork/lib", "v0.0.1", map[string]string{"lib.go": goLibrary, "go.mod": "module " + libModule + "\n"})
+	goMod := "module example.com/acme/app\n\ngo 1.24\n\nrequire " + libModule + " v1.0.0\n"
+	app := consumer(t, "", map[string]string{"app.go": goConsumer, "go.mod": goMod})
+	target := libModule + "@v1.1.0"
+	plain := "go get " + target + " && go build ./... && go test ./..."
+	check := func(files map[string]string, want string) {
+		t.Helper()
+		writeFiles(t, app, files)
+		reindex(t, app)
+		if m := upgradeReport(t, app, target); m.Prove != want || m.ChangeImports {
+			t.Errorf("prove = %q, want %q; change imports: %v", m.Prove, want, m.ChangeImports)
+		}
+		text := mustRun(t, "upgrade-report", target, "-p", app)
+		contains(t, text, "To prove it: "+want+"\n")
+	}
+	check(nil, plain)
+	fork := " => example.com/fork/lib v0.0.1\n"
+	check(map[string]string{"go.mod": goMod + "\nreplace " + libModule + fork}, "go mod edit -dropreplace="+libModule+" && "+plain)
+	check(map[string]string{"go.mod": goMod + "\nreplace " + libModule + " v1.0.0" + fork}, "go mod edit -dropreplace="+libModule+"@v1.0.0 && "+plain)
+	check(map[string]string{"go.mod": goMod, "go.work": "go 1.24\n\nuse .\n\nreplace " + libModule + fork},
+		"GOWORK=off go get "+target+" && GOWORK=off go build ./... && GOWORK=off go test ./...")
+
+	out, err := runCLI(t, "upgrade-report", libModule+"@v1.9.0", "-p", app, "--json")
+	if err == nil || !strings.Contains(out, `"missing"`) || !strings.Contains(out, `"prove"`) {
+		t.Errorf("a missing version: %v\n%s", err, out)
+	}
+}
+
+// AC workspace-version
+func TestUpgradeReportWorkspaceVersion(t *testing.T) {
+	cache := moduleCache(t)
+	inCache(t, cache, libModule, "v1.0.0", map[string]string{"lib.go": goLibrary})
+	inCache(t, cache, libModule, "v1.1.0", map[string]string{"lib.go": goLibraryNext})
+	inCache(t, cache, libModule, "v1.2.0", map[string]string{"lib.go": goLibraryNext})
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": goConsumer, "go.work": "go 1.24\n\nuse (\n\t.\n\t./tool\n)\n",
+		"tool/go.mod": "module example.com/acme/tool\n\ngo 1.24\n\nrequire " + libModule + " v1.1.0\n", "tool/t.go": "package tool\n"})
+	mods := upgradeReports(t, app, libModule+"@v1.2.0")
+	if len(mods) != 2 || mods[0].InUse.Version != "v1.1.0" { // the highest one applies to all
+		t.Errorf("in use = %+v", mods[0].InUse)
+	}
+}
+
+// AC import-names: a name that can come from two imports counts for the one
+// whose package goes by it.
+func TestUpgradeReportImportNames(t *testing.T) {
+	cache := moduleCache(t)
+	inCache(t, cache, "example.com/acme/go-one", "v1.0.0", map[string]string{"one.go": "package first\n\nfunc F() {}\n"})
+	inCache(t, cache, "example.com/acme/go-one", "v1.1.0", map[string]string{"one.go": "package first\n"})
+	inCache(t, cache, "example.com/acme/go-two", "v1.0.0", map[string]string{"two.go": "package second\n\nfunc F() {}\n"})
+	app := consumer(t, "", map[string]string{
+		"go.mod": "module example.com/acme/app\n\ngo 1.24\n\nrequire (\n\texample.com/acme/go-one v1.0.0\n\texample.com/acme/go-two v1.0.0\n)\n",
+		"app.go": "package app\n\nimport (\n\t\"example.com/acme/go-one\"\n\t\"example.com/acme/go-two\"\n)\n\nfunc One() { first.F() }\n\nfunc Two() { second.F() }\n"})
+	m := upgradeReport(t, app, "example.com/acme/go-one@v1.1.0")
+	wantNames(t, "gone", m.Gone, "first.F")
+	if n := nameIn(t, m.Gone, "first.F"); len(n.Uses) != 1 || n.Uses[0].Name != "One" {
+		t.Errorf("uses = %+v", n.Uses)
+	}
+	wantNames(t, "unchecked", m.Unchecked.Group)
+}
+
+// The text is short: totals by reason and the names with most uses.
+func TestUpgradeReportUncheckedText(t *testing.T) {
+	var before, after, source strings.Builder
+	before.WriteString("package lib\n\ntype T struct {\n")
+	after.WriteString("package lib\n\ntype T struct {\n")
+	source.WriteString("package app\n\n" + libImport)
+	for i, name := range []string{"A", "B", "C", "D", "E"} {
+		before.WriteString("\t" + name + " int\n")
+		after.WriteString("\t" + name + " string\n")
+		for j := range i + 1 {
+			source.WriteString("func f" + name + strings.Repeat("x", j) + "(t lib.T) { _ = t." + name + " }\n\n")
+		}
+	}
+	libraryPair(t, before.String()+"}\n", after.String()+"}\n")
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": source.String()})
+	text := mustRun(t, "upgrade-report", libModule+"@v1.1.0", "-p", app)
+	contains(t, text, "Unchecked: at least 15 uses", "lib.T.E (5), lib.T.D (4), lib.T.C (3) and 2 more; --limit 0 shows all")
+	contains(t, mustRun(t, "upgrade-report", libModule+"@v1.1.0", "-p", app, "--limit", "0"), "lib.T.C (3), lib.T.B (2), lib.T.A (1)\n")
+	if m := upgradeReport(t, app, libModule+"@v1.1.0"); len(m.Unchecked.Names) != 5 || len(m.Unchecked.Reasons) != 1 || m.Unchecked.Reasons[0].Uses != 15 {
+		t.Errorf("unchecked = %+v", m.Unchecked)
+	}
+	if m := upgradeReport(t, app, libModule+"@v1.1.0", "--limit", "2"); len(m.Unchecked.Names) != 2 || !m.Unchecked.Truncated {
+		t.Errorf("limited = %+v", m.Unchecked)
+	}
+}
+
+// AC hostile-library: a file that does not parse at all has no package name.
+// Its uses are unchecked, not dropped.
+func TestUpgradeReportHostileNesting(t *testing.T) {
+	hostile := goLibrary + "\nvar N " + strings.Repeat("[]", 200000) + "int\n"
+	libraryPair(t, hostile, hostile)
+	m := upgradeReport(t, consumer(t, "v1.0.0", map[string]string{"app.go": goConsumer}), libModule+"@v1.1.0")
+	if m.Unchecked.UsesAtLeast != 5 {
+		t.Errorf("unchecked = %+v", m.Unchecked)
+	}
+	reasonOf(t, m, "lib.Same", "lib.go does not parse")
+}
+
+// AC hostile-library: input made to exhaust memory does not.
+func TestUpgradeReportHostileSize(t *testing.T) {
+	names := make([]string, 16000)
+	for i := range names {
+		names[i] = "A" + strings.Repeat("a", i%3) + string(rune('a'+i%26)) + string(rune('a'+i/26%26)) + string(rune('a'+i/676))
+	}
+	long := "struct{ " + strings.Repeat("x int; ", 1500) + "}"
+	hostile := "package lib\n\ntype T struct {\n\t" + strings.Join(names, ", ") + " " + long + "\n}\n\nfunc F() {}\n\nvar X struct{ a, b struct{ a, b struct{ a, b struct{ a, b struct{ a, b struct{ a, b struct{ a, b " + long + " } } } } } } }\n"
+	libraryPair(t, hostile, strings.Replace(hostile, "func F() {}", "func F(a int) {}", 1))
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\n" + libImport + "func Run(t *lib.T) { lib.F(); _ = lib.X }\n"})
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	m := upgradeReport(t, app, libModule+"@v1.1.0")
+	runtime.ReadMemStats(&after)
+	wantNames(t, "changed", m.Changed, "lib.F")
+	if used := (after.TotalAlloc - before.TotalAlloc) >> 20; used > 400 {
+		t.Errorf("allocated %d MiB for a library file of %d KB", used, len(hostile)>>10)
+	}
+}

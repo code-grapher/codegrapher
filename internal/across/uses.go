@@ -18,10 +18,13 @@ type Module struct {
 	Dir  string // slash path below the repository root; "" is the root
 	File *gomod.File
 	Uses []Use
+	// Files are its indexed Go files, below the repository root, with the hash
+	// of the content that was indexed.
+	Files map[string]string
 }
 
 // Use is a use of a declaration of another module, or an import of a package
-// (with Kind model.EdgeImports, and Name "." when it is imported with a dot).
+// (with Kind model.EdgeImports, and the local name as Name, "" if it has none).
 type Use struct {
 	// Module is the path by which go.mod knows the module that holds Package.
 	Module string
@@ -40,7 +43,7 @@ func Uses(root string, stores []*store.Store) ([]Module, error) {
 	var out []*Module
 	for _, m := range here.bounds {
 		if m != nil {
-			byMod[m] = &Module{Path: m.path, Dir: m.dir, File: m.file}
+			byMod[m] = &Module{Path: m.path, Dir: m.dir, File: m.file, Files: map[string]string{}}
 			out = append(out, byMod[m])
 		}
 	}
@@ -49,11 +52,20 @@ func Uses(root string, stores []*store.Store) ([]Module, error) {
 		if _, ok := here.ref(n); m == nil || !ok {
 			return
 		}
-		if held := m.holder(ref.Package); held != "" && held != m.Path {
+		if held := m.Holder(ref.Package); held != "" && held != m.Path {
 			m.Uses = append(m.Uses, Use{held, ref, n})
 		}
 	}
 	for _, st := range stores {
+		files, err := st.GetAllFiles()
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			if m := byMod[here.owner(dirOf(f.Path))]; m != nil && f.Language == model.LangGo {
+				m.Files[f.Path] = f.ContentHash
+			}
+		}
 		refs, err := st.AllExternalRefs()
 		if err != nil {
 			return nil, err
@@ -73,9 +85,9 @@ func Uses(root string, stores []*store.Store) ([]Module, error) {
 		}
 		err = st.IterateNodesByKind(model.KindImport, func(n model.Node) error {
 			if n.Language == model.LangGo {
-				name := ""
-				if strings.HasPrefix(n.Signature, ". ") {
-					name = "."
+				name, _, ok := strings.Cut(n.Signature, " ")
+				if !ok {
+					name = ""
 				}
 				file := model.Node{Kind: model.KindFile, Language: n.Language, Name: path.Base(n.FilePath), FilePath: n.FilePath, StartLine: n.StartLine}
 				add(model.ExternalReference{Package: n.Name, Name: name, Kind: model.EdgeImports, Line: n.StartLine}, file)
@@ -94,8 +106,8 @@ func Uses(root string, stores []*store.Store) ([]Module, error) {
 	return mods, nil
 }
 
-// holder returns the longest module path known to m that can hold pkg.
-func (m *Module) holder(pkg string) string {
+// Holder returns the longest module path known to m that can hold pkg.
+func (m *Module) Holder(pkg string) string {
 	best := ""
 	consider := func(p string) {
 		if len(p) > len(best) && (pkg == p || strings.HasPrefix(pkg, p+"/")) {

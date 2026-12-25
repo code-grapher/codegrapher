@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -31,7 +33,8 @@ func newUpgradeReportCmd() *cobra.Command {
 		Long: `upgrade-report compares the version of a Go library that this repository uses
 with another one, and lists the used names that are gone, changed or deprecated
 there, with the functions that use them. It reads the library from Go's module
-cache or from a clone nearby, and downloads nothing.
+cache or from a clone nearby, and downloads nothing. Which methods and fields the
+code uses is resolved with Go's type checker, from the sources on this machine.
 
 It does not prove that an upgrade is safe: that takes a build and the tests. It
 cannot know about changed behaviour, uses through reflection or in generated
@@ -54,6 +57,9 @@ implements, or upgrades that the library's own requirements force.`,
 			defer func() { _ = idx.Close() }()
 
 			limits := upgrade.Limits{Names: limit, Uses: maxShownUses}
+			if wantsJSON(format, jsonOut) && cmd.Flags().Changed("limit") {
+				limits.Unchecked = limit
+			}
 			if limit == 0 {
 				limits.Uses = 0
 			}
@@ -67,7 +73,7 @@ implements, or upgrades that the library's own requirements force.`,
 			if wantsJSON(format, jsonOut) {
 				err = idx.encodeIndent(report)
 			} else {
-				writeUpgradeReport(cmd.OutOrStdout(), report)
+				writeUpgradeReport(cmd.OutOrStdout(), report, limit)
 			}
 			if err != nil {
 				return err
@@ -117,7 +123,7 @@ func openLibraryAnswer(cmd *cobra.Command, pathFlag string, refresh bool) (*answ
 
 // writeUpgradeReport writes the text answer: totals first, then the names that
 // need attention, then what the report does not know.
-func writeUpgradeReport(w io.Writer, r *upgrade.Report) {
+func writeUpgradeReport(w io.Writer, r *upgrade.Report, limit int) {
 	for i, m := range r.Modules {
 		if i > 0 {
 			_, _ = fmt.Fprintln(w)
@@ -125,18 +131,28 @@ func writeUpgradeReport(w io.Writer, r *upgrade.Report) {
 		if len(r.Modules) > 1 {
 			_, _ = fmt.Fprintln(w, bold(fmt.Sprintf("%s (%s)", m.Module, m.GoMod)))
 		}
-		writeModuleReport(w, r, m)
+		writeModuleReport(w, r, m, limit)
 	}
-	proof := fmt.Sprintf("go get %s@%s && go build ./... && go test ./...", r.Library, r.Version)
-	for _, m := range r.Modules {
-		if m.InUse.Module != r.Library {
-			proof = fmt.Sprintf("change the imports to %s, then go get %s@%s && go build ./... && go test ./...", r.Library, r.Library, r.Version)
+	for _, o := range r.Others {
+		_, _ = fmt.Fprintf(w, "\n%s also requires %s, with at least %s; this upgrade leaves them as they are\n", o.GoMod, o.Module, count(o.Uses, "use"))
+	}
+	_, _ = fmt.Fprint(w, "\nThis does not prove that the upgrade works. To prove it: ")
+	for i, m := range r.Modules {
+		if i > 0 {
+			_, _ = fmt.Fprint(w, "\nand: ")
 		}
+		if m.ChangeImports {
+			_, _ = fmt.Fprintf(w, "change the imports of %s to %s, then ", m.Requires, r.Library)
+		}
+		if dir := path.Dir(m.GoMod); dir != "." {
+			_, _ = fmt.Fprintf(w, "cd %s && ", across.ShellQuote(dir))
+		}
+		_, _ = fmt.Fprint(w, m.Prove)
 	}
-	_, _ = fmt.Fprintf(w, "\nThis does not prove that the upgrade works. To prove it: %s\n", proof)
+	_, _ = fmt.Fprintln(w)
 }
 
-func writeModuleReport(w io.Writer, r *upgrade.Report, m upgrade.Module) {
+func writeModuleReport(w io.Writer, r *upgrade.Report, m upgrade.Module, limit int) {
 	from := m.InUse.Module + " " + describeVersion(m.InUse)
 	if m.Missing != nil {
 		_, _ = fmt.Fprintln(w, bold(fmt.Sprintf("No report on %s to %s", from, r.Version)))
@@ -176,7 +192,7 @@ func writeModuleReport(w io.Writer, r *upgrade.Report, m upgrade.Module) {
 		return append(lines, deprecationLine(n)...)
 	})
 	writeGroup(w, "Deprecated", m.Deprecated, deprecationLine)
-	writeUnchecked(w, m.Unchecked)
+	writeUnchecked(w, m, limit)
 }
 
 func count(n int, what string) string {
@@ -252,25 +268,56 @@ func writeUses(w io.Writer, n upgrade.Name) {
 	}
 }
 
-// writeUnchecked names what was not compared, by reason, with the uses counted.
-func writeUnchecked(w io.Writer, u upgrade.Unchecked) {
-	if u.Total == 0 {
-		return
+// maxUncheckedNames is how many names an answer gives for each reason.
+const maxUncheckedNames = 3
+
+// writeUnchecked says what was not compared: the uses for each reason and the
+// names with most of them, all with limit 0.
+func writeUnchecked(w io.Writer, m upgrade.Module, limit int) {
+	u := m.Unchecked
+	if u.Total > 0 {
+		_, _ = fmt.Fprintln(w, bold(fmt.Sprintf("Unchecked: at least %s", count(u.UsesAtLeast, "use"))))
 	}
-	head := fmt.Sprintf("Unchecked: at least %s", count(u.UsesAtLeast, "use"))
-	if u.Truncated {
-		head += fmt.Sprintf(", of %d names; first %d shown, --limit 0 shows all", u.Total, len(u.Names))
-	}
-	_, _ = fmt.Fprintln(w, bold(head))
-	var reasons []string
-	names := map[string][]string{}
+	names := map[string][]upgrade.Name{}
 	for _, n := range u.Names {
-		if names[n.Reason] == nil {
-			reasons = append(reasons, n.Reason)
-		}
-		names[n.Reason] = append(names[n.Reason], fmt.Sprintf("%s (%d)", n.Symbol, n.UsesTotal))
+		names[n.Reason] = append(names[n.Reason], n)
 	}
-	for _, reason := range reasons {
-		_, _ = fmt.Fprintf(w, "  %s: %s\n", reason, strings.Join(names[reason], ", "))
+	for _, r := range u.Reasons {
+		list := names[r.Reason]
+		slices.SortStableFunc(list, func(a, b upgrade.Name) int { return cmp.Compare(b.UsesTotal, a.UsesTotal) })
+		if limit != 0 && len(list) > maxUncheckedNames {
+			list = list[:maxUncheckedNames]
+		}
+		shown := make([]string, len(list))
+		for i, n := range list {
+			shown[i] = fmt.Sprintf("%s (%d)", n.Symbol, n.UsesTotal)
+			if len(n.ChangedFields) > 0 {
+				shown[i] = fmt.Sprintf("%s (%d; changed: %s)", n.Symbol, n.UsesTotal, strings.Join(n.ChangedFields, ", "))
+			}
+		}
+		more := ""
+		if n := r.Names - len(list); n > 0 {
+			more = fmt.Sprintf(" and %d more; --limit 0 shows all", n)
+		}
+		_, _ = fmt.Fprintf(w, "  %d, %s: %s%s\n", r.Uses, r.Reason, strings.Join(shown, ", "), more)
+	}
+	if n := len(m.Unavailable); n > 0 {
+		first := m.Unavailable[0]
+		fix := first.Fix
+		more := ""
+		if n > 1 {
+			fix, more = "go mod download", fmt.Sprintf(" and %d more", n-1)
+		}
+		_, _ = fmt.Fprintf(w, "Uses may be missing: %s%s is not on this machine, so types that come from there are not known; fix: %s\n",
+			strings.TrimSpace(first.Module+" "+first.Version), more, fix)
+	}
+	if m.TimedOut {
+		_, _ = fmt.Fprintln(w, "Uses may be missing: resolving the types took too long, so only what the calling files state is known")
+	}
+	if m.OtherFiles > 0 {
+		_, _ = fmt.Fprintf(w, "Uses may be missing: a build on this machine leaves out %s, because of build constraints\n", count(m.OtherFiles, "file"))
+	}
+	if m.StaleFiles > 0 {
+		_, _ = fmt.Fprintf(w, "Uses may be missing: %s changed since the index was built; fix: codegrapher sync\n", count(m.StaleFiles, "file"))
 	}
 }

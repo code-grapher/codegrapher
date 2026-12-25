@@ -53,6 +53,7 @@ func inCache(t *testing.T, cache, mod, version string, files map[string]string) 
 	dir := filepath.Join(cache, filepath.FromSlash(p)+"@"+version)
 	writeFiles(t, dir, files)
 	writeFiles(t, cache, map[string]string{
+		"cache/download/" + p + "/@v/" + version + ".mod":  files["go.mod"],
 		"cache/download/" + p + "/@v/" + version + ".info": `{"Version":"` + version + `","Origin":{"VCS":"git","Hash":"0123456789abcdef0123456789abcdef01234567"}}`,
 	})
 	return dir
@@ -171,17 +172,18 @@ func TestUpgradeReportGroups(t *testing.T) {
 
 func TestUpgradeReportUnknownUses(t *testing.T) {
 	cache := moduleCache(t)
-	lib := "package lib\n\ntype T struct{}\n\nfunc New() *T { return nil }\n\nfunc (*T) Do() {}\n"
+	lib := "package lib\n\nimport \"example.com/acme/far\"\n\ntype T struct{ far.Base }\n\nfunc New() *T { return nil }\n\nfunc (*T) Do() {}\n\nfunc Far() far.Base { return far.Base{} }\n"
 	inCache(t, cache, libModule, "v1.0.0", map[string]string{"lib.go": lib})
 	inCache(t, cache, libModule, "v1.0.1", map[string]string{"lib.go": lib})
-	app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\nimport \"example.com/acme/lib\"\n\nfunc Run() { t := lib.New(); t.Do() }\n"})
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\nimport \"example.com/acme/lib\"\n\nfunc Run() { f := lib.Far(); f.Do() }\n",
+		"go.mod": "module example.com/acme/app\n\ngo 1.24\n\nrequire (\n\t" + libModule + " v1.0.0\n\texample.com/acme/far v0.1.0 // indirect\n)\n"})
 
 	m := upgradeReport(t, app, libModule+"@v1.0.1")
 	if m.Unchecked.UsesAtLeast < 1 || m.Gone.Total+m.Changed.Total+m.Deprecated.Total != 0 {
 		t.Errorf("AC unknown-uses: %+v", m)
 	}
 	text := mustRun(t, "upgrade-report", libModule+"@v1.0.1", "-p", app)
-	contains(t, text, "at least 1 use", "go build ./...", "go test ./...", "does not prove")
+	contains(t, text, "at least 1 use", "example.com/acme/far v0.1.0 is not on this machine", "go mod download example.com/acme/far@v0.1.0", "go build ./...", "go test ./...", "does not prove")
 	if strings.Contains(text, "is safe") {
 		t.Errorf("the report calls the upgrade safe:\n%s", text)
 	}
@@ -291,7 +293,7 @@ func TestUpgradeReportChangedTypes(t *testing.T) {
 
 	m := upgradeReport(t, app, libModule+"@v1.1.0")
 	wantNames(t, "changed", m.Changed, "lib.Config", "lib.Doer", "lib.Quiet")
-	wantNames(t, "unchecked", m.Unchecked.Group, "lib", "lib.Config")
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib", "lib.Config.Size")
 	if n := nameIn(t, m.Changed, "lib.Quiet"); !n.UnexportedOnly {
 		t.Error("lib.Quiet: only an unexported field differs")
 	}
@@ -396,8 +398,11 @@ func TestUpgradeReportSources(t *testing.T) {
 		if err == nil || !strings.Contains(out+err.Error(), "go mod download "+libModule+"@v1.9.0") {
 			t.Errorf("the missing version: %v\n%s", err, out)
 		}
-		if out, _ := runCLI(t, "upgrade-report", libModule+"@v1.9.0", "-p", app, "--json"); strings.Contains(out, "null") {
-			t.Errorf("no list instead of an empty one:\n%s", out)
+		out, _ = runCLI(t, "upgrade-report", libModule+"@v1.9.0", "-p", app, "--json")
+		for _, field := range []string{"gone", "changed", "deprecated", "noChangeFound", "unchecked", "null"} {
+			if strings.Contains(out, field) {
+				t.Errorf("%q in an answer without a comparison:\n%s", field, out)
+			}
 		}
 		if after := snapshotTree(t, filepath.Dir(cache)); !slices.Equal(before, after) {
 			t.Error("the module cache has changed")

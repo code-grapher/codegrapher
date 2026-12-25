@@ -1,6 +1,7 @@
 package upgrade
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,13 +20,16 @@ type inUse struct {
 	module.Version
 	folder string // instead of a version
 	by     string // the file with the directive that decided, or ""
+	// replaced is what the replace directive replaces, as the go command
+	// writes it.
+	replaced string
 }
 
 // selected returns the version of the library that applies to m, a module of
 // the repository at root: the one that go.mod requires, after the replace
 // directives of a go.work and of go.mod.
-func selected(root string, m across.Module, as string) inUse {
-	dir := filepath.Join(root, filepath.FromSlash(m.Dir))
+func (f *finder) selected(m across.Module, as string) inUse {
+	dir := filepath.Join(f.root, filepath.FromSlash(m.Dir))
 	out := inUse{Version: module.Version{Path: as}}
 	require := func(f *gomod.File) {
 		for _, r := range f.Requires {
@@ -35,6 +39,9 @@ func selected(root string, m across.Module, as string) inUse {
 		}
 	}
 	require(m.File)
+	if v := f.graph(m)[as]; semver.Compare(v, out.Version.Version) > 0 {
+		out.Version.Version = v
+	}
 	type directives struct {
 		dir, file string
 		list      []gomod.Replace
@@ -54,19 +61,69 @@ func selected(root string, m across.Module, as string) inUse {
 		}
 	}
 	for _, d := range order {
-		i := slices.IndexFunc(d.list, func(r gomod.Replace) bool { return r.OldPath == as && r.OldVersion == out.Version.Version })
-		if i < 0 {
-			i = slices.IndexFunc(d.list, func(r gomod.Replace) bool { return r.OldPath == as && r.OldVersion == "" })
-		}
-		if i < 0 {
+		r, ok := replacing(d.list, out.Version)
+		if !ok {
 			continue
 		}
-		if folder := d.list[i].Folder(d.dir); folder != "" {
-			return inUse{Version: out.Version, folder: folder, by: d.file}
+		replaced := module.Version{Path: as, Version: r.OldVersion}.String()
+		if folder := r.Folder(d.dir); folder != "" {
+			return inUse{Version: out.Version, folder: folder, by: d.file, replaced: replaced}
 		}
-		return inUse{Version: module.Version{Path: d.list[i].NewPath, Version: d.list[i].NewVersion}, by: d.file}
+		return inUse{Version: module.Version{Path: r.NewPath, Version: r.NewVersion}, by: d.file, replaced: replaced}
 	}
 	return out
+}
+
+// graph returns the versions that Go selects for m's dependencies, by module
+// path. It is nil when go.mod lists them all, as it does since Go 1.17; before,
+// it left out most that only dependencies require.
+func (f *finder) graph(m across.Module) map[string]string {
+	if newerGo(cmp.Or(m.File.Go, "1.16"), "1.16.99") {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if g, ok := f.graphs[m.Dir]; ok {
+		return g
+	}
+	g := map[string]string{}
+	seen := map[module.Version]bool{}
+	next := slices.Clone(m.File.Requires)
+	for len(next) > 0 && len(seen) < 100_000 { // the files are untrusted
+		req := next[len(next)-1]
+		next = next[:len(next)-1]
+		at := module.Version{Path: req.Path, Version: req.Version}
+		if seen[at] || req.Path == m.Path {
+			continue
+		}
+		seen[at] = true
+		if semver.Compare(req.Version, g[req.Path]) > 0 {
+			g[req.Path] = req.Version
+		}
+		var file *gomod.File
+		if by, ok := replacing(m.File.Replaces, at); !ok {
+			file = golib.CachedGoMod(f.cache, at)
+		} else if folder := by.Folder(filepath.Join(f.root, filepath.FromSlash(m.Dir))); folder == "" {
+			file = golib.CachedGoMod(f.cache, module.Version{Path: by.NewPath, Version: by.NewVersion})
+		} else if v := golib.Folder(folder, at.Path); v != nil {
+			file = v.GoMod
+		}
+		if file != nil {
+			next = append(next, file.Requires...)
+		}
+	}
+	f.graphs[m.Dir] = g
+	return g
+}
+
+// replacing returns the directive that applies to a version.
+func replacing(list []gomod.Replace, v module.Version) (gomod.Replace, bool) {
+	for _, version := range []string{v.Version, ""} {
+		if i := slices.IndexFunc(list, func(r gomod.Replace) bool { return r.OldPath == v.Path && r.OldVersion == version }); i >= 0 {
+			return list[i], true
+		}
+	}
+	return gomod.Replace{}, false
 }
 
 type work struct {
