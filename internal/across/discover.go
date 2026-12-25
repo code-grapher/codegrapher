@@ -83,9 +83,9 @@ func hostedOwners(root string) []string {
 		return nil
 	}
 	var owners []string
-	for _, h := range subfolders(filepath.Dir(host)) {
+	for _, h := range subfolders(filepath.Dir(host), true) {
 		if isHostName(filepath.Base(h)) {
-			owners = append(owners, subfolders(h)...)
+			owners = append(owners, subfolders(h, true)...)
 		}
 	}
 	return owners
@@ -95,18 +95,21 @@ func isHostName(name string) bool {
 	return strings.Contains(strings.Trim(name, "."), ".") && !strings.HasPrefix(name, ".")
 }
 
-// subfolders lists the visible folders in dir, links to folders included.
-func subfolders(dir string) []string {
+// subfolders lists the folders in dir that can hold code, and with links also
+// the links in it.
+func subfolders(dir string, links bool) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	var out []string
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".") || (!e.IsDir() && e.Type()&os.ModeSymlink == 0) {
+		name := e.Name()
+		if !e.IsDir() && (!links || e.Type()&os.ModeSymlink == 0) || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") ||
+			name == "vendor" || name == "testdata" || name == "node_modules" {
 			continue
 		}
-		out = append(out, filepath.Join(dir, e.Name()))
+		out = append(out, filepath.Join(dir, name))
 	}
 	return out
 }
@@ -127,43 +130,80 @@ func realPath(dir string) string {
 	return abs
 }
 
+// repoSearchDepth is how many folders below a place clones are looked for, so
+// that a place can hold folders of clones.
+const repoSearchDepth = 2
+
 // findNeighbors returns the clones that hold a Go module, nearest first.
 func findNeighbors(root string) []*Repo {
 	root = realPath(root)
 	seen := map[string]bool{root: true}
 	var out []*Repo
 	for _, place := range neighborPlaces(root) {
-		candidates := []string{place}
-		if !hasIndex(place) {
-			candidates = append(candidates, subfolders(place)...)
-		}
-		repos := make([]*Repo, len(candidates))
+		// The place can be a clone itself. Its folders get their own turn.
+		candidates := append([]string{place}, subfolders(place, true)...)
+		found := make([][]*Repo, len(candidates))
 		inParallel(len(candidates), func(i int) {
-			dir := realPath(candidates[i])
-			// A folder around this repository is not a neighbour of it.
-			if dir == "" || !printable(dir) || strings.HasPrefix(root+string(filepath.Separator), dir+string(filepath.Separator)) {
-				return
+			depth := repoSearchDepth - 1
+			if i == 0 {
+				depth = 0
 			}
-			r := &Repo{Name: filepath.Base(dir), Root: dir, indexed: hasIndex(dir)}
-			if r.modules = findModules(r); len(r.modules) > 0 {
-				repos[i] = r
-			}
+			found[i] = reposAt(realPath(candidates[i]), root, depth, false)
 		})
-		repos = slices.DeleteFunc(repos, func(r *Repo) bool {
-			if r == nil || seen[r.Root] {
-				return true
-			}
+		repos := slices.DeleteFunc(slices.Concat(found...), func(r *Repo) bool {
+			known := seen[r.Root]
 			seen[r.Root] = true
-			return false
+			return known
 		})
 		// Inside one place, a clone goes before a worktree of it and before a
-		// copy in a folder with another name.
+		// copy in a folder with another name. A folder of clones with an index of
+		// its own comes last: it answers for those that have none.
+		rank := map[*Repo]int{}
+		for _, r := range repos {
+			rank[r] = r.oddness()
+			if slices.ContainsFunc(repos, func(o *Repo) bool { return o != r && inside(o.Root, r.Root) }) {
+				rank[r] += 4
+			}
+		}
 		slices.SortStableFunc(repos, func(a, b *Repo) int {
-			return cmp.Or(cmp.Compare(a.oddness(), b.oddness()), strings.Compare(a.Root, b.Root))
+			return cmp.Or(cmp.Compare(rank[a], rank[b]), strings.Compare(a.Root, b.Root))
 		})
 		out = append(out, repos...)
 	}
 	return out
+}
+
+// reposAt returns the clone at dir and those up to depth folders below it.
+// within says that a clone holds dir: then a go.mod alone makes no clone.
+func reposAt(dir, root string, depth int, within bool) []*Repo {
+	if dir == "" || dir == root || !printable(dir) {
+		return nil
+	}
+	r := &Repo{Name: filepath.Base(dir), Root: dir, indexed: hasIndex(dir)}
+	is := r.indexed || exists(dir, ".git") || !within && exists(dir, "go.mod")
+	var out []*Repo
+	if depth > 0 {
+		for _, sub := range subfolders(dir, false) {
+			out = append(out, reposAt(sub, root, depth-1, within || is)...)
+		}
+	}
+	// A folder around this repository is not a neighbour of it.
+	if is && !inside(root, dir) {
+		if r.modules = findModules(r); len(r.modules) > 0 {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func exists(dir, name string) bool {
+	_, err := os.Lstat(filepath.Join(dir, name))
+	return err == nil
+}
+
+// inside reports whether dir is outer or below it.
+func inside(dir, outer string) bool {
+	return strings.HasPrefix(dir+string(filepath.Separator), strings.TrimSuffix(outer, string(filepath.Separator))+string(filepath.Separator))
 }
 
 // oddness is 0 for a repository whose folder is named after its module.
@@ -202,14 +242,11 @@ func findModules(r *Repo) []*mod {
 		if depth == moduleSearchDepth {
 			return
 		}
-		entries, _ := os.ReadDir(filepath.Join(r.Root, filepath.FromSlash(dir)))
-		for _, e := range entries {
-			name := e.Name()
-			if !e.IsDir() || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") ||
-				name == "vendor" || name == "testdata" || name == "node_modules" {
-				continue
+		for _, sub := range subfolders(filepath.Join(r.Root, filepath.FromSlash(dir)), false) {
+			// Git leaves clones inside a clone out, but an index can hold them.
+			if r.indexed || !exists(sub, ".git") {
+				visit(path.Join(dir, filepath.Base(sub)), depth+1)
 			}
-			visit(path.Join(dir, name), depth+1)
 		}
 	}
 	visit("", 0)

@@ -465,6 +465,40 @@ func TestAcrossReposFindsClones(t *testing.T) {
 		}
 	})
 
+	t.Run("folder of clones", func(t *testing.T) {
+		here, far := t.TempDir(), t.TempDir()
+		core := coreRepo(t, filepath.Join(here, "core"))
+		app := appRepo(t, filepath.Join(far, "work", "app"))
+		fresh := filepath.Join(far, "work", "fresh")
+		writeFiles(t, fresh, map[string]string{"go.mod": requireCore("example.com/acme/fresh", "v1.0.0")})
+		t.Setenv(across.EnvRepos, far)
+		r := runAcross(t, "callers", "Greet", "-p", core)
+		wantRefs(t, r.Callers, "app:app.go:5:Run")
+		if len(r.Repositories) != 2 || r.Repositories[1].Path != app {
+			t.Errorf("used %+v, want %s", r.Repositories, app)
+		}
+		if len(r.Skipped) != 1 || r.Skipped[0].Fix != "codegrapher init "+fresh {
+			t.Errorf("skipped %+v, want the advice to index %s", r.Skipped, fresh)
+		}
+		// An index over the whole folder answers for the clones without their own.
+		writeFiles(t, fresh, map[string]string{"f.go": "package fresh\n\nimport \"example.com/acme/core\"\n\nfunc Use() { core.Greet() }\n"})
+		indexProject(t, filepath.Join(far, "work"), nil)
+		r = runAcross(t, "callers", "Greet", "-p", core)
+		wantRefs(t, r.Callers, "app:app.go:5:Run", "work:fresh/f.go:5:Use")
+		if len(r.Skipped) != 0 {
+			t.Errorf("skipped %+v, want none", r.Skipped)
+		}
+	})
+
+	t.Run("beside a clone in an indexed folder", func(t *testing.T) {
+		dir := t.TempDir()
+		core, app := coreRepo(t, filepath.Join(dir, "core")), appRepo(t, filepath.Join(dir, "app"))
+		indexProject(t, dir, nil)
+		if r := runAcross(t, "callers", "Greet", "-p", core); len(r.Repositories) != 2 || r.Repositories[1].Path != app {
+			t.Errorf("used %+v, want %s", r.Repositories, app)
+		}
+	})
+
 	t.Run("host layout", func(t *testing.T) {
 		dir := t.TempDir()
 		app := appRepo(t, filepath.Join(dir, "example.com", "one", "app"))

@@ -73,7 +73,7 @@ func Open(idx *indexer.Indexer, stores []*store.Store) (*Set, error) {
 				switch used := s.owners[m.path]; {
 				case used == nil:
 					s.owners[m.path] = m
-				case used.repo != here && used.repo != r:
+				case used.repo != here && used.repo != r && !inside(used.repo.Root, r.Root) && !inside(r.Root, used.repo.Root):
 					s.others[m.path] = append(s.others[m.path], r.Root)
 				}
 			}
