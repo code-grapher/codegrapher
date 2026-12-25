@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -31,8 +32,12 @@ func newUninitCmd() *cobra.Command {
 			if !force {
 				fmt.Print("This will permanently delete all CodeGraph data. Continue? (y/N) ")
 				reader := bufio.NewReader(os.Stdin)
-				answer, _ := reader.ReadString('\n')
+				answer, err := reader.ReadString('\n')
 				answer = strings.TrimSpace(answer)
+				if err != nil && answer == "" {
+					fmt.Println()
+					return errors.New("nothing was removed: uninit needs a confirmation, but there is no input to read it from; use --force to remove the index, including ingested coverage, without asking")
+				}
 				if strings.ToLower(answer) != "y" {
 					printInfo("Cancelled")
 					return nil

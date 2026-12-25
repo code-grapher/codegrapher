@@ -15,6 +15,7 @@ import (
 
 	"github.com/specscore/codegrapher/freshness"
 	"github.com/specscore/codegrapher/indexer"
+	"github.com/specscore/codegrapher/internal/storetest"
 	"github.com/specscore/codegrapher/mcp"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/store"
@@ -45,7 +46,10 @@ func TestInitIsIncompleteUntilFilled(t *testing.T) {
 	if err != nil {
 		t.Skip("needs git")
 	}
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := repo(t, filepath.Join(dir, "app"), map[string]string{
 		"go.mod":  "module example.com/app\n\ngo 1.26\n",
 		"main.go": "package main\n\nfunc main() { Run() }\n\nfunc Run() {}\n",
@@ -143,7 +147,10 @@ func TestCorruptIndexAdviceNamesLostCoverage(t *testing.T) {
 	if !strings.Contains(store.RebuildAdvice, "uninit also deletes ingested coverage") {
 		t.Errorf("advice = %q", store.RebuildAdvice)
 	}
-	root := indexedFixture(t)
+	root, err := filepath.EvalSymlinks(indexedFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(goDB(t, root), []byte(strings.Repeat("not a database ", 1000)), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +169,55 @@ func TestCorruptIndexAdviceNamesLostCoverage(t *testing.T) {
 		if out := stdout + stderr + reported.String(); err == nil || strings.Count(out, store.RebuildAdvice) != 1 {
 			t.Errorf("%v: %v\n%s", args, err, out)
 		}
+	}
+}
+
+// An agent has no terminal: uninit must not look done when it did nothing, and
+// the advice must work as it stands.
+func TestUninitWithoutAnswer(t *testing.T) {
+	root, err := filepath.EvalSymlinks(indexedFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uninit := func(input string, args ...string) (stdout, stderr string, failed bool) {
+		t.Helper()
+		stdin := filepath.Join(t.TempDir(), "stdin")
+		if err := os.WriteFile(stdin, []byte(input), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := os.Stdin
+		os.Stdin = f
+		defer func() {
+			os.Stdin = old
+			_ = f.Close()
+		}()
+		return runToExit(t, append([]string{"uninit", root}, args...)...)
+	}
+	if out, report, failed := uninit(""); !failed || !strings.Contains(report, "--force") || strings.Contains(out, "Cancelled") || !indexer.IsInitialized(root) {
+		t.Errorf("without input: failed %v\n%s%s", failed, out, report)
+	}
+	if out, report, failed := uninit("n\n"); failed || !strings.Contains(out, "Cancelled") || !indexer.IsInitialized(root) {
+		t.Errorf("answer n: failed %v\n%s%s", failed, out, report)
+	}
+	if out, report, failed := uninit("y"); failed || indexer.IsInitialized(root) {
+		t.Errorf("answer y: failed %v\n%s%s", failed, out, report)
+	}
+
+	mustRun(t, "init", root)
+	storetest.DamageTable(t, "nodes", goDB(t, root))
+	if _, report, failed := runToExit(t, "callers", "New", "-p", root); !failed || !strings.Contains(report, "`codegrapher uninit --force` then `codegrapher init`") {
+		t.Fatalf("callers on a damaged index: failed %v\n%s", failed, report)
+	}
+	if out, report, failed := uninit("", "--force"); failed {
+		t.Fatalf("uninit --force: %s%s", out, report)
+	}
+	mustRun(t, "init", root)
+	if out := mustRun(t, "callers", "New", "-p", root); !strings.Contains(out, "NewCache") {
+		t.Errorf("the advice did not repair the index:\n%s", out)
 	}
 }
 

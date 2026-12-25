@@ -44,7 +44,7 @@ We build with our own tooling:
 
 ```
 codegrapher init [path]      Initialize .codegraph/ and build the initial index
-codegrapher uninit [path]    Remove .codegraph/ from a project
+codegrapher uninit [path]    Remove .codegraph/ from a project (asks first; --force skips that)
 codegrapher index [path]     Full re-index
 codegrapher sync [path]      Incremental re-index (`--init` initializes when missing)
 codegrapher status [path]    Index stats and pending changes     (--json, --no-pending, --refresh)
@@ -247,7 +247,7 @@ make it the read-write owner that keeps the index current, and `--refresh` is
 rejected there. Write commands (`init`, `sync`, `index`, `watch`, `daemon`,
 `import`, `coverage`, `export`) write without fsync. A killed process does not
 corrupt the index, but a power loss can: the index is derived data, so the
-recovery is a rebuild (`codegrapher uninit`, then `codegrapher init`), which
+recovery is a rebuild (`codegrapher uninit --force`, then `codegrapher init`), which
 corrupt-index errors say. `uninit` also deletes ingested coverage; ingest it again
 afterwards. A database that holds coverage is written with fsync.
 

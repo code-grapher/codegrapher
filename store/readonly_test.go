@@ -437,7 +437,7 @@ func TestCorruptIndexIsReportedWithRebuildAdvice(t *testing.T) {
 			if !errors.Is(err, ErrCorrupt) {
 				t.Fatalf("err = %v, want ErrCorrupt", err)
 			}
-			if !strings.Contains(err.Error(), "codegrapher uninit") || !strings.Contains(err.Error(), "codegrapher init") {
+			if !strings.Contains(err.Error(), "codegrapher uninit --force") || !strings.Contains(err.Error(), "codegrapher init") {
 				t.Errorf("message lacks rebuild command: %q", err.Error())
 			}
 			var ce *CorruptError

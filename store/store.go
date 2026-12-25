@@ -80,8 +80,8 @@ func WithAllowStale() Option {
 // an *InterruptedError. An OS crash or power loss in the middle of a write
 // transaction can still leave the database file corrupt. That is acceptable here
 // because the index is derived, rebuildable data: a corrupt index is reported as
-// a *CorruptError telling the user to delete it (`codegrapher uninit`) and
-// rebuild it (`codegrapher init`). Coverage is not derived from the source, so a
+// a *CorruptError telling the user to delete it (`codegrapher uninit
+// --force`) and rebuild it (`codegrapher init`). Coverage is not derived from the source, so a
 // store that holds any is written with fsync; see ProtectCoverage.
 func WithFastWrites() Option {
 	return func(s *Store) { s.fastWrites = true }
@@ -150,7 +150,8 @@ func (e *CorruptError) Is(target error) bool { return target == ErrCorrupt }
 
 // RebuildAdvice tells the user how to recover from a corrupt index. uninit
 // deletes the databases, and with them the coverage that no rebuild brings back.
-const RebuildAdvice = "the index is derived data: run `codegrapher uninit` then `codegrapher init` to rebuild it; uninit also deletes ingested coverage, so ingest that again afterwards"
+// --force, because agents have no terminal to confirm that on.
+const RebuildAdvice = "the index is derived data: run `codegrapher uninit --force` then `codegrapher init` to rebuild it; uninit also deletes ingested coverage, so ingest that again afterwards"
 
 // LooksCorrupt reports whether an error message is SQLite's "malformed" or
 // "not a database" failure (result codes 11 and 26). Corruption can surface

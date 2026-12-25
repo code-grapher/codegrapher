@@ -45,7 +45,7 @@ installed CLI (`codegraph init` on `../codegraph`), vitest coverage run, module 
 
 ```
 init [path]        initialize .codegraph/ + build index   (-v verbose)
-uninit [path]      delete .codegraph/
+uninit [path]      delete .codegraph/ (without a terminal: --force)
 index [path]       full re-index
 sync [path]        incremental re-index since last index
 status [path]      index stats                            (--json)
