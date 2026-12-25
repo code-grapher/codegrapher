@@ -55,7 +55,7 @@ func newCallersCmd() *cobra.Command {
 			result, err := q.Callers(symbol)
 			if err != nil {
 				printError(fmt.Sprintf("callers failed: %s", err))
-				os.Exit(1)
+				exitProcess(1)
 			}
 
 			if acrossRepos {

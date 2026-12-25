@@ -54,7 +54,7 @@ func newQueryCmd() *cobra.Command {
 			results, err := q.SearchNodes(search, opts)
 			if err != nil {
 				printError(fmt.Sprintf("Search failed: %s", err))
-				os.Exit(1)
+				exitProcess(1)
 			}
 
 			if wantsJSON(format, jsonOut) {

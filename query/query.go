@@ -436,7 +436,11 @@ func Status(s *store.Store, projectPath string) (*StatusResult, error) {
 
 	// Collect sorted language list.
 	langSet := make(map[string]struct{})
-	for _, f := range mustGetAllFiles(s) {
+	files, err := s.GetAllFiles()
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
 		langSet[string(f.Language)] = struct{}{}
 	}
 	var langs []string
@@ -455,8 +459,14 @@ func Status(s *store.Store, projectPath string) (*StatusResult, error) {
 	// from the running binary (or is absent — an index predating version
 	// stamping). The BuiltWith* fields stay parity-faked; only this flag is
 	// derived from the actual stored metadata.
-	storedVersion, _ := s.GetMetadata("indexed_with_version")
-	storedExtraction, _ := s.GetMetadata("indexed_with_extraction_version")
+	storedVersion, err := s.GetMetadata("indexed_with_version")
+	if err != nil {
+		return nil, err
+	}
+	storedExtraction, err := s.GetMetadata("indexed_with_extraction_version")
+	if err != nil {
+		return nil, err
+	}
 	reindexRecommended := storedVersion != indexer.PackageVersion ||
 		storedExtraction != strconv.Itoa(indexer.ExtractionVersion)
 
@@ -765,9 +775,4 @@ func mergeLangs(a, b []model.Language) []model.Language {
 		}
 	}
 	return out
-}
-
-func mustGetAllFiles(s *store.Store) []model.FileRecord {
-	files, _ := s.GetAllFiles()
-	return files
 }

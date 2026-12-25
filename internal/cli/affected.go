@@ -69,8 +69,11 @@ func newAffectedCmd() *cobra.Command {
 			}
 			defer func() { _ = idx.Close() }()
 
-			affectedTests, totalDependents := findAffectedTestsAcross(
+			affectedTests, totalDependents, err := findAffectedTestsAcross(
 				idx.StoresFiltered(splitCSV(scope)), changedFiles, depth, filterGlob)
+			if err != nil {
+				return fmt.Errorf("find affected tests: %w", err)
+			}
 			sortedTests := make([]string, 0, len(affectedTests))
 			for t := range affectedTests {
 				sortedTests = append(sortedTests, t)
@@ -118,22 +121,25 @@ func newAffectedCmd() *cobra.Command {
 // and merges the affected-test sets and dependent counts. A source file's
 // import graph lives entirely within one scope store, so the union across
 // stores reconstructs the whole-repo result.
-func findAffectedTestsAcross(stores []*store.Store, changedFiles []string, maxDepth int, filterGlob string) (map[string]bool, int) {
+func findAffectedTestsAcross(stores []*store.Store, changedFiles []string, maxDepth int, filterGlob string) (map[string]bool, int, error) {
 	affectedTests := map[string]bool{}
 	total := 0
 	for _, s := range stores {
-		tests, dependents := findAffectedTests(s, changedFiles, maxDepth, filterGlob)
+		tests, dependents, err := findAffectedTests(s, changedFiles, maxDepth, filterGlob)
+		if err != nil {
+			return nil, 0, err
+		}
 		for t := range tests {
 			affectedTests[t] = true
 		}
 		total += dependents
 	}
-	return affectedTests, total
+	return affectedTests, total, nil
 }
 
 // findAffectedTests performs BFS through file import/dependency edges to find
 // test files transitively affected by the given changed files.
-func findAffectedTests(s *store.Store, changedFiles []string, maxDepth int, filterGlob string) (map[string]bool, int) {
+func findAffectedTests(s *store.Store, changedFiles []string, maxDepth int, filterGlob string) (map[string]bool, int, error) {
 	var customFilter *regexp.Regexp
 	if filterGlob != "" {
 		reStr := globToRegex(filterGlob)
@@ -155,7 +161,10 @@ func findAffectedTests(s *store.Store, changedFiles []string, maxDepth int, filt
 
 	affectedTests := map[string]bool{}
 	allDependents := map[string]bool{}
-	allFiles, allFilesErr := s.GetAllFiles()
+	allFiles, err := s.GetAllFiles()
+	if err != nil {
+		return nil, 0, err
+	}
 
 	for _, file := range changedFiles {
 		if isTest(file) {
@@ -165,7 +174,7 @@ func findAffectedTests(s *store.Store, changedFiles []string, maxDepth int, filt
 		// Go tests commonly use the same package as the production file, so
 		// they have no import edge to traverse. Every co-located Go test is a
 		// direct candidate whenever a non-test Go file in that package changes.
-		if filepath.Ext(file) == ".go" && allFilesErr == nil {
+		if filepath.Ext(file) == ".go" {
 			for _, candidate := range allFiles {
 				if filepath.Dir(candidate.Path) == filepath.Dir(file) && isTest(candidate.Path) {
 					affectedTests[candidate.Path] = true
@@ -187,8 +196,8 @@ func findAffectedTests(s *store.Store, changedFiles []string, maxDepth int, filt
 			}
 			// Find file node for cur.file.
 			fileNodes, err := s.GetNodesByQualifiedNameExact(cur.file)
-			if err != nil || len(fileNodes) == 0 {
-				continue
+			if err != nil {
+				return nil, 0, err
 			}
 			for _, fn := range fileNodes {
 				if fn.Kind != model.KindFile {
@@ -197,11 +206,14 @@ func findAffectedTests(s *store.Store, changedFiles []string, maxDepth int, filt
 				// Find nodes that import this file.
 				incomingEdges, err := s.GetIncomingEdges(fn.ID, []model.EdgeKind{model.EdgeImports})
 				if err != nil {
-					continue
+					return nil, 0, err
 				}
 				for _, e := range incomingEdges {
 					depNode, err := s.GetNodeByID(e.Source)
-					if err != nil || depNode == nil {
+					if err != nil {
+						return nil, 0, err
+					}
+					if depNode == nil {
 						continue
 					}
 					depPath := depNode.FilePath
@@ -219,7 +231,7 @@ func findAffectedTests(s *store.Store, changedFiles []string, maxDepth int, filt
 			}
 		}
 	}
-	return affectedTests, len(allDependents)
+	return affectedTests, len(allDependents), nil
 }
 
 func containsStr(s, sub string) bool {

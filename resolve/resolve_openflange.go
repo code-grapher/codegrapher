@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"errors"
 	"path"
 	"slices"
 	"strings"
@@ -54,6 +55,7 @@ func (b indexBucket) lookup(key string) (node model.Node, ok bool, ambiguous boo
 
 type openFlangeIndex struct {
 	ready        bool
+	err          error // a store could not be read
 	pipes        indexBucket
 	systems      indexBucket
 	ports        indexBucket
@@ -177,9 +179,9 @@ func (r *OpenFlangeResolver) LookupTarget(raw string) (node model.Node, isFedera
 
 // ResolveOpenFlangeDirectivesAcrossStores resolves OpenFlange directive edges
 // when source code and OpenFlange files reside in separate scope stores.
-func ResolveOpenFlangeDirectivesAcrossStores(stores []*store.Store, refs []model.UnresolvedReference) []model.Edge {
-	edges, _, _ := ResolveOpenFlangeDirectivesAcrossStoresWithFederation(stores, refs, nil)
-	return edges
+func ResolveOpenFlangeDirectivesAcrossStores(stores []*store.Store, refs []model.UnresolvedReference) ([]model.Edge, error) {
+	edges, _, _, err := ResolveOpenFlangeDirectivesAcrossStoresWithFederation(stores, refs, nil)
+	return edges, err
 }
 
 // ResolveOpenFlangeDirectivesAcrossStoresWithFederation resolves local cross-store
@@ -188,8 +190,11 @@ func ResolveOpenFlangeDirectivesAcrossStoresWithFederation(
 	stores []*store.Store,
 	refs []model.UnresolvedReference,
 	reg *federation.Registry,
-) ([]model.Edge, []model.Node, []federation.PinStatus) {
+) ([]model.Edge, []model.Node, []federation.PinStatus, error) {
 	idx := buildOpenFlangeIndex(stores)
+	if idx.err != nil {
+		return nil, nil, nil, idx.err
+	}
 	var out []model.Edge
 	var fedNodes []model.Node
 	var diags []federation.PinStatus
@@ -227,7 +232,7 @@ func ResolveOpenFlangeDirectivesAcrossStoresWithFederation(
 			Provenance: "openflange",
 		})
 	}
-	return out, fedNodes, diags
+	return out, fedNodes, diags, nil
 }
 
 func buildOpenFlangeIndex(stores []*store.Store) openFlangeIndex {
@@ -248,6 +253,7 @@ func buildOpenFlangeIndex(stores []*store.Store) openFlangeIndex {
 		}
 		nodes, err := s.AllNodes()
 		if err != nil {
+			idx.err = errors.Join(idx.err, err)
 			continue
 		}
 		for _, n := range nodes {

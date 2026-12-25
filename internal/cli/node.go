@@ -235,6 +235,17 @@ func withRelations(result NodeResult, match matchedNode, stores []*store.Store, 
 
 type nodeSource struct{ all, node []byte }
 
+// indexReadError is a failure to read the index, as opposed to a source file.
+// Answers may leave out source that is gone or stale, but not hide this.
+type indexReadError struct{ error }
+
+func (e indexReadError) Unwrap() error { return e.error }
+
+func indexReadFailed(err error) bool {
+	var failure indexReadError
+	return errors.As(err, &failure)
+}
+
 func readIndexedNodeSource(root string, match matchedNode, stores ...*store.Store) (nodeSource, *model.FileRecord, error) {
 	abs := filepath.Join(root, filepath.FromSlash(match.node.FilePath))
 	cleanRoot := filepath.Clean(root)
@@ -260,7 +271,7 @@ func readIndexedNodeSource(root string, match matchedNode, stores ...*store.Stor
 		seen[s] = true
 		candidate, err := s.GetFileByPath(match.node.FilePath)
 		if err != nil {
-			return nodeSource{}, nil, fmt.Errorf("read indexed file record for %s: %w", match.node.FilePath, err)
+			return nodeSource{}, nil, indexReadError{fmt.Errorf("read indexed file record for %s: %w", match.node.FilePath, err)}
 		}
 		if candidate == nil {
 			continue

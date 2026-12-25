@@ -236,7 +236,11 @@ func mapStacktraceWithLimit(idx *indexer.Indexer, scopes []string, input string,
 	result := StackTraceResult{Status: "ok", Freshness: freshness, MaxFrames: maxFrames, Frames: []StackTraceFrame{}}
 	stores := idx.StoresFiltered(scopes)
 	for _, s := range stores {
-		if revision, _ := s.GetMetadata("indexed_git_head"); revision != "" {
+		revision, err := s.GetMetadata("indexed_git_head")
+		if err != nil {
+			return result, err
+		}
+		if revision != "" {
 			result.Revision = revision
 			break
 		}

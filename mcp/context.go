@@ -99,31 +99,32 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 			kinds = opts.NodeKinds
 		}
 		em, err := b.FindNodesByExactName(symbolsFromQuery, kinds, ceilFloat(float64(opts.SearchLimit)*5))
-		if err == nil {
-			exactMatches = em
-			if len(exactMatches) > 1 {
-				fileSymbolCounts := make(map[string]map[string]struct{})
-				for _, r := range exactMatches {
-					names := fileSymbolCounts[r.Node.FilePath]
-					if names == nil {
-						names = make(map[string]struct{})
-						fileSymbolCounts[r.Node.FilePath] = names
-					}
-					names[strings.ToLower(r.Node.Name)] = struct{}{}
+		if err != nil {
+			return nil, err
+		}
+		exactMatches = em
+		if len(exactMatches) > 1 {
+			fileSymbolCounts := make(map[string]map[string]struct{})
+			for _, r := range exactMatches {
+				names := fileSymbolCounts[r.Node.FilePath]
+				if names == nil {
+					names = make(map[string]struct{})
+					fileSymbolCounts[r.Node.FilePath] = names
 				}
-				for i := range exactMatches {
-					symbolCount := len(fileSymbolCounts[exactMatches[i].Node.FilePath])
-					if symbolCount > 1 {
-						exactMatches[i].Score += float64(symbolCount-1) * 20
-					}
+				names[strings.ToLower(r.Node.Name)] = struct{}{}
+			}
+			for i := range exactMatches {
+				symbolCount := len(fileSymbolCounts[exactMatches[i].Node.FilePath])
+				if symbolCount > 1 {
+					exactMatches[i].Score += float64(symbolCount-1) * 20
 				}
-				sort.SliceStable(exactMatches, func(i, j int) bool {
-					return exactMatches[i].Score > exactMatches[j].Score
-				})
 			}
-			if cap2 := ceilFloat(float64(opts.SearchLimit) * 2); len(exactMatches) > cap2 {
-				exactMatches = exactMatches[:cap2]
-			}
+			sort.SliceStable(exactMatches, func(i, j int) bool {
+				return exactMatches[i].Score > exactMatches[j].Score
+			})
+		}
+		if cap2 := ceilFloat(float64(opts.SearchLimit) * 2); len(exactMatches) > cap2 {
+			exactMatches = exactMatches[:cap2]
 		}
 	}
 
@@ -149,7 +150,7 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 			}
 			prefixResults, err := b.SearchNodes(titleCased, definitionNodeKinds, 30)
 			if err != nil {
-				continue
+				return nil, err
 			}
 			var matched []model.SearchResult
 			for _, r := range prefixResults {
@@ -203,7 +204,7 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 			for _, term := range searchTerms {
 				termResults, err := b.SearchNodes(term, searchKinds, opts.SearchLimit*2)
 				if err != nil {
-					continue
+					return nil, err
 				}
 				for _, r := range termResults {
 					if existing, ok := termMap[r.Node.ID]; ok {
@@ -268,7 +269,11 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 	}
 
 	// Core-directory boost.
-	if dominant, err := b.GetDominantFile(); err == nil && dominant != nil &&
+	dominant, err := b.GetDominantFile()
+	if err != nil {
+		return nil, err
+	}
+	if dominant != nil &&
 		dominant.EdgeCount >= 3*dominant.NextEdgeCount {
 		if slash := strings.LastIndex(dominant.FilePath, "/"); slash > 0 {
 			coreDir := dominant.FilePath[:slash+1]
@@ -384,7 +389,7 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 
 			likeResults, err := b.FindNodesByNameSubstring(titleCased, definitionNodeKinds, 200, true)
 			if err != nil {
-				continue
+				return nil, err
 			}
 			var termCandidates []model.SearchResult
 			for _, r := range likeResults {
@@ -457,7 +462,7 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 				}
 				likeResults, err := b.FindNodesByNameSubstring(titleCased, definitionNodeKinds, 200, false)
 				if err != nil {
-					continue
+					return nil, err
 				}
 				for _, r := range likeResults {
 					if _, ok := searchIDSet[r.Node.ID]; ok {
@@ -519,7 +524,10 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 	}
 
 	// Resolve imports/exports to their definitions.
-	filteredResults = resolveImportsToDefinitions(b, filteredResults)
+	filteredResults, err = resolveImportsToDefinitions(b, filteredResults)
+	if err != nil {
+		return nil, err
+	}
 
 	// Cap entry points.
 	if len(filteredResults) > opts.SearchLimit {
@@ -590,7 +598,7 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 		}
 		hierarchy, err := b.GetTypeHierarchy(r.Node.ID)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		for _, n := range hierarchy.Values() {
 			if !sg.Has(n.ID) {
@@ -625,7 +633,7 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 			}
 			siblingHierarchy, err := b.GetTypeHierarchy(candidate.ID)
 			if err != nil {
-				continue
+				return nil, err
 			}
 			for _, n := range siblingHierarchy.Values() {
 				if !sg.Has(n.ID) && hierarchyNodesAdded < maxHierarchyNodes {
@@ -792,17 +800,18 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 		model.EdgeReferences, model.EdgeOverrides,
 	}
 	recovered, err := b.FindEdgesBetweenNodes(sg.IDs(), recoveryKinds)
-	if err == nil {
-		existing := make(map[string]struct{}, len(sg.Edges))
-		for _, e := range sg.Edges {
-			existing[edgeKey(e)] = struct{}{}
-		}
-		for _, e := range recovered {
-			k := edgeKey(e)
-			if _, ok := existing[k]; !ok {
-				sg.Edges = append(sg.Edges, e)
-				existing[k] = struct{}{}
-			}
+	if err != nil {
+		return nil, err
+	}
+	existing := make(map[string]struct{}, len(sg.Edges))
+	for _, e := range sg.Edges {
+		existing[edgeKey(e)] = struct{}{}
+	}
+	for _, e := range recovered {
+		k := edgeKey(e)
+		if _, ok := existing[k]; !ok {
+			sg.Edges = append(sg.Edges, e)
+			existing[k] = struct{}{}
 		}
 	}
 
@@ -810,7 +819,7 @@ func findRelevantContext(b GraphBackend, queryStr string, opts FindOptions) (*Su
 }
 
 // resolveImportsToDefinitions mirrors ContextBuilder.resolveImportsToDefinitions.
-func resolveImportsToDefinitions(b GraphBackend, results []model.SearchResult) []model.SearchResult {
+func resolveImportsToDefinitions(b GraphBackend, results []model.SearchResult) ([]model.SearchResult, error) {
 	var resolved []model.SearchResult
 	seenIDs := make(map[string]struct{})
 
@@ -830,11 +839,14 @@ func resolveImportsToDefinitions(b GraphBackend, results []model.SearchResult) [
 		}
 		edges, err := b.GetOutgoingEdges(n.ID, []model.EdgeKind{edgeKind})
 		if err != nil {
-			continue
+			return nil, err
 		}
 		for _, edge := range edges {
 			target, err := b.GetNodeByID(edge.Target)
-			if err != nil || target == nil {
+			if err != nil {
+				return nil, err
+			}
+			if target == nil {
 				continue
 			}
 			if _, ok := seenIDs[target.ID]; !ok {
@@ -843,7 +855,7 @@ func resolveImportsToDefinitions(b GraphBackend, results []model.SearchResult) [
 			}
 		}
 	}
-	return resolved
+	return resolved, nil
 }
 
 func titleCase(s string) string {

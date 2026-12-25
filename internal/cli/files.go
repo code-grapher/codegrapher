@@ -51,7 +51,7 @@ func newFilesCmd() *cobra.Command {
 			files, err := q.Files()
 			if err != nil {
 				printError(fmt.Sprintf("Failed to list files: %s", err))
-				os.Exit(1)
+				exitProcess(1)
 			}
 
 			empty := func(message string) error {

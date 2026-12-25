@@ -7,12 +7,14 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/specscore/codegrapher/indexer"
+	"github.com/specscore/codegrapher/internal/storetest"
 	"github.com/specscore/codegrapher/store"
 	"github.com/spf13/cobra"
 )
@@ -245,4 +247,157 @@ func TestKilledWriterGetsRepairAdvice(t *testing.T) {
 			t.Errorf("printError: %q", stderr)
 		}
 	}
+}
+
+// With a damaged table, a command must either give the same answer as before or
+// say that the index is corrupt. It must never find less without a word.
+func TestEveryCommandReportsDamagedTables(t *testing.T) {
+	t.Setenv("WB_CCI_DIR", t.TempDir())
+	root, err := filepath.EvalSymlinks(indexedFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"trace.txt":  "\tat New (internal/store/store.go:10:1)\n",
+		"cover.out":  "mode: set\nexample.com/go-small/internal/store/store.go:1.1,40.2 1 0\n",
+		".gitignore": "/out/\n",
+		"spec/features/shop/README.md": "---\nformat: https://specscore.org/feature-specification\nstatus: Implementing\n---\n\n" +
+			"# Feature: Shop\n\n**Status:** Implementing\n\n## Behavior\n\n#### REQ: totals\n\nThe total is calculated.\n",
+		"shop/shop.go": "package shop\n\n// specscore:" + "implements feature/shop#REQ:totals\nfunc Total() {}\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"}} {
+		gitOutput(t, root, args...)
+	}
+	mustRun(t, "index", root)
+	mustRun(t, "coverage", filepath.Join(root, "cover.out"), "--root", root)
+	node := goNodeID(t, root, "New")
+
+	// More telling arguments than those of indexReaders, which suit any index.
+	args := map[string][]string{
+		"path":                {"main", "New", "--path", "ROOT"},
+		"trace":               {"feature/shop#REQ:totals", "--root", "ROOT"},
+		"intel expand":        {node, "ROOT"},
+		"intel review-packet": {"ROOT", "--target", "New", "--base", "HEAD"},
+	}
+	run := func(name, format string) (answer, report string, failed bool) {
+		line := strings.Fields(name)
+		own := args[name]
+		if own == nil {
+			own = indexReaders[name].args
+		}
+		for _, arg := range own {
+			line = append(line, strings.ReplaceAll(arg, "ROOT", root))
+		}
+		if format == "json" {
+			line = append(line, "--json")
+		}
+		return runToExit(t, line...)
+	}
+	formats := func(name string) []string {
+		if indexReaders[name].refuses {
+			return []string{"text"}
+		}
+		return []string{"text", "json"}
+	}
+	healthy := map[string]string{}
+	databases := map[string][]byte{}
+	for _, path := range scopeDBs(t, root) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		databases[path] = data
+	}
+	restore := func() {
+		for path, data := range databases {
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name := range indexReaders {
+		for _, format := range formats(name) {
+			answer, report, failed := run(name, format)
+			if failed {
+				t.Fatalf("%s: %s%s", name, answer, report)
+			}
+			healthy[name+format] = answer
+			restore()
+		}
+	}
+	reported := map[string]bool{}
+	for _, table := range storetest.Tables {
+		for name := range indexReaders {
+			for _, format := range formats(name) {
+				restore()
+				storetest.DamageTable(t, table, slices.Collect(maps.Keys(databases))...)
+				answer, report, failed := run(name, format)
+				switch {
+				case failed && strings.Count(report, store.RebuildAdvice) == 1:
+					reported[name] = true
+				case failed || answer != healthy[name+format]:
+					t.Errorf("%s (%s) hides the damage of %s:\n%s%s\ninstead of\n%s", name, format, table, answer, report, healthy[name+format])
+				}
+			}
+		}
+	}
+	for name := range indexReaders {
+		if !reported[name] {
+			t.Errorf("%s reads none of the damaged tables", name)
+		}
+	}
+}
+
+// changing matches what differs from one run to the next.
+var changing = regexp.MustCompile(`"(compiledAtMs|byteSize|tokenEstimate|cacheHit)": \w+|CacheHit: +\w+`)
+
+// runToExit runs a command like main does, also if it ends the process.
+func runToExit(t *testing.T, args ...string) (stdout, stderr string, failed bool) {
+	t.Helper()
+	old := exitProcess
+	defer func() { exitProcess = old }()
+	type exited struct{ code int }
+	exitProcess = func(code int) { panic(exited{code}) }
+	var reported bytes.Buffer
+	stdout, stderr = captureOutput(t, func() {
+		defer func() {
+			if r := recover(); r != nil {
+				exit, ok := r.(exited)
+				if !ok {
+					panic(r)
+				}
+				failed = exit.code != 0
+			}
+		}()
+		cmd := NewRootCmd()
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			failed = ReportAndExitCode(err, &reported) != 0
+		}
+	})
+	// status lists kinds with the same number of nodes in any order.
+	lines := strings.Split(changing.ReplaceAllString(stdout, ""), "\n")
+	slices.Sort(lines)
+	return strings.Join(lines, "\n"), stderr + reported.String(), failed
+}
+
+func goNodeID(t *testing.T, root, name string) string {
+	t.Helper()
+	s, err := store.OpenReadOnly(goDB(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	nodes, err := s.GetNodesByName(name)
+	if err != nil || len(nodes) == 0 {
+		t.Fatalf("no node %s: %v", name, err)
+	}
+	return nodes[0].ID
 }

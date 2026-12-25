@@ -1574,12 +1574,18 @@ func buildTypeSection(matches []matchedNode, sourceCache map[string]string, root
 			src := sourceCache[m.node.ID]
 			receiverVar := receiverVarName(src)
 			if receiverVar != "" {
-				recvNodes, _ := s.GetNodesByName(receiverType)
+				recvNodes, err := s.GetNodesByName(receiverType)
+				if err != nil {
+					return nil, nil, err
+				}
 				for _, rn := range recvNodes {
 					if rn.Kind != model.KindStruct {
 						continue
 					}
 					structSrc, err := readVerifiedIndexedNodeSource(root, matchedNode{node: rn, store: s})
+					if indexReadFailed(err) {
+						return nil, nil, err
+					}
 					if err != nil {
 						continue
 					}
@@ -1596,7 +1602,7 @@ func buildTypeSection(matches []matchedNode, sourceCache map[string]string, root
 						}
 						typeNodes, err := s.GetNodesByName(base)
 						if err != nil {
-							continue
+							return nil, nil, err
 						}
 						for _, tn := range typeNodes {
 							if typeDeclKinds[tn.Kind] {
@@ -1872,17 +1878,24 @@ func seamKind(caller matchedNode, callerSrc string, callee model.Node, root stri
 		receiverVar := receiverVarName(callerSrc)
 		if receiverVar != "" {
 			recvNodes, err := caller.store.GetNodesByName(receiverType)
-			if err == nil {
-				for _, rn := range recvNodes {
-					if rn.Kind != model.KindStruct {
-						continue
-					}
-					structSrc, err := readVerifiedIndexedNodeSource(root, matchedNode{node: rn, store: caller.store})
-					if err != nil {
-						continue
-					}
-					fields := parseStructFields(structSrc)
-					if ftype, ok := fields[callee.Name]; ok && looksLikeSeamType(caller.store, ftype) {
+			if err != nil {
+				return "", err
+			}
+			for _, rn := range recvNodes {
+				if rn.Kind != model.KindStruct {
+					continue
+				}
+				structSrc, err := readVerifiedIndexedNodeSource(root, matchedNode{node: rn, store: caller.store})
+				if indexReadFailed(err) {
+					return "", err
+				}
+				if err != nil {
+					continue
+				}
+				if ftype, ok := parseStructFields(structSrc)[callee.Name]; ok {
+					if seam, err := looksLikeSeamType(caller.store, ftype); err != nil {
+						return "", err
+					} else if seam {
 						return "field", nil
 					}
 				}
@@ -1896,25 +1909,25 @@ func seamKind(caller matchedNode, callerSrc string, callee model.Node, root stri
 	return "", nil
 }
 
-func looksLikeSeamType(s *store.Store, ftype string) bool {
+func looksLikeSeamType(s *store.Store, ftype string) (bool, error) {
 	ftype = strings.TrimSpace(ftype)
 	if strings.HasPrefix(ftype, "func(") || strings.HasPrefix(ftype, "func (") {
-		return true
+		return true, nil
 	}
 	base := bareTypeName(ftype)
 	if base == "" {
-		return false
+		return false, nil
 	}
 	nodes, err := s.GetNodesByName(base)
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, n := range nodes {
 		if n.Kind == model.KindInterface {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // reGoFuncParam matches one `name func(` style parameter in a signature's
@@ -2086,6 +2099,9 @@ func buildHelperSection(matches []matchedNode, testMatches []matchedNode, reques
 				}
 				seen[n.ID] = true
 				src, err := readVerifiedIndexedNodeSource(root, matchedNode{node: n, store: m.store})
+				if indexReadFailed(err) {
+					return nil, nil, 0, err
+				}
 				if err != nil {
 					continue
 				}
@@ -2329,6 +2345,9 @@ func siblingHelperSymbols(s *store.Store, testFilePath, root string) ([]ContextT
 					continue
 				}
 				src, err := readVerifiedIndexedNodeSource(root, matchedNode{node: n, store: s})
+				if indexReadFailed(err) {
+					return nil, err
+				}
 				if err != nil {
 					continue
 				}

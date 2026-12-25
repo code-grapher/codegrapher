@@ -8,9 +8,11 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 
 	"github.com/specscore/codegrapher/model"
+	"modernc.org/sqlite"
 )
 
 // SymbolFilters constrains symbol searches before SQLite applies a result
@@ -102,8 +104,13 @@ func (s *Store) SearchFTSFiltered(text string, kinds []model.NodeKind, langs []m
 
 	rows, err := s.db.Query(sql, args...)
 	if err != nil {
-		// FTS query failed (syntax error, etc.) — return empty like the original.
-		return nil, nil //nolint:nilerr
+		var failure *sqlite.Error
+		if errors.As(err, &failure) && failure.Code() == 1 { // SQLITE_ERROR
+			// FTS does not accept the query (syntax error, etc.) — return empty
+			// like the original.
+			return nil, nil //nolint:nilerr
+		}
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var out []model.SearchResult
