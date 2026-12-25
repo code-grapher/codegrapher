@@ -5,6 +5,12 @@
   "edgeCount": 2,
   "affected": [
     {
+      "name": "run",
+      "kind": "function",
+      "filePath": "app.ex",
+      "startLine": 6
+    },
+    {
       "name": "area",
       "kind": "method",
       "filePath": "shapes.ex",
@@ -21,12 +27,10 @@
       "kind": "function",
       "filePath": "shapes.ex",
       "startLine": 25
-    },
-    {
-      "name": "run",
-      "kind": "function",
-      "filePath": "app.ex",
-      "startLine": 6
     }
-  ]
+  ],
+  "total": 4,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

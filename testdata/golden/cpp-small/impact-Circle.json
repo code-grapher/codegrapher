@@ -5,6 +5,12 @@
   "edgeCount": 4,
   "affected": [
     {
+      "name": "run",
+      "kind": "function",
+      "filePath": "shapes.cpp",
+      "startLine": 25
+    },
+    {
       "name": "Circle",
       "kind": "class",
       "filePath": "shapes.hpp",
@@ -27,12 +33,10 @@
       "kind": "field",
       "filePath": "shapes.hpp",
       "startLine": 38
-    },
-    {
-      "name": "run",
-      "kind": "function",
-      "filePath": "shapes.cpp",
-      "startLine": 25
     }
-  ]
+  ],
+  "total": 5,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

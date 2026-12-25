@@ -5,10 +5,10 @@
   "edgeCount": 7,
   "affected": [
     {
-      "name": "Shape",
-      "kind": "struct",
-      "filePath": "shape.h",
-      "startLine": 11
+      "name": "run",
+      "kind": "function",
+      "filePath": "main.c",
+      "startLine": 6
     },
     {
       "name": "area",
@@ -17,28 +17,16 @@
       "startLine": 5
     },
     {
-      "name": "area",
-      "kind": "function",
-      "filePath": "shape.h",
-      "startLine": 17
-    },
-    {
-      "name": "kind",
-      "kind": "field",
-      "filePath": "shape.h",
-      "startLine": 13
-    },
-    {
       "name": "label",
       "kind": "function",
       "filePath": "shape.c",
       "startLine": 10
     },
     {
-      "name": "label",
-      "kind": "function",
+      "name": "Shape",
+      "kind": "struct",
       "filePath": "shape.h",
-      "startLine": 20
+      "startLine": 11
     },
     {
       "name": "radius",
@@ -47,10 +35,26 @@
       "startLine": 12
     },
     {
-      "name": "run",
+      "name": "kind",
+      "kind": "field",
+      "filePath": "shape.h",
+      "startLine": 13
+    },
+    {
+      "name": "area",
       "kind": "function",
-      "filePath": "main.c",
-      "startLine": 6
+      "filePath": "shape.h",
+      "startLine": 17
+    },
+    {
+      "name": "label",
+      "kind": "function",
+      "filePath": "shape.h",
+      "startLine": 20
     }
-  ]
+  ],
+  "total": 8,
+  "tests": 0,
+  "truncated": false,
+  "direct": 4
 }

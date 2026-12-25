@@ -585,3 +585,43 @@ func testImpact(t *testing.T, fixture, symbol string) {
 func goldenSymbolFilename(command, symbol string) string {
 	return command + "-" + strings.ReplaceAll(symbol, ":", "__") + ".json"
 }
+
+// B depends on Hub directly and through A. The dependents of B are two steps
+// away even when the walk reaches B through A first.
+func TestImpactCountsDependentsAtTheirShortestDistance(t *testing.T) {
+	s, err := store.Initialize(filepath.Join(t.TempDir(), store.DatabaseFilename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	node := func(name string) model.Node {
+		return model.Node{ID: name, Kind: model.KindFunction, Name: name, QualifiedName: name, FilePath: "a.go", Language: model.LangGo, StartLine: 1, EndLine: 1}
+	}
+	if err := s.InsertNodes([]model.Node{node("Hub"), node("A"), node("B"), node("C")}); err != nil {
+		t.Fatal(err)
+	}
+	var edges []model.Edge
+	for _, e := range [][2]string{{"A", "Hub"}, {"B", "A"}, {"B", "Hub"}, {"C", "B"}} {
+		edges = append(edges, model.Edge{Source: e[0], Target: e[1], Kind: model.EdgeCalls})
+	}
+	if err := s.InsertEdges(edges); err != nil {
+		t.Fatal(err)
+	}
+	r, err := query.Impact(s, "Hub", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.NodeCount != 4 || r.Direct != 2 {
+		t.Errorf("affected = %d, direct = %d; want 4 and 2", r.NodeCount, r.Direct)
+	}
+}
+
+func TestBoundTreatsOnlyTestCodeAsTests(t *testing.T) {
+	_, totals := query.Bound([]query.SymbolRef{
+		{FilePath: "a_test.go"}, {FilePath: "web/tests/a.ts"},
+		{FilePath: "examples/a.go"}, {FilePath: "spec/features/a.md"}, {FilePath: "a.go"},
+	}, 0)
+	if totals.Tests != 2 {
+		t.Errorf("tests = %d, want 2", totals.Tests)
+	}
+}

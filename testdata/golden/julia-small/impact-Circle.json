@@ -5,22 +5,10 @@
   "edgeCount": 4,
   "affected": [
     {
-      "name": "Circle",
-      "kind": "struct",
-      "filePath": "shapes.jl",
-      "startLine": 5
-    },
-    {
       "name": "Geometry",
       "kind": "module",
       "filePath": "geometry.jl",
       "startLine": 1
-    },
-    {
-      "name": "area",
-      "kind": "function",
-      "filePath": "shapes.jl",
-      "startLine": 14
     },
     {
       "name": "describe",
@@ -29,10 +17,26 @@
       "startLine": 8
     },
     {
+      "name": "Circle",
+      "kind": "struct",
+      "filePath": "shapes.jl",
+      "startLine": 5
+    },
+    {
       "name": "r",
       "kind": "field",
       "filePath": "shapes.jl",
       "startLine": 6
+    },
+    {
+      "name": "area",
+      "kind": "function",
+      "filePath": "shapes.jl",
+      "startLine": 14
     }
-  ]
+  ],
+  "total": 5,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

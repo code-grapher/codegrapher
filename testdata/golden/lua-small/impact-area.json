@@ -5,18 +5,6 @@
   "edgeCount": 3,
   "affected": [
     {
-      "name": "area",
-      "kind": "method",
-      "filePath": "shape.lua",
-      "startLine": 13
-    },
-    {
-      "name": "label",
-      "kind": "method",
-      "filePath": "shape.lua",
-      "startLine": 18
-    },
-    {
       "name": "main.lua",
       "kind": "file",
       "filePath": "main.lua",
@@ -27,6 +15,22 @@
       "kind": "function",
       "filePath": "main.lua",
       "startLine": 4
+    },
+    {
+      "name": "area",
+      "kind": "method",
+      "filePath": "shape.lua",
+      "startLine": 13
+    },
+    {
+      "name": "label",
+      "kind": "method",
+      "filePath": "shape.lua",
+      "startLine": 18
     }
-  ]
+  ],
+  "total": 4,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

@@ -5,6 +5,12 @@
   "edgeCount": 1,
   "affected": [
     {
+      "name": "run",
+      "kind": "method",
+      "filePath": "com/example/app/App.scala",
+      "startLine": 11
+    },
+    {
       "name": "area",
       "kind": "method",
       "filePath": "com/example/shapes/Circle.scala",
@@ -15,12 +21,10 @@
       "kind": "method",
       "filePath": "com/example/shapes/Shape.scala",
       "startLine": 4
-    },
-    {
-      "name": "run",
-      "kind": "method",
-      "filePath": "com/example/app/App.scala",
-      "startLine": 11
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

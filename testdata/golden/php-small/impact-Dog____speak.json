@@ -5,16 +5,20 @@
   "edgeCount": 1,
   "affected": [
     {
-      "name": "describe",
-      "kind": "function",
-      "filePath": "service.php",
-      "startLine": 14
-    },
-    {
       "name": "speak",
       "kind": "method",
       "filePath": "models.php",
       "startLine": 43
+    },
+    {
+      "name": "describe",
+      "kind": "function",
+      "filePath": "service.php",
+      "startLine": 14
     }
-  ]
+  ],
+  "total": 2,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

@@ -5,28 +5,10 @@
   "edgeCount": 5,
   "affected": [
     {
-      "name": "Circle",
-      "kind": "class",
-      "filePath": "shapes.h",
-      "startLine": 19
-    },
-    {
       "name": "Drawable",
       "kind": "interface",
       "filePath": "shapes.h",
       "startLine": 6
-    },
-    {
-      "name": "area",
-      "kind": "method",
-      "filePath": "shapes.h",
-      "startLine": 21
-    },
-    {
-      "name": "circleWithRadius:",
-      "kind": "method",
-      "filePath": "shapes.h",
-      "startLine": 20
     },
     {
       "name": "label",
@@ -35,10 +17,32 @@
       "startLine": 7
     },
     {
+      "name": "Circle",
+      "kind": "class",
+      "filePath": "shapes.h",
+      "startLine": 19
+    },
+    {
+      "name": "circleWithRadius:",
+      "kind": "method",
+      "filePath": "shapes.h",
+      "startLine": 20
+    },
+    {
+      "name": "area",
+      "kind": "method",
+      "filePath": "shapes.h",
+      "startLine": 21
+    },
+    {
       "name": "label",
       "kind": "method",
       "filePath": "shapes.h",
       "startLine": 22
     }
-  ]
+  ],
+  "total": 6,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

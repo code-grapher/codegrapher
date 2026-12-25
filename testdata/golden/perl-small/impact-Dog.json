@@ -11,10 +11,10 @@
       "startLine": 1
     },
     {
-      "name": "Dog",
-      "kind": "import",
-      "filePath": "main.pl",
-      "startLine": 3
+      "name": "speak",
+      "kind": "method",
+      "filePath": "Dog.pm",
+      "startLine": 7
     },
     {
       "name": "main.pl",
@@ -23,10 +23,14 @@
       "startLine": 1
     },
     {
-      "name": "speak",
-      "kind": "method",
-      "filePath": "Dog.pm",
-      "startLine": 7
+      "name": "Dog",
+      "kind": "import",
+      "filePath": "main.pl",
+      "startLine": 3
     }
-  ]
+  ],
+  "total": 4,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

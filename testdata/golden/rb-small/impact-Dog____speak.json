@@ -5,16 +5,20 @@
   "edgeCount": 1,
   "affected": [
     {
-      "name": "describe",
-      "kind": "function",
-      "filePath": "service.rb",
-      "startLine": 11
-    },
-    {
       "name": "speak",
       "kind": "method",
       "filePath": "models.rb",
       "startLine": 35
+    },
+    {
+      "name": "describe",
+      "kind": "function",
+      "filePath": "service.rb",
+      "startLine": 11
     }
-  ]
+  ],
+  "total": 2,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

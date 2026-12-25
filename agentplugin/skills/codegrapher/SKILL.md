@@ -148,10 +148,16 @@ combination from a partial update.
 Use relationship verbs when you need a wider or transitive answer:
 
 ```sh
-codegrapher callers "<symbol>" --format json
-codegrapher callees "<symbol>" --format json
-codegrapher impact "<symbol>" --format json
+codegrapher callers "<symbol>"
+codegrapher callees "<symbol>"
+codegrapher impact "<symbol>"
 ```
+
+Text is the cheapest form to read. Answers show 20 results, production code
+first, and state the total: when it says more exist, `--limit 0` shows all.
+`impact` lists direct callers; `--all` adds the indirect ones. A path indented
+under a directory continues that directory. JSON has `total` and `truncated`;
+`impact --format json` is complete, so give it `--limit` for shared symbols.
 
 Treat the graph as investigation evidence. `node --source` is the preferred
 source read for indexed symbols; use ordinary file reads for docs, configs, or

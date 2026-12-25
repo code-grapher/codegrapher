@@ -22,6 +22,9 @@ func newCallersCmd() *cobra.Command {
 		Short: "Find all functions/methods that call a specific symbol",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkLimit(limit); err != nil {
+				return err
+			}
 			symbol := args[0]
 			var projectPath string
 			if pathFlag != "" {
@@ -49,11 +52,6 @@ func newCallersCmd() *cobra.Command {
 				os.Exit(1)
 			}
 
-			// Apply limit.
-			if limit > 0 && len(result.Callers) > limit {
-				result.Callers = result.Callers[:limit]
-			}
-
 			if wantsJSON(format, jsonOut) {
 				return idx.encodeIndent(result)
 			}
@@ -65,18 +63,13 @@ func newCallersCmd() *cobra.Command {
 				}
 				return nil
 			}
-			fmt.Println(bold(fmt.Sprintf("\nCallers of %q (%d):\n", symbol, len(result.Callers))))
-			for _, n := range result.Callers {
-				fmt.Printf("%s %s\n", cyan(padRight(string(n.Kind))), n.Name)
-				fmt.Println(dim(fmt.Sprintf("  %s:%d", n.FilePath, n.StartLine)))
-				fmt.Println()
-			}
+			writeVerbAnswer(cmd.OutOrStdout(), "Callers", symbol, result.Callers, result.Totals)
 			return nil
 		},
 	}
 
 	addJSONOutputFlags(cmd, &format, &jsonOut)
-	cmd.Flags().IntVarP(&limit, "limit", "l", defaultVerbLimit, "Maximum results")
+	cmd.Flags().IntVarP(&limit, "limit", "l", defaultVerbLimit, limitUsage)
 	cmd.Flags().StringVarP(&pathFlag, "path", "p", "", "Project path")
 	cmd.Flags().StringVar(&scope, "scope", "", "Comma-separated scope keys to query (default: all scopes)")
 	addRefreshFlag(cmd, &refresh)

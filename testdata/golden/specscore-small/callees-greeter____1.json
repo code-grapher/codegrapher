@@ -1,4 +1,7 @@
 {
   "symbol": "greeter::1",
-  "callees": []
+  "callees": [],
+  "total": 0,
+  "tests": 0,
+  "truncated": false
 }

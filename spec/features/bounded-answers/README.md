@@ -29,19 +29,19 @@ A cut list that looks complete is worse than a long one. An agent that trusts it
 
 #### REQ: total-stated
 
-`callers`, `callees` and `impact` MUST state how many results exist and how many they show, in text and in JSON. When results are left out, text output MUST name the flag that shows them. JSON output MUST carry `total` and `truncated`. These fields are additions. No existing JSON field changes.
+`callers`, `callees` and `impact` MUST state how many results exist and how many they show, in text and in JSON. When results are left out, text output MUST name the flag that shows them. JSON output MUST carry `total`, `tests` and `truncated`. `--limit 0` MUST show all results, and a negative limit MUST be refused. These fields are additions. No existing JSON field changes.
 
 #### REQ: production-first
 
-Results in production code MUST come before results in test code. When both exist, the answer MUST state how many are tests. The order MUST be the same on every run.
+Results in production code MUST come before results in test code. When both exist, the answer MUST state how many are tests. Each group is ordered by path and line, so the order MUST NOT depend on how the index was built.
 
 #### REQ: impact-summary
 
-The text output of `impact` MUST start with a summary: the total, the number of direct callers, and the packages with the most affected symbols. It MUST then list the direct callers, up to the limit. `--limit` sets the limit and `--all` lists everything.
+The text output of `impact` MUST start with a summary: the total, the number of direct callers, and the packages (directories) with the most affected symbols. It MUST then list the direct callers, up to the limit. `--limit` sets the limit and `--all` lists everything.
 
 #### REQ: compact-text
 
-Text output MUST use one line per result, with the path and line in the form `path:line`. It MUST NOT repeat a path that the line above already gave as a group heading.
+Text output MUST use one line per result, with the path and line in the form `path:line`. Neighbouring results of one directory MUST share a heading with that directory, and their lines continue its path.
 
 #### REQ: json-complete
 

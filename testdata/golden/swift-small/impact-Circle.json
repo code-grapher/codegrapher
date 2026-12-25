@@ -5,10 +5,22 @@
   "edgeCount": 4,
   "affected": [
     {
+      "name": "run",
+      "kind": "function",
+      "filePath": "app.swift",
+      "startLine": 4
+    },
+    {
       "name": "Circle",
       "kind": "class",
       "filePath": "shapes.swift",
       "startLine": 26
+    },
+    {
+      "name": "radius",
+      "kind": "field",
+      "filePath": "shapes.swift",
+      "startLine": 27
     },
     {
       "name": "area",
@@ -21,18 +33,10 @@
       "kind": "method",
       "filePath": "shapes.swift",
       "startLine": 38
-    },
-    {
-      "name": "radius",
-      "kind": "field",
-      "filePath": "shapes.swift",
-      "startLine": 27
-    },
-    {
-      "name": "run",
-      "kind": "function",
-      "filePath": "app.swift",
-      "startLine": 4
     }
-  ]
+  ],
+  "total": 5,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

@@ -5,10 +5,10 @@
   "edgeCount": 2,
   "affected": [
     {
-      "name": "normalize",
-      "kind": "function",
-      "filePath": "src/store.ts",
-      "startLine": 30
+      "name": "warm",
+      "kind": "method",
+      "filePath": "src/cache.ts",
+      "startLine": 16
     },
     {
       "name": "set",
@@ -17,10 +17,14 @@
       "startLine": 21
     },
     {
-      "name": "warm",
-      "kind": "method",
-      "filePath": "src/cache.ts",
-      "startLine": 16
+      "name": "normalize",
+      "kind": "function",
+      "filePath": "src/store.ts",
+      "startLine": 30
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

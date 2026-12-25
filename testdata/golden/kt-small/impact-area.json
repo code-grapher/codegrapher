@@ -5,6 +5,18 @@
   "edgeCount": 2,
   "affected": [
     {
+      "name": "scaledArea",
+      "kind": "function",
+      "filePath": "com/example/app/App.kt",
+      "startLine": 12
+    },
+    {
+      "name": "run",
+      "kind": "method",
+      "filePath": "com/example/app/App.kt",
+      "startLine": 21
+    },
+    {
       "name": "area",
       "kind": "method",
       "filePath": "com/example/shapes/Circle.kt",
@@ -15,18 +27,10 @@
       "kind": "method",
       "filePath": "com/example/shapes/Shape.kt",
       "startLine": 4
-    },
-    {
-      "name": "run",
-      "kind": "method",
-      "filePath": "com/example/app/App.kt",
-      "startLine": 21
-    },
-    {
-      "name": "scaledArea",
-      "kind": "function",
-      "filePath": "com/example/app/App.kt",
-      "startLine": 12
     }
-  ]
+  ],
+  "total": 4,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

@@ -5,22 +5,10 @@
   "edgeCount": 10,
   "affected": [
     {
-      "name": "Circle",
-      "kind": "class",
-      "filePath": "shapes.h",
-      "startLine": 19
-    },
-    {
       "name": "Shape",
       "kind": "class",
       "filePath": "shapes.h",
       "startLine": 11
-    },
-    {
-      "name": "Shape",
-      "kind": "class",
-      "filePath": "shapes.m",
-      "startLine": 5
     },
     {
       "name": "_name",
@@ -29,22 +17,22 @@
       "startLine": 12
     },
     {
+      "name": "name",
+      "kind": "property",
+      "filePath": "shapes.h",
+      "startLine": 14
+    },
+    {
       "name": "area",
       "kind": "method",
       "filePath": "shapes.h",
       "startLine": 15
     },
     {
-      "name": "area",
-      "kind": "method",
+      "name": "Circle",
+      "kind": "class",
       "filePath": "shapes.h",
-      "startLine": 21
-    },
-    {
-      "name": "area",
-      "kind": "method",
-      "filePath": "shapes.m",
-      "startLine": 6
+      "startLine": 19
     },
     {
       "name": "circleWithRadius:",
@@ -53,10 +41,28 @@
       "startLine": 20
     },
     {
+      "name": "area",
+      "kind": "method",
+      "filePath": "shapes.h",
+      "startLine": 21
+    },
+    {
       "name": "label",
       "kind": "method",
       "filePath": "shapes.h",
       "startLine": 22
+    },
+    {
+      "name": "Shape",
+      "kind": "class",
+      "filePath": "shapes.m",
+      "startLine": 5
+    },
+    {
+      "name": "area",
+      "kind": "method",
+      "filePath": "shapes.m",
+      "startLine": 6
     },
     {
       "name": "label",
@@ -65,16 +71,14 @@
       "startLine": 18
     },
     {
-      "name": "name",
-      "kind": "property",
-      "filePath": "shapes.h",
-      "startLine": 14
-    },
-    {
       "name": "run",
       "kind": "function",
       "filePath": "shapes.m",
       "startLine": 24
     }
-  ]
+  ],
+  "total": 12,
+  "tests": 0,
+  "truncated": false,
+  "direct": 3
 }

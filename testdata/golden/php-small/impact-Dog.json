@@ -11,10 +11,10 @@
       "startLine": 33
     },
     {
-      "name": "Dog",
-      "kind": "import",
-      "filePath": "service.php",
-      "startLine": 6
+      "name": "breed",
+      "kind": "field",
+      "filePath": "models.php",
+      "startLine": 36
     },
     {
       "name": "__construct",
@@ -23,10 +23,10 @@
       "startLine": 38
     },
     {
-      "name": "breed",
+      "name": "name",
       "kind": "field",
       "filePath": "models.php",
-      "startLine": 36
+      "startLine": 39
     },
     {
       "name": "breed",
@@ -35,22 +35,10 @@
       "startLine": 40
     },
     {
-      "name": "describe",
-      "kind": "function",
-      "filePath": "service.php",
-      "startLine": 14
-    },
-    {
-      "name": "make_dog",
-      "kind": "function",
-      "filePath": "service.php",
-      "startLine": 10
-    },
-    {
-      "name": "name",
-      "kind": "field",
+      "name": "speak",
+      "kind": "method",
       "filePath": "models.php",
-      "startLine": 39
+      "startLine": 43
     },
     {
       "name": "service.php",
@@ -59,10 +47,26 @@
       "startLine": 1
     },
     {
-      "name": "speak",
-      "kind": "method",
-      "filePath": "models.php",
-      "startLine": 43
+      "name": "Dog",
+      "kind": "import",
+      "filePath": "service.php",
+      "startLine": 6
+    },
+    {
+      "name": "make_dog",
+      "kind": "function",
+      "filePath": "service.php",
+      "startLine": 10
+    },
+    {
+      "name": "describe",
+      "kind": "function",
+      "filePath": "service.php",
+      "startLine": 14
     }
-  ]
+  ],
+  "total": 10,
+  "tests": 0,
+  "truncated": false,
+  "direct": 3
 }

@@ -11,16 +11,20 @@
       "startLine": 3
     },
     {
-      "name": "Invoke-Main",
-      "kind": "function",
-      "filePath": "main.ps1",
-      "startLine": 9
-    },
-    {
       "name": "Speak",
       "kind": "method",
       "filePath": "main.ps1",
       "startLine": 4
+    },
+    {
+      "name": "Invoke-Main",
+      "kind": "function",
+      "filePath": "main.ps1",
+      "startLine": 9
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

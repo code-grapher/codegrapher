@@ -5,10 +5,10 @@
   "edgeCount": 2,
   "affected": [
     {
-      "name": "Lookup",
-      "kind": "method",
-      "filePath": "internal/store/cache.go",
-      "startLine": 15
+      "name": "main",
+      "kind": "function",
+      "filePath": "cmd/app/main.go",
+      "startLine": 11
     },
     {
       "name": "handleGreet",
@@ -17,10 +17,14 @@
       "startLine": 22
     },
     {
-      "name": "main",
-      "kind": "function",
-      "filePath": "cmd/app/main.go",
-      "startLine": 11
+      "name": "Lookup",
+      "kind": "method",
+      "filePath": "internal/store/cache.go",
+      "startLine": 15
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

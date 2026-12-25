@@ -5,12 +5,6 @@
   "edgeCount": 2,
   "affected": [
     {
-      "name": "get",
-      "kind": "method",
-      "filePath": "src/store.ts",
-      "startLine": 15
-    },
-    {
       "name": "lookup",
       "kind": "method",
       "filePath": "src/cache.ts",
@@ -21,6 +15,16 @@
       "kind": "method",
       "filePath": "src/cache.ts",
       "startLine": 23
+    },
+    {
+      "name": "get",
+      "kind": "method",
+      "filePath": "src/store.ts",
+      "startLine": 15
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

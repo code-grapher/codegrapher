@@ -5,14 +5,20 @@
   "edgeCount": 4,
   "affected": [
     {
-      "name": "Area",
-      "kind": "method",
-      "filePath": "shapes.fs",
-      "startLine": 7
+      "name": "c",
+      "kind": "variable",
+      "filePath": "app.fs",
+      "startLine": 6
     },
     {
       "name": "Circle",
       "kind": "class",
+      "filePath": "shapes.fs",
+      "startLine": 5
+    },
+    {
+      "name": "radius",
+      "kind": "field",
       "filePath": "shapes.fs",
       "startLine": 5
     },
@@ -23,16 +29,14 @@
       "startLine": 6
     },
     {
-      "name": "c",
-      "kind": "variable",
-      "filePath": "app.fs",
-      "startLine": 6
-    },
-    {
-      "name": "radius",
-      "kind": "field",
+      "name": "Area",
+      "kind": "method",
       "filePath": "shapes.fs",
-      "startLine": 5
+      "startLine": 7
     }
-  ]
+  ],
+  "total": 5,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

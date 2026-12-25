@@ -5,6 +5,12 @@
   "edgeCount": 1,
   "affected": [
     {
+      "name": "run",
+      "kind": "function",
+      "filePath": "App.hs",
+      "startLine": 6
+    },
+    {
       "name": "area",
       "kind": "method",
       "filePath": "Shape.hs",
@@ -15,12 +21,10 @@
       "kind": "method",
       "filePath": "Shape.hs",
       "startLine": 13
-    },
-    {
-      "name": "run",
-      "kind": "function",
-      "filePath": "App.hs",
-      "startLine": 6
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

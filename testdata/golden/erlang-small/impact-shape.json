@@ -11,10 +11,16 @@
       "startLine": 2
     },
     {
-      "name": "area",
+      "name": "run",
       "kind": "function",
+      "filePath": "app.erl",
+      "startLine": 6
+    },
+    {
+      "name": "shape",
+      "kind": "module",
       "filePath": "shape.erl",
-      "startLine": 7
+      "startLine": 2
     },
     {
       "name": "circle",
@@ -35,16 +41,14 @@
       "startLine": 5
     },
     {
-      "name": "run",
+      "name": "area",
       "kind": "function",
-      "filePath": "app.erl",
-      "startLine": 6
-    },
-    {
-      "name": "shape",
-      "kind": "module",
       "filePath": "shape.erl",
-      "startLine": 2
+      "startLine": 7
     }
-  ]
+  ],
+  "total": 7,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

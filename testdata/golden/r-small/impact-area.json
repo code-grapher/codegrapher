@@ -5,12 +5,6 @@
   "edgeCount": 2,
   "affected": [
     {
-      "name": "area",
-      "kind": "function",
-      "filePath": "util.R",
-      "startLine": 4
-    },
-    {
       "name": "main.R",
       "kind": "file",
       "filePath": "main.R",
@@ -21,6 +15,16 @@
       "kind": "function",
       "filePath": "main.R",
       "startLine": 7
+    },
+    {
+      "name": "area",
+      "kind": "function",
+      "filePath": "util.R",
+      "startLine": 4
     }
-  ]
+  ],
+  "total": 3,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

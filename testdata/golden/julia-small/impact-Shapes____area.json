@@ -23,10 +23,10 @@
       "startLine": 4
     },
     {
-      "name": "area",
-      "kind": "function",
-      "filePath": "shapes.jl",
-      "startLine": 14
+      "name": "scale",
+      "kind": "variable",
+      "filePath": "geometry.jl",
+      "startLine": 6
     },
     {
       "name": "describe",
@@ -35,10 +35,14 @@
       "startLine": 8
     },
     {
-      "name": "scale",
-      "kind": "variable",
-      "filePath": "geometry.jl",
-      "startLine": 6
+      "name": "area",
+      "kind": "function",
+      "filePath": "shapes.jl",
+      "startLine": 14
     }
-  ]
+  ],
+  "total": 6,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

@@ -53,9 +53,9 @@ codegrapher node <symbol>    Symbol metadata/source/relations    (--source[=foot
 codegrapher path <from> <to> One bounded static call path        (--max-hops, --max-nodes, --max-edges, --source[=footer|inline], --json)
 codegrapher stacktrace [file] Map runtime frames to symbols       (--max-bytes, --max-frames, --revision, --source[=footer|inline], --json)
 codegrapher files            Indexed file tree                   (--json)
-codegrapher callers <symbol> What calls this symbol              (--json)
-codegrapher callees <symbol> What this symbol calls              (--json)
-codegrapher impact <symbol>  Blast-radius analysis               (--json)
+codegrapher callers <symbol> What calls this symbol              (-l limit, --json)
+codegrapher callees <symbol> What this symbol calls              (-l limit, --json)
+codegrapher impact <symbol>  Blast-radius analysis               (-l limit, --all, --json)
 codegrapher context <symbol...> Bounded test-writing bundle: source, types touched,
                               direct callees, existing tests, test helpers
                               (--coverage, --uncovered, --for test, --budget, --file, --line, --json)
@@ -175,6 +175,28 @@ and a shifted line with a matching name in the same file is reported as
 After refreshing, each command takes the index's short cross-process read lock
 while it resolves relationships and verifies source. If indexing is active it
 returns a busy/retry error rather than combining an old graph with new code.
+
+### Short answers
+
+`callers`, `callees` and `impact` show 20 results by default, production code
+before tests, and always state the total and how many are tests. `--limit N`
+changes the number and `--limit 0` shows all. `impact` prints a summary, the most
+affected packages and the direct callers; `--all` lists every affected symbol.
+
+```
+Impact of changing "OpenDB": 663 affected symbols (itself included), 364 of them in tests, up to 2 calls away
+Affected packages: 71; 10 with the most symbols shown
+  47 core/spaces/facade
+  …
+Direct callers: 152, 47 of them in tests; first 20 shown, --limit 0 shows all
+contacts/dal/
+  contact_entry.go:38 function GetContactSpace
+  get_contacts.go:33 function GetContactsByIDs
+  …
+```
+
+JSON adds `total`, `tests` and `truncated`, and `direct` for `impact`.
+`impact --json` stays complete unless `--limit` is given.
 
 ### Read-only reads, `--refresh`, and index upgrades
 

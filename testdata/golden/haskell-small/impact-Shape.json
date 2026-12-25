@@ -5,16 +5,10 @@
   "edgeCount": 5,
   "affected": [
     {
-      "name": "Circle",
-      "kind": "enum_member",
-      "filePath": "Shape.hs",
-      "startLine": 7
-    },
-    {
-      "name": "Circle",
-      "kind": "struct",
-      "filePath": "Shape.hs",
-      "startLine": 7
+      "name": "run",
+      "kind": "function",
+      "filePath": "App.hs",
+      "startLine": 6
     },
     {
       "name": "Shape",
@@ -29,16 +23,26 @@
       "startLine": 5
     },
     {
+      "name": "Circle",
+      "kind": "struct",
+      "filePath": "Shape.hs",
+      "startLine": 7
+    },
+    {
+      "name": "Circle",
+      "kind": "enum_member",
+      "filePath": "Shape.hs",
+      "startLine": 7
+    },
+    {
       "name": "label",
       "kind": "function",
       "filePath": "Shape.hs",
       "startLine": 9
-    },
-    {
-      "name": "run",
-      "kind": "function",
-      "filePath": "App.hs",
-      "startLine": 6
     }
-  ]
+  ],
+  "total": 6,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

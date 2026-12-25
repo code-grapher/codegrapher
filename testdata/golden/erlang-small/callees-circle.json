@@ -1,4 +1,7 @@
 {
   "symbol": "circle",
-  "callees": []
+  "callees": [],
+  "total": 0,
+  "tests": 0,
+  "truncated": false
 }

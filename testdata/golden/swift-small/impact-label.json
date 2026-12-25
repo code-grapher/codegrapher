@@ -5,6 +5,12 @@
   "edgeCount": 2,
   "affected": [
     {
+      "name": "run",
+      "kind": "function",
+      "filePath": "app.swift",
+      "startLine": 4
+    },
+    {
       "name": "label",
       "kind": "method",
       "filePath": "shapes.swift",
@@ -27,12 +33,10 @@
       "kind": "method",
       "filePath": "shapes.swift",
       "startLine": 55
-    },
-    {
-      "name": "run",
-      "kind": "function",
-      "filePath": "app.swift",
-      "startLine": 4
     }
-  ]
+  ],
+  "total": 5,
+  "tests": 0,
+  "truncated": false,
+  "direct": 2
 }

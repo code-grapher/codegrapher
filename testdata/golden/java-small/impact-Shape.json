@@ -11,10 +11,22 @@
       "startLine": 4
     },
     {
+      "name": "name",
+      "kind": "field",
+      "filePath": "com/example/shapes/Base.java",
+      "startLine": 5
+    },
+    {
       "name": "Base",
       "kind": "method",
       "filePath": "com/example/shapes/Base.java",
       "startLine": 7
+    },
+    {
+      "name": "label",
+      "kind": "method",
+      "filePath": "com/example/shapes/Base.java",
+      "startLine": 11
     },
     {
       "name": "Circle",
@@ -37,20 +49,12 @@
     {
       "name": "label",
       "kind": "method",
-      "filePath": "com/example/shapes/Base.java",
-      "startLine": 11
-    },
-    {
-      "name": "label",
-      "kind": "method",
       "filePath": "com/example/shapes/Shape.java",
       "startLine": 7
-    },
-    {
-      "name": "name",
-      "kind": "field",
-      "filePath": "com/example/shapes/Base.java",
-      "startLine": 5
     }
-  ]
+  ],
+  "total": 8,
+  "tests": 0,
+  "truncated": false,
+  "direct": 1
 }

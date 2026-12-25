@@ -17,22 +17,10 @@
       "startLine": 3
     },
     {
-      "name": "Circle",
-      "kind": "class",
-      "filePath": "com/example/shapes/Circle.kt",
-      "startLine": 3
-    },
-    {
-      "name": "PI",
-      "kind": "constant",
-      "filePath": "com/example/shapes/Circle.kt",
-      "startLine": 9
-    },
-    {
-      "name": "area",
-      "kind": "method",
-      "filePath": "com/example/shapes/Circle.kt",
-      "startLine": 4
+      "name": "scaledArea",
+      "kind": "function",
+      "filePath": "com/example/app/App.kt",
+      "startLine": 12
     },
     {
       "name": "makeUnit",
@@ -41,22 +29,34 @@
       "startLine": 16
     },
     {
-      "name": "radius",
-      "kind": "field",
-      "filePath": "com/example/shapes/Circle.kt",
-      "startLine": 3
-    },
-    {
       "name": "run",
       "kind": "method",
       "filePath": "com/example/app/App.kt",
       "startLine": 21
     },
     {
-      "name": "scaledArea",
-      "kind": "function",
-      "filePath": "com/example/app/App.kt",
-      "startLine": 12
+      "name": "Circle",
+      "kind": "class",
+      "filePath": "com/example/shapes/Circle.kt",
+      "startLine": 3
+    },
+    {
+      "name": "radius",
+      "kind": "field",
+      "filePath": "com/example/shapes/Circle.kt",
+      "startLine": 3
+    },
+    {
+      "name": "area",
+      "kind": "method",
+      "filePath": "com/example/shapes/Circle.kt",
+      "startLine": 4
+    },
+    {
+      "name": "PI",
+      "kind": "constant",
+      "filePath": "com/example/shapes/Circle.kt",
+      "startLine": 9
     },
     {
       "name": "unit",
@@ -64,5 +64,9 @@
       "filePath": "com/example/shapes/Circle.kt",
       "startLine": 11
     }
-  ]
+  ],
+  "total": 10,
+  "tests": 0,
+  "truncated": false,
+  "direct": 4
 }

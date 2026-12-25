@@ -2,6 +2,7 @@ package cli
 
 import (
 	"github.com/specscore/codegrapher/model"
+	"github.com/specscore/codegrapher/query"
 )
 
 // -----------------------------------------------------------------------
@@ -14,25 +15,22 @@ import (
 
 // SymbolRef is the shape used in callers/callees/affected arrays.
 // Matches the `callers`/`callees` array element shape in the golden JSON.
-type SymbolRef struct {
-	Name      string         `json:"name"`
-	Kind      model.NodeKind `json:"kind"`
-	FilePath  string         `json:"filePath"`
-	StartLine int            `json:"startLine"`
-}
+type SymbolRef = query.SymbolRef
 
 // CallersResult is the JSON payload for `codegrapher callers <symbol>`.
 type CallersResult struct {
 	Symbol  string      `json:"symbol"`
 	Callers []SymbolRef `json:"callers"`
-	Note    string      `json:"note,omitempty"`
+	query.Totals
+	Note string `json:"note,omitempty"`
 }
 
 // CalleesResult is the JSON payload for `codegrapher callees <symbol>`.
 type CalleesResult struct {
 	Symbol  string      `json:"symbol"`
 	Callees []SymbolRef `json:"callees"`
-	Note    string      `json:"note,omitempty"`
+	query.Totals
+	Note string `json:"note,omitempty"`
 }
 
 // ImpactResult is the JSON payload for `codegrapher impact <symbol>`.
@@ -42,7 +40,12 @@ type ImpactResult struct {
 	NodeCount int         `json:"nodeCount"`
 	EdgeCount int         `json:"edgeCount"`
 	Affected  []SymbolRef `json:"affected"`
-	Note      string      `json:"note,omitempty"`
+	query.Totals
+	// Direct counts the affected symbols that depend on the symbol itself.
+	Direct int    `json:"direct"`
+	Note   string `json:"note,omitempty"`
+
+	direct []SymbolRef
 }
 
 // FileInfo is one entry in the `files` JSON array.
