@@ -52,21 +52,6 @@ func TestCompare(t *testing.T) {
 		{what: "from function to variable", before: "func F() {}", after: "var F = func() {}", name: "F", outcome: Changed},
 		{what: "removed", before: "func F() {}", after: "func G() {}", name: "F", outcome: Gone},
 		{what: "a method removed", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T struct{}", name: "T.F", outcome: Gone},
-		{what: "a method of a removed type", before: "type T struct{}\n\nfunc (T) F() {}", after: "", name: "T.F", outcome: Gone},
-		{what: "a method that an embedded type may have", before: "type T struct{}\n\nfunc (T) F() {}", after: "import \"other.example/d\"\n\ntype T struct{ d.X }", name: "T.F", outcome: Unchecked, reason: "may come from other.example/d.X of another module"},
-		{what: "a method that a type which an embedded one embeds may have", before: "type T struct{}\n\nfunc (T) F() {}", after: "import \"other.example/d\"\n\ntype T struct{ *U }\n\ntype U = V[int]\n\ntype V[A any] struct{ d.X }", name: "T.F", outcome: Unchecked, reason: "may come from other.example/d.X"},
-		{what: "a method that no embedded type has", before: "type T struct{}\n\nfunc (T) F() {}", after: "import \"io\"\n\ntype T struct{ io.ReadCloser; U; error }\n\ntype U struct{ *T }", name: "T.F", outcome: Gone},
-		{what: "a method that an embedded type has now", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T struct{ U }\n\ntype U struct{}\n\nfunc (U) F() {}", name: "T.F", outcome: Unchecked, reason: "another type"},
-		{what: "a method of the predeclared error", before: "type T struct{}\n\nfunc (T) Error() string { return \"\" }", after: "type T struct{ error }", name: "T.Error", outcome: Unchecked, reason: "error"},
-		{what: "a promoted method", before: "import \"io\"\n\ntype T struct{ U }\n\ntype U struct{ io.Reader }", after: "import \"io\"\n\ntype T struct{ U }\n\ntype U struct{ io.Reader; A int }", name: "T.Read"},
-		{what: "a promoted method that changed", before: "type T struct{ U }\n\ntype U struct{}\n\nfunc (U) F() {}", after: "type T struct{ U }\n\ntype U struct{}\n\nfunc (U) F(int) {}", name: "T.F", outcome: Changed},
-		{what: "a method that two embedded types provide", before: "type T struct{ U; V }\n\ntype U struct{}\n\ntype V struct{}\n\nfunc (U) F() {}", after: "type T struct{ U; V }\n\ntype U struct{}\n\ntype V struct{}\n\nfunc (U) F() {}\n\nfunc (V) F() {}", name: "T.F", outcome: Unchecked, reason: "several"},
-		{what: "a method that one type provides twice", before: "type T struct{ U; V }\n\ntype U struct{ X }\n\ntype V struct{}\n\ntype X struct{}\n\nfunc (X) F() {}", after: "type T struct{ U; V }\n\ntype U struct{ X }\n\ntype V struct{ X }\n\ntype X struct{}\n\nfunc (X) F() {}", name: "T.F", outcome: Unchecked, reason: "several"},
-		{what: "a name for a pointer", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T = *U\n\ntype U struct{}\n\nfunc (U) F() {}", name: "T.F", outcome: Unchecked, reason: "another type"},
-		{what: "a type that is declared twice", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T struct{}\n\ntype T struct{ A int }", name: "T.F", outcome: Unchecked, reason: "more than once"},
-		{what: "types that are names for each other", before: "type T struct{}\n\nfunc (T) F() {}", after: "type T = U\n\ntype U = T", name: "T.F", outcome: Unchecked},
-		{what: "a method of a type of another one", before: "type T struct{}\n\nfunc (T) F() {}", after: "type I interface{ F() }\n\ntype T I", name: "T.F", outcome: Unchecked, reason: "T"},
-		{what: "a method in the version in use only by promotion", before: "import \"io\"\n\ntype T struct{ io.Reader }", after: "type T struct{}", name: "T.Read", outcome: Gone},
 		{what: "a program in place of the package", before: "func F() {}", after: "MAIN", name: "F", outcome: Gone},
 		{what: "a file with errors", before: "func F() {}", after: "func G( {}", name: "F", outcome: Unchecked, reason: "not proven"},
 	} {
@@ -89,20 +74,63 @@ func TestCompare(t *testing.T) {
 	}
 }
 
-// An import without a name is only followed if the package goes by the name
-// that its path suggests.
-func TestCompareImportedPackage(t *testing.T) {
-	const lib = "package lib\n\nimport \"example.com/lib/sub\"\n\ntype T struct{ sub.U }\n"
-	before := library(t, "example.com/lib", map[string]string{"lib.go": lib + "\nfunc (T) F() {}\n", "sub/sub.go": "package sub\n"})
-	for clause, want := range map[string]string{"sub": Gone, "other": Unchecked} {
-		after := library(t, "example.com/lib", map[string]string{"lib.go": lib, "sub/sub.go": "package " + clause + "\n\ntype U struct{}\n"})
-		if got := Compare(before.Package(""), after.Package(""), "T", "F", 0); got.Outcome != want {
-			t.Errorf("package %s: got %+v", clause, got)
+// A method that is missing is gone only if its type is plainly the same one.
+func TestCompareMissingMethod(t *testing.T) {
+	const with = "type T struct{}\n\nfunc (T) F() {}\n"
+	for _, c := range []struct{ what, before, after, reason string }{
+		{"a struct", with, "type T struct{ a int }", ""},
+		{"a type parameter", "type T[A any] struct{}\n\nfunc (*T[A]) F() {}", "type T[A any] struct{}", ""},
+		{"made from a basic type", "type T int\n\nfunc (T) F() {}", "type T int", ""},
+		{"an interface", "type T interface{ F(); G() }", "type T interface{ G() }", ""},
+		{"a method of other types", with, "type T struct{}\n\ntype U T\n\nfunc (U) F() {}\n\ntype I interface{ F() }\n\nfunc F() {}", ""},
+		{"the type is gone", with, "", reasonTypeGone},
+		{"another name", with, "type T = U\n\ntype U struct{}", reasonAlias},
+		{"another name for a pointer", with, "type T = *U\n\ntype U struct{}\n\nfunc (U) F() {}", reasonAlias},
+		{"names for each other", with, "type T = U\n\ntype U = T", reasonAlias},
+		{"another name for a struct", with, "type T = struct{}", reasonAlias},
+		{"made from an interface", with, "type I interface{ F() }\n\ntype T I", reasonThrough},
+		{"made from a pointer", with, "type T *U\n\ntype U struct{ F func() }", reasonThrough},
+		{"made from a type named string", with, "type T string\n\ntype string interface{ F() }", reasonThrough},
+		{"embeds", with, "type T struct{ U }\n\ntype U struct{}", reasonEmbeds},
+		{"embeds a pointer", with, "import \"sync\"\n\ntype T struct{ *sync.WaitGroup }", reasonEmbeds},
+		{"an interface that embeds", "type T interface{ F() }", "type T interface{ error }", reasonEmbeds},
+		{"declared twice", with, "type T struct{}\n\ntype T struct{ A int }", reasonTwice},
+		{"a method on another name", with, "type T struct{}\n\ntype U = T\n\nfunc (*U) F() {}", reasonReceiver},
+		{"a method on a name for a name", with, "type T struct{}\n\ntype U = T\n\ntype V = U\n\nfunc (v *(V)) F() {}", reasonReceiver},
+		{"a method on an unknown name", with, "type T struct{}\n\nfunc (U) F() {}", reasonReceiver},
+		{"promoted in the version in use", "type T struct{ U }\n\ntype U struct{}\n\nfunc (U) F() {}", "type T struct{}", reasonPromoted},
+		{"promoted in both", "type T struct{ U }\n\ntype U struct{}\n\nfunc (U) F() {}", "type T struct{ U }\n\ntype U struct{}\n\nfunc (U) F() {}", reasonPromoted},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			before := library(t, "example.com/lib", map[string]string{"lib.go": "package lib\n\n" + c.before})
+			after := library(t, "example.com/lib", map[string]string{"lib.go": "package lib\n\n" + c.after})
+			got := Compare(before.Package(""), after.Package(""), "T", "F", 0)
+			if (got.Outcome == Gone) != (c.reason == "") || got.Reason != c.reason {
+				t.Errorf("got %+v, want %q", got, c.reason)
+			}
+		})
+	}
+	before := library(t, "example.com/lib", map[string]string{"lib.go": "package lib\n\n" + with})
+	for name, reason := range map[string]string{
+		"t.go": "", "linux.go": "", "t_linux.go": reasonConstrained, "t_amd64.go": reasonConstrained,
+		"build !plan9": reasonConstrained, "+build !plan9": reasonConstrained, "build go1.21": reasonConstrained,
+	} {
+		files := map[string]string{name: "package lib\n\ntype T struct{}\n"}
+		if strings.Contains(name, "build") {
+			comment := "//go:" + name
+			if name[0] == '+' {
+				comment = "// " + name
+			}
+			files = map[string]string{"t.go": comment + "\n\npackage lib\n\ntype T struct{}\n"}
+		}
+		if got := Compare(before.Package(""), library(t, "example.com/lib", files).Package(""), "T", "F", 0); (got.Outcome == Gone) != (reason == "") || got.Reason != reason {
+			t.Errorf("%s: got %+v", name, got)
 		}
 	}
-	after := library(t, "example.com/lib", map[string]string{"lib.go": lib, "sub/sub.go": "package sub\n\ntype U struct{}\n", "sub/bad.go": "package sub\n\nfunc ("})
-	if got := Compare(before.Package(""), after.Package(""), "T", "F", 0); got.Outcome != Unchecked || !strings.Contains(got.Reason, "does not parse") {
-		t.Errorf("got %+v", got)
+	// SWIG writes declarations when the package is built.
+	after := library(t, "example.com/lib", map[string]string{"lib.go": "package lib\n\ntype T struct{}\n", "x.swigcxx": ""})
+	if got := Compare(before.Package(""), after.Package(""), "T", "F", 0); got.Outcome != Unchecked {
+		t.Errorf("SWIG: got %+v", got)
 	}
 }
 

@@ -484,8 +484,9 @@ func gitOutput(dir string, args ...string) (string, error) {
 }
 
 // gitOutputRaw preserves leading status columns required by porcelain output.
+// Without the option, git status rewrites .git/index.
 func gitOutputRaw(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.Command("git", append([]string{"--no-optional-locks", "-C", dir}, args...)...)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err

@@ -70,7 +70,10 @@ implements, or upgrades that the library's own requirements force.`,
 			if err := requireComplete(idx.check); err != nil {
 				return err
 			}
-			changed := idx.GetChangedFiles()
+			changed, err := idx.ChangedFilesForRead()
+			if err != nil {
+				return fmt.Errorf("look for files that changed since the index was built: %w", err)
+			}
 			for _, file := range slices.Concat(changed.Added, changed.Modified, changed.Removed) {
 				if path.Ext(file) == ".go" {
 					report.StaleFiles++

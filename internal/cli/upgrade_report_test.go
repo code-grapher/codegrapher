@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/mod/module"
 
@@ -204,8 +206,8 @@ func TestUpgradeReportProvesAbsence(t *testing.T) {
 		app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\nimport \"example.com/acme/lib\"\n\n" +
 			"func Run(t lib.T, u lib.U, v lib.V, w lib.W, f lib.F, i lib.I, x lib.X) {\n\tt.Do()\n\tu.Do()\n\tv.Do()\n\tw.Do()\n\tf.Do()\n\ti.Do()\n\tx.Do()\n}\n"})
 		m := upgradeReport(t, app, libModule+"@v1.1.0")
-		wantNames(t, "gone", m.Gone, "lib.W.Do", "lib.X", "lib.X.Do")
-		wantNames(t, "unchecked", m.Unchecked.Group, "lib.I.Do", "lib.T.Do", "lib.U.Do", "lib.V.Do")
+		wantNames(t, "gone", m.Gone, "lib.W.Do", "lib.X")
+		wantNames(t, "unchecked", m.Unchecked.Group, "lib.I.Do", "lib.T.Do", "lib.U.Do", "lib.V.Do", "lib.X.Do")
 		nameIn(t, m.Changed, "lib.F.Do") // a field that can still be called
 	})
 
@@ -464,6 +466,29 @@ func TestUpgradeReportSources(t *testing.T) {
 			t.Errorf("in use with a fork = %+v", m)
 		}
 	})
+}
+
+// Looking for files that changed since the index was built writes nothing, not
+// even what git status notes in .git/index about a file with another time.
+func TestUpgradeReportLeavesGitIndex(t *testing.T) {
+	libraryPair(t, goLibrary, goLibraryNext)
+	app := consumer(t, "v1.0.0", map[string]string{"app.go": goConsumer})
+	index := filepath.Join(app, ".git", "index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(app, "app.go"), time.Time{}, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	upgradeReport(t, app, libModule+"@v1.1.0")
+	after, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error(".git/index has changed")
+	}
 }
 
 // noNetwork makes every program that the test starts fail if it goes online,

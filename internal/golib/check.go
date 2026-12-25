@@ -44,7 +44,9 @@ type Source struct {
 // NewChecker returns a checker for the packages that find knows.
 func NewChecker(find func(string) (*Version, string)) *Checker {
 	c := &Checker{Find: find, Fset: token.NewFileSet(), packages: map[string]*types.Package{}, sources: map[string][]Source{}}
-	c.std = standard()
+	if dir := goRoot(); dir != "" {
+		c.std = Folder(filepath.Join(dir, "src"), Standard)
+	}
 	return c
 }
 

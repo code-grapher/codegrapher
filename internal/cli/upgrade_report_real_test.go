@@ -36,16 +36,16 @@ func TestUpgradeReportGoneIsTrue(t *testing.T) {
 	}{
 		{"github.com/charmbracelet/glow@v1.5.1", "github.com/charmbracelet/glamour", "github.com/charmbracelet/glamour@v1.0.0", 1},
 		{"github.com/jesseduffield/lazydocker@v0.23.1", "github.com/docker/docker", "github.com/docker/docker@v28.5.2+incompatible", 10},
-		{"github.com/git-chglog/git-chglog@v0.15.4", "github.com/urfave/cli/v2", "github.com/urfave/cli/v3@v3.6.0", 9},
+		{"github.com/git-chglog/git-chglog@v0.15.4", "github.com/urfave/cli/v2", "github.com/urfave/cli/v3@v3.6.0", 4},
 		// Chosen for methods that were removed, moved or declared in another way.
 		{cueConsumer, "cuelang.org/go@v0.3.2", "cuelang.org/go@v0.4.0", 0},
 		{"github.com/open-policy-agent/conftest@v0.25.0", "github.com/open-policy-agent/opa", "github.com/open-policy-agent/opa@v0.44.0", 0},
-		{"github.com/opencontainers/umoci@v0.4.7", "github.com/urfave/cli", "github.com/urfave/cli/v2@v2.25.7", 5},
+		{"github.com/opencontainers/umoci@v0.4.7", "github.com/urfave/cli", "github.com/urfave/cli/v2@v2.25.7", 0},
 		{"github.com/charmbracelet/glow@v1.4.0", "github.com/charmbracelet/bubbles", "github.com/charmbracelet/bubbles@v0.18.0", 3},
-		{"github.com/caddyserver/caddy/v2@v2.3.0", "github.com/caddyserver/certmagic", "github.com/caddyserver/certmagic@v0.17.0", 8},
-		{"github.com/derailed/k9s@v0.24.0", "github.com/derailed/tview", "github.com/derailed/tview@v0.8.5", 1},
+		{"github.com/caddyserver/caddy/v2@v2.3.0", "github.com/caddyserver/certmagic", "github.com/caddyserver/certmagic@v0.17.0", 3},
+		{"github.com/derailed/k9s@v0.24.0", "github.com/derailed/tview", "github.com/derailed/tview@v0.8.5", 0},
 		{"github.com/georgysavva/scany@v1.2.1", "github.com/jackc/pgx/v4", "github.com/jackc/pgx/v5@v5.5.0", 1},
-		{"github.com/spf13/viper@v1.8.1", "github.com/pelletier/go-toml", "github.com/pelletier/go-toml/v2@v2.0.6", 4},
+		{"github.com/spf13/viper@v1.8.1", "github.com/pelletier/go-toml", "github.com/pelletier/go-toml/v2@v2.0.6", 2},
 	} {
 		t.Run(c.from, func(t *testing.T) {
 			root := filepath.Join(realTempDir(t), "consumer")
@@ -61,6 +61,7 @@ func TestUpgradeReportGoneIsTrue(t *testing.T) {
 			}
 			inUse := strings.TrimSpace(goRun(t, root, "list", "-m", "-f", "{{.Path}}@{{.Version}}", c.from))
 			goRun(t, root, "mod", "download", inUse, c.to)
+			goRun(t, root, "mod", "download") // or the types from there are not known
 			mustRun(t, "init", root)
 			t.Setenv("GOMODCACHE", strings.TrimSpace(goRun(t, root, "env", "GOMODCACHE")))
 			report := upgradeReport(t, root, c.to, "--limit", "0")

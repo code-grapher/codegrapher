@@ -53,6 +53,11 @@ type memberFinder struct {
 // the library declares for a type of its own.
 const kindOpen model.EdgeKind = "open"
 
+// kindStated is the kind of a call of a method on a value whose type this module
+// writes down. Other values can have another type after an upgrade, such as the
+// result of a function of the library.
+const kindStated model.EdgeKind = "stated"
+
 // declaration is a top-level declaration of this module, with the members that
 // it uses.
 type declaration struct {
@@ -231,7 +236,7 @@ func (r *memberFinder) declarations() map[string][]*declaration {
 				if len(files) == 0 {
 					continue
 				}
-				info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
+				info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 				r.checker.Check(path.Join(r.m.Path, dir)+strings.Repeat("_test", i), files, info)
 				for _, s := range files {
 					name := path.Join(r.m.Dir, s.Name)
@@ -300,8 +305,19 @@ func (r *memberFinder) inFile(name string, f *ast.File, info *types.Info) []*dec
 // collect finds the methods and fields that n uses.
 func (r *memberFinder) collect(d *declaration, n ast.Node, info *types.Info) {
 	called := map[ast.Expr]bool{}
+	written := map[types.Object]bool{} // the variables of which the type is
 	ast.Inspect(n, func(n ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.ValueSpec:
+			for _, id := range n.Names {
+				written[info.Defs[id]] = n.Type != nil
+			}
+		case *ast.AssignStmt:
+			for i, e := range n.Lhs {
+				if id, ok := e.(*ast.Ident); ok && info.Defs[id] != nil && len(n.Lhs) == len(n.Rhs) {
+					written[info.Defs[id]] = r.states(n.Rhs[i], info, written)
+				}
+			}
 		case *ast.CallExpr:
 			called[ast.Unparen(n.Fun)] = true
 		case *ast.CompositeLit:
@@ -313,7 +329,7 @@ func (r *memberFinder) collect(d *declaration, n ast.Node, info *types.Info) {
 				}
 			}
 			s := info.Selections[n]
-			if s == nil || !r.selection(d, n, s) {
+			if s == nil || !r.selection(d, n, s, r.states(n.X, info, written)) {
 				if line := r.checker.Fset.Position(n.Sel.Pos()).Line; d.open[n.Sel.Name] == 0 {
 					d.open[n.Sel.Name] = line
 				}
@@ -365,8 +381,9 @@ func (r *memberFinder) inLibrary(t *types.TypeName) bool {
 }
 
 // selection records what s denotes if the library declares it. It returns
-// false when that is not certain.
-func (r *memberFinder) selection(d *declaration, sel *ast.SelectorExpr, s *types.Selection) bool {
+// false when that is not certain. stated says whether this module writes down
+// the type of the value.
+func (r *memberFinder) selection(d *declaration, sel *ast.SelectorExpr, s *types.Selection, stated bool) bool {
 	kind := model.EdgeCalls
 	if s.Kind() == types.FieldVal {
 		kind = model.EdgeFields
@@ -378,12 +395,70 @@ func (r *memberFinder) selection(d *declaration, sel *ast.SelectorExpr, s *types
 	// The library's type can get the member from another one; whether it still
 	// does is for the comparison.
 	if i := slices.IndexFunc(holders, func(t *types.TypeName) bool { return t != nil && r.inLibrary(t) }); i >= 0 {
+		// An own type can get the method from another type that it embeds.
+		if stated && i == 0 && kind == model.EdgeCalls {
+			kind = kindStated
+		}
 		r.use(d, sel.Sel.Pos(), kind, holders[i], sel.Sel.Name)
 		return true
 	}
 	// The fields of an unnamed struct are part of the declaration that holds it.
 	// Those of a type made from another one are not.
 	return s.Obj().Pkg() == nil || holders[len(holders)-1] == nil || r.m.Holder(s.Obj().Pkg().Path()) != r.as
+}
+
+// states reports whether this module writes down the type of e, in full: not as
+// the result of another module's function, nor by another module's name for it.
+func (r *memberFinder) states(e ast.Expr, info *types.Info, written map[types.Object]bool) bool {
+	for t := info.TypeOf(e); t != nil; {
+		switch u := t.(type) {
+		case *types.Alias:
+			if !r.isOwn(u.Obj()) {
+				return false
+			}
+			t = u.Rhs()
+			continue
+		case *types.Pointer:
+			t = u.Elem()
+			continue
+		}
+		break
+	}
+	if info.Types[e].IsType() {
+		return true
+	}
+	switch e := e.(type) {
+	case *ast.ParenExpr:
+		return r.states(e.X, info, written)
+	case *ast.StarExpr:
+		return r.states(e.X, info, written)
+	case *ast.UnaryExpr:
+		return e.Op == token.AND && r.states(e.X, info, written)
+	case *ast.CompositeLit, *ast.TypeAssertExpr:
+		return true
+	case *ast.Ident:
+		v, ok := info.Uses[e].(*types.Var)
+		return ok && (written[v] || v.Kind() == types.RecvVar || v.Kind() == types.ParamVar || v.Kind() == types.ResultVar)
+	case *ast.SelectorExpr:
+		v, ok := info.Uses[e.Sel].(*types.Var)
+		return ok && v.IsField() && v.Origin() == v && r.isOwn(v)
+	case *ast.CallExpr:
+		fun := ast.Unparen(e.Fun)
+		if sel, ok := fun.(*ast.SelectorExpr); ok {
+			fun = sel.Sel
+		}
+		id, ok := fun.(*ast.Ident)
+		if !ok {
+			return false
+		}
+		f, ok := info.Uses[id].(*types.Func)
+		return ok && r.isOwn(f) && f.Origin() == f && f.Signature().TypeParams() == nil
+	}
+	return false
+}
+
+func (r *memberFinder) isOwn(o types.Object) bool {
+	return o.Pkg() != nil && r.m.Holder(o.Pkg().Path()) == r.m.Path
 }
 
 // holdersOf returns the types that lead from recv to a member, the one that

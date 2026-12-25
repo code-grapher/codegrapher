@@ -35,16 +35,53 @@ const (
 	reasonNotInUse = "not found in the version in use"
 	reasonField    = "a field that is gone or declared in another way"
 	reasonTagged   = "declared only in files that need a build tag"
-	reasonMoved    = "another type provides it now"
 	reasonFields   = "the fields of a type that changed"
+	reasonPromoted = "its type gets it from another one, which is not followed"
 )
+
+// Reasons why a method that is missing may still be there.
+const (
+	reasonTypeGone    = "its type is gone, so the value may have another one now"
+	reasonTwice       = "missing, but its type is declared more than once"
+	reasonAlias       = "missing, but its type is another name for one"
+	reasonThrough     = "missing, but its type is declared through another one"
+	reasonEmbeds      = "missing, but its type embeds others"
+	reasonConstrained = "missing, but its type is not in every build"
+	reasonReceiver    = "missing, but another name for a type has a method of that name"
+)
+
+// mayHave says why values of a type can still have a method that its package
+// does not declare for it, or "": nothing is followed to find out.
+func (p *Package) mayHave(receiver, method string) string {
+	list := p.types[receiver]
+	switch {
+	case len(list) == 0:
+		return reasonTypeGone
+	case len(list) > 1:
+		return reasonTwice
+	case list[0].elsewhere != "":
+		return list[0].elsewhere
+	case len(p.types[list[0].basic]) > 0:
+		return reasonThrough
+	case list[0].constrained:
+		return reasonConstrained
+	}
+	for name, decls := range p.decls {
+		other, member, _ := strings.Cut(name, ".")
+		if member == method && decls[0].Kind == "method" &&
+			(len(p.types[other]) == 0 || slices.ContainsFunc(p.types[other], func(t *typeDecl) bool { return t.alias })) {
+			return reasonReceiver
+		}
+	}
+	return ""
+}
 
 // Compare follows the name of a package from one version to another. Absence is
 // only stated when it is proven. where are the platforms of the code that uses
 // the name, 0 for all.
 func Compare(before, after *Package, receiver, name string, where Platforms) Verdict {
 	unchecked := func(reason string) Verdict { return Verdict{Outcome: Unchecked, Reason: reason} }
-	found, from, why := before.find(receiver, name)
+	found := before.Lookup(receiver, name)
 	old, on := built(found)
 	if len(old) == 0 {
 		old = found
@@ -52,17 +89,14 @@ func Compare(before, after *Package, receiver, name string, where Platforms) Ver
 	switch {
 	case len(old) == 0 && before.Unread != "":
 		return unchecked("in the version in use, " + before.Unread)
-	case len(old) == 0 && why != "":
-		return unchecked(why)
+	case len(old) == 0 && len(before.types[receiver]) > 0:
+		return unchecked(reasonPromoted)
 	case len(old) == 0:
 		return unchecked(reasonNotInUse)
 	case after.Missing != "":
 		return unchecked(after.Missing)
 	}
-	all, at, why := after.find(receiver, name)
-	if len(all) > 0 && at != from {
-		return unchecked(reasonMoved)
-	}
+	all := after.Lookup(receiver, name)
 	now, nowOn := built(all)
 	if on == 0 { // both versions need the same build tag, or it is not known
 		if len(all) > 0 && slices.Equal(forms(old, whole), forms(all, whole)) {
@@ -78,10 +112,12 @@ func Compare(before, after *Package, receiver, name string, where Platforms) Ver
 			return unchecked(reasonTagged)
 		case after.Unread != "":
 			return unchecked(after.Unread + ", so its absence is not proven")
-		case why != "":
-			return unchecked(why)
 		case isField:
 			return unchecked(reasonField)
+		case receiver != "":
+			if why := after.mayHave(receiver, name); why != "" {
+				return unchecked(why)
+			}
 		}
 		v.Outcome = Gone
 		return v
@@ -161,8 +197,8 @@ func CompareFields(before, after *Package, name string, where Platforms) (v Verd
 	}
 	if v.Outcome != Changed {
 		for _, t := range slices.Concat(before.types[name], after.types[name]) {
-			if t.through != "" || t.alias != nil {
-				return Verdict{Outcome: Unchecked, Reason: "the fields of a type that another one declares"}, nil
+			if t.elsewhere != "" {
+				return Verdict{Outcome: Unchecked, Reason: "the fields of a type that can get them from another one"}, nil
 			}
 		}
 		return Verdict{Outcome: Same}, nil

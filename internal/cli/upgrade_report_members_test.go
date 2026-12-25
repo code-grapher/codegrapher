@@ -42,13 +42,15 @@ func TestUpgradeReportTypesAcrossFiles(t *testing.T) {
 		"other_js.go": "package app\n\nfunc other(s S) { s.c.Send() }\n", "other_plan9.go": "package app\n\nfunc other(s S) { s.c.Send() }\n",
 	})
 	m := upgradeReport(t, app, libModule+"@v1.1.0")
-	wantNames(t, "gone", m.Gone, "lib.Base.Valid", "lib.Client.Send")
-	wantNames(t, "unchecked", m.Unchecked.Group)
+	wantNames(t, "gone", m.Gone, "lib.Client.Send")
+	// Other types that own embeds could have Valid, and deep.C another type.
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib.Base.Valid", "lib.Client.Send")
+	reasonOf(t, m, "lib.Client.Send", "the value may have another type now")
 	var lines []string
 	for _, u := range nameIn(t, m.Gone, "lib.Client.Send").Uses {
 		lines = append(lines, u.FilePath+" "+u.Name)
 	}
-	if want := []string{"b.go Run", "a_test.go check", "out_test.go check"}; !slices.Equal(lines, want) {
+	if want := []string{"b.go Run", "a_test.go check"}; !slices.Equal(lines, want) {
 		t.Errorf("uses = %q, want %q", lines, want)
 	}
 	if m.NoChangeFound != 4 { // Client, Base, Stay, Name
@@ -97,20 +99,20 @@ func TestUpgradeReportUnresolvedTypes(t *testing.T) {
 // AC checked-members
 func TestUpgradeReportMembers(t *testing.T) {
 	const same = "\n\ntype Inner struct{ Deep int }\n\ntype Same struct{ Inner; A int }\n\nfunc (Same) Get() int { return 0 }\n\ntype Doer interface{ Do() }\n\ntype Both interface{ Doer }\n\nfunc New() Same { return Same{} }\n"
-	libraryPair(t, "package lib"+same+"\ntype Changed struct{ Keep int; Drop, Only int }\n\ntype E1 struct{}\n\nfunc (E1) Move() {}\n\ntype E2 struct{}\n\ntype Mixed struct{ E1; E2 }\n\ntype Plain struct{ A, B int }\n\ntype Shell struct{ E1 }\n\nfunc (Shell) Lost() {}\n\nfunc (Shell) Hidden() {}\n",
-		"package lib"+same+"\ntype Changed struct{ Keep int; New int }\n\ntype E1 struct{}\n\nfunc (E1) Move() {}\n\ntype E2 struct{}\n\nfunc (E2) Move() {}\n\ntype Mixed struct{ E1; E2 }\n\ntype Plain struct{ A, B, C int }\n\ntype Shell struct{ E1 }\n\ntype shell = Shell\n\nfunc (shell) Hidden() {}\n")
+	libraryPair(t, "package lib"+same+"\ntype Changed struct{ Keep int; Drop, Only int }\n\ntype E1 struct{}\n\nfunc (E1) Move() {}\n\ntype E2 struct{}\n\ntype Mixed struct{ E1; E2 }\n\ntype Plain struct{ A, B int }\n\ntype Shell struct{ e E1 }\n\nfunc (Shell) Lost() {}\n\nfunc (Shell) Hidden() {}\n",
+		"package lib"+same+"\ntype Changed struct{ Keep int; New int }\n\ntype E1 struct{}\n\nfunc (E1) Move() {}\n\ntype E2 struct{}\n\nfunc (E2) Move() {}\n\ntype Mixed struct{ E1; E2 }\n\ntype Plain struct{ A, B, C int }\n\ntype Shell struct{ e E1 }\n\ntype shell = Shell\n\nfunc (shell) Hidden() {}\n")
 	app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\n" + libImport +
 		"func Run(b lib.Both, c lib.Changed, m lib.Mixed, h lib.Shell) {\n\th.Lost()\n\th.Hidden()\n\ts := lib.New()\n\t_ = s.Get() + s.A + s.Deep\n\tb.Do()\n\t_ = c.Keep + c.Drop\n\tm.Move()\n\t_ = []lib.Plain{{1, 2}}\n\t_ = lib.Changed{Only: 1}\n}\n"})
 	m := upgradeReport(t, app, libModule+"@v1.1.0")
-	wantNames(t, "gone", m.Gone, "lib.Shell.Lost") // E1 does not provide it
+	wantNames(t, "gone", m.Gone, "lib.Shell.Lost")
 	wantNames(t, "changed", m.Changed, "lib.Changed", "lib.Plain")
-	wantNames(t, "unchecked", m.Unchecked.Group, "lib.Changed.Drop", "lib.Changed.Only", "lib.Mixed.Move", "lib.Plain")
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib.Both.Do", "lib.Changed.Drop", "lib.Changed.Only", "lib.Mixed.Move", "lib.Plain", "lib.Same.Deep", "lib.Shell.Hidden")
 	reasonOf(t, m, "lib.Changed.Drop", "field")
 	if n := nameIn(t, m.Unchecked.Group, "lib.Plain"); len(n.ChangedFields) != 0 {
 		t.Errorf("A and B did not change: %+v", n)
 	}
-	// Both, Mixed, Shell, New; Get, A, Deep, Do, Keep, Hidden
-	if m.NoChangeFound != 10 {
+	// Both, Mixed, Shell, New; Get, A, Keep
+	if m.NoChangeFound != 7 {
 		t.Errorf("without a change = %d", m.NoChangeFound)
 	}
 }
@@ -168,7 +170,7 @@ func TestUpgradeReportPromotedFromOtherModule(t *testing.T) {
 			}
 			m := upgradeReport(t, app, libModule+"@v1.1.0")
 			wantNames(t, "gone", m.Gone)
-			reasonOf(t, m, "lib.T.M", "may come from "+far+".Base of another module")
+			reasonOf(t, m, "lib.T.M", "its type embeds others")
 		})
 	}
 }
@@ -193,8 +195,8 @@ func TestUpgradeReportOldGoMod(t *testing.T) {
 		t.Errorf("in use = %+v, unavailable %+v", m.InUse, m.Unavailable)
 	}
 	wantNames(t, "unchecked", m.Unchecked.Group, "lib.Also.Do", "lib.Like.A", "lib.T.Do")
-	reasonOf(t, m, "lib.Like.A", "declared through")
-	reasonOf(t, m, "lib.T.Do", "may come from "+far+".F of another module")
+	reasonOf(t, m, "lib.Like.A", "which is not followed")
+	reasonOf(t, m, "lib.T.Do", "which is not followed")
 
 	// Without that list, the report says what is missing.
 	if err := os.Remove(filepath.Join(cache, "cache", "download", filepath.FromSlash(libModule), "@v", "v1.0.5.mod")); err != nil {
@@ -228,11 +230,74 @@ func TestUpgradeReportHiddenReceiver(t *testing.T) {
 	app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\n" + libImport + "func Run(t *lib.T, l *lib.L[int]) { t.M(); t.N(); l.Add(1); _ = lib.Map[int, int](1); lib.Any(1) }\n"})
 	m := upgradeReport(t, app, libModule+"@v1.1.0")
 	wantNames(t, "gone", m.Gone)
-	wantNames(t, "unchecked", m.Unchecked.Group)
-	wantNames(t, "changed", m.Changed, "lib.Any", "lib.T.N")
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib.T.M", "lib.T.N")
+	wantNames(t, "changed", m.Changed, "lib.Any")
 	if n := nameIn(t, m.Changed, "lib.Any"); n.Before != "func Any[A any](a A)" || n.After != "func Any[A comparable](a A)" {
 		t.Errorf("a changed constraint is not shown: %q, %q", n.Before, n.After)
 	}
+}
+
+// AC still-compiles: what works after the upgrade is not gone.
+func TestUpgradeReportStillCompiles(t *testing.T) {
+	const m = "type T struct{}\n\nfunc (*T) M() {}\n\n"
+	const u = "type U struct{}\n\nfunc (*U) M() {}\n\n"
+	for _, c := range []struct {
+		what          string
+		before, after map[string]string
+		app           string
+		gone, unsure  []string
+	}{
+		{"a method of Go's own type in a newer version",
+			map[string]string{"lib.go": "package lib\n\nimport \"sync\"\n\ntype T struct{ sync.WaitGroup }\n\nfunc (*T) M() {}\n"},
+			map[string]string{"lib.go": "package lib\n\nimport \"sync\"\n\ntype T struct{ sync.WaitGroup }\n", "go.mod": "module " + libModule + "\n\ngo 1.99.0\n"},
+			"func Run(t *lib.T) { t.M() }\n", nil, []string{"lib.T.M"}},
+		{"another name that depends on the platform", map[string]string{"lib.go": "package lib\n\n" + m},
+			map[string]string{"lib.go": "package lib\n\ntype T struct{}\n\ntype U struct{}\n\nfunc (*hidden) M() {}\n",
+				"a_linux.go": "package lib\n\ntype hidden = T\n", "a_windows.go": "package lib\n\ntype hidden = U\n"},
+			"func Run(t *lib.T) { t.M() }\n", nil, []string{"lib.T.M"}},
+		{"a name for a type of another package", map[string]string{"lib.go": "package lib\n\nimport \"example.com/acme/lib/sub\"\n\ntype T = sub.S\n\nfunc New() *sub.S { return nil }\n", "sub/s.go": "package sub\n\ntype S struct{}\n\nfunc (*S) M() {}\n"},
+			map[string]string{"lib.go": "package lib\n\nimport \"example.com/acme/lib/sub\"\n\nfunc New() *sub.S { return nil }\n", "sub/s.go": "package sub\n\ntype S struct{}\n\nfunc (*S) M() {}\n"},
+			"func Run() { var _ *lib.T; lib.New().M() }\n", []string{"lib.T"}, nil},
+		{"a renamed type", map[string]string{"lib.go": "package lib\n\n" + m + "func New() *T { return nil }\n"},
+			map[string]string{"lib.go": "package lib\n\n" + u + "func New() *U { return nil }\n"},
+			"func Run() { lib.New().M() }\n", nil, []string{"lib.T.M"}},
+		{"a function that returns another type", map[string]string{"lib.go": "package lib\n\n" + m + "func New() *T { return nil }\n\ntype Holder struct{ V *T }\n"},
+			map[string]string{"lib.go": "package lib\n\ntype T struct{}\n\n" + u + "func New() *U { return nil }\n\ntype Holder struct{ V *U }\n"},
+			"var v = lib.New()\n\ntype Box[A any] struct{ V A }\n\nfunc (b Box[A]) Get() A { return b.V }\n\nfunc id[A any](a A) A { return a }\n\nfunc Run() {\n\tlib.New().M()\n\tt := lib.New()\n\tt.M()\n\tv.M()\n\tid(lib.New()).M()\n\tb := Box[*lib.T]{}\n\tb.V.M()\n\tb.Get().M()\n\tvar w = lib.New()\n\tw.M()\n}\n\nfunc hold(h lib.Holder) { h.V.M() }\n",
+			nil, []string{"lib.Holder.V", "lib.T.M"}},
+		{"an own type that embeds another one", map[string]string{"lib.go": "package lib\n\n" + m + "type I interface{ M() }\n"},
+			map[string]string{"lib.go": "package lib\n\ntype T struct{}\n\ntype I interface{}\n"},
+			"type deep struct{}\n\nfunc (deep) M() {}\n\ntype mid struct{ deep }\n\ntype own struct {\n\t*lib.T\n\tmid\n}\n\ntype both interface {\n\tlib.I\n\tinterface{ M() }\n}\n\nfunc Run(o own, b both) { o.M(); b.M() }\n",
+			nil, []string{"lib.I.M", "lib.T.M"}},
+		{"a field that can be called", map[string]string{"lib.go": "package lib\n\n" + m}, map[string]string{"lib.go": "package lib\n\ntype T struct{ M func() }\n"},
+			"func Run(t *lib.T) { t.M() }\n", nil, nil},
+		// These do not compile.
+		{"stated types", map[string]string{"lib.go": "package lib\n\n" + m}, map[string]string{"lib.go": "package lib\n\ntype T struct{}\n"},
+			"type own struct{ t *lib.T }\n\nfunc get() *lib.T { return nil }\n\nfunc Run(t *lib.T, o own, x any) {\n\tt.M()\n\to.t.M()\n\tget().M()\n\ta := &lib.T{}\n\ta.M()\n\tvar b lib.T\n\tb.M()\n\t(*lib.T).M(t)\n\tx.(*lib.T).M()\n}\n",
+			[]string{"lib.T.M"}, nil},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			cache := moduleCache(t)
+			inCache(t, cache, libModule, "v1.0.0", c.before)
+			inCache(t, cache, libModule, "v1.1.0", c.after)
+			app := consumer(t, "v1.0.0", map[string]string{"app.go": "package app\n\n" + libImport + c.app})
+			report := upgradeReport(t, app, libModule+"@v1.1.0")
+			wantNames(t, "gone", report.Gone, c.gone...)
+			wantNames(t, "unchecked", report.Unchecked.Group, c.unsure...)
+		})
+	}
+}
+
+// Another module's name for a type can stand for another one after the upgrade.
+func TestUpgradeReportNameFromOtherModule(t *testing.T) {
+	const far = "example.com/acme/far"
+	cache := libraryPair(t, "package lib\n\ntype T struct{}\n\nfunc (T) M() {}\n", "package lib\n\ntype T struct{}\n")
+	inCache(t, cache, far, "v1.0.0", map[string]string{"far.go": "package far\n\n" + libImport + "type A = lib.T\n"})
+	app := consumer(t, "", map[string]string{"app.go": "package app\n\nimport (\n\t\"example.com/acme/far\"\n\t\"example.com/acme/lib\"\n)\n\ntype own = far.A\n\nvar _ lib.T\n\nfunc Run(a far.A, o own) { a.M(); o.M() }\n",
+		"go.mod": "module example.com/acme/app\n\ngo 1.24\n\nrequire (\n\t" + libModule + " v1.0.0\n\t" + far + " v1.0.0\n)\n"})
+	m := upgradeReport(t, app, libModule+"@v1.1.0")
+	wantNames(t, "gone", m.Gone)
+	wantNames(t, "unchecked", m.Unchecked.Group, "lib.T.M")
 }
 
 // AC two-majors

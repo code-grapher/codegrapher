@@ -419,6 +419,7 @@ const (
 	reasonReceiver = "the calling file does not state the receiver type"
 	reasonUnstated = "uses of fields of types that the file does not state"
 	reasonOpen     = "the type of the value is not known, so it can be another library's"
+	reasonValue    = "its type no longer has it, but the value may have another type now"
 	reasonDot      = "imported with a dot; which names are used is not recorded"
 )
 
@@ -488,6 +489,20 @@ func (out *Module) group(found *memberFinder, as string, limits Limits) {
 			verdict, n.ChangedFields = golib.CompareFields(before, out.Other.Package(k.dir), k.name, where)
 		} else if k.reason == "" {
 			verdict = golib.Compare(before, out.Other.Package(k.dir), k.receiver, k.name, where)
+		}
+		if verdict.Outcome == golib.Gone && k.receiver != "" {
+			rest := slices.DeleteFunc(slices.Clone(list), func(u across.Use) bool { return u.Kind == kindStated })
+			list = slices.DeleteFunc(slices.Clone(list), func(u across.Use) bool { return u.Kind != kindStated })
+			if len(rest) > 0 {
+				unsure := n
+				unsure.Reason = reasonValue
+				unsure.setUses(rest)
+				out.Unchecked.UsesAtLeast += unsure.UsesTotal
+				groups[golib.Unchecked] = append(groups[golib.Unchecked], unsure)
+			}
+			if len(list) == 0 {
+				continue
+			}
 		}
 		if verdict.Outcome == golib.Same {
 			if !k.fields { // the type counts already

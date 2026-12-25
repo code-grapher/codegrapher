@@ -2,7 +2,9 @@ package golib
 
 import (
 	"bytes"
+	"go/ast"
 	"go/build"
+	"go/build/constraint"
 	"io"
 	"path"
 	"strings"
@@ -35,6 +37,25 @@ func PlatformsOf(name string, data []byte) Platforms {
 		}
 	}
 	return out
+}
+
+// constrained reports whether the name of a file or a comment at its head keeps
+// it out of some builds.
+func constrained(name string, f *ast.File) bool {
+	ctx := build.Context{GOOS: "none", GOARCH: "none", OpenFile: func(string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("package p")), nil
+	}}
+	if ok, err := ctx.MatchFile("", path.Base(name)); !ok || err != nil {
+		return true
+	}
+	for _, group := range f.Comments {
+		for _, c := range group.List {
+			if c.Pos() < f.Package && (constraint.IsGoBuild(c.Text) || constraint.IsPlusBuild(c.Text)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // built returns the declarations that a normal build can use, and on which
