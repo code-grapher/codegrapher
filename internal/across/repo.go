@@ -311,11 +311,3 @@ func (r *Repo) staleness() string {
 func short(commit string) string {
 	return commit[:min(len(commit), 9)]
 }
-
-// describe names r in a sentence.
-func (r *Repo) describe() string {
-	if r.Name == "" {
-		return "this repository"
-	}
-	return r.Name
-}

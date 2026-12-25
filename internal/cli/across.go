@@ -262,7 +262,7 @@ func findCallPathAcross(idx *indexer.Indexer, scopes []string, local PathResult,
 	}
 	result.Report = set.Report(refs)
 	if result.Status == "ok" {
-		result.Report.UnlinkedCalls = nil // the path does not rest on them
+		result.UnlinkedCalls = nil // the path does not rest on them
 	}
 	return result, set.Err()
 }
