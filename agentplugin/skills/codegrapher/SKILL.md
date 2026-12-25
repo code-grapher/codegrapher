@@ -37,6 +37,12 @@ cheap stats-only call; `pendingChanges` is then `null`). An index from an older
 release fails with an "index needs upgrade" error (exit code 3); run
 `codegrapher sync` or add `--refresh`.
 
+An answer that warns that the index is being updated or that an update was
+interrupted may be incomplete: never take it as proof that something does not
+exist. Ask again after the update, or run `codegrapher sync`. In JSON the warning
+is the field `indexWarning`; an answer that is normally an array is then its
+`results`.
+
 For continuous freshness, compose the foreground server or start the durable
 background owner:
 

@@ -176,3 +176,89 @@ func TestReplaceCoverageClearsPreviousNodeRows(t *testing.T) {
 		t.Fatalf("stale node rows %+v: %v", rows, err)
 	}
 }
+
+func TestClearKeepsCoverageForSameNodes(t *testing.T) {
+	s := newTestStore(t)
+	files := []model.FileRecord{{Path: "a.go", ContentHash: "h", Language: "go"}, {Path: "b.go", ContentHash: "h", Language: "go"}}
+	nodes := []model.Node{testNode("function:same", "same", "a.go", 1), testNode("function:gone", "gone", "a.go", 5), testNode("function:edited", "edited", "b.go", 1)}
+	insert := func() {
+		t.Helper()
+		if err := s.InsertNodes(nodes); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			if err := s.UpsertFile(f); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	insert()
+	if err := s.PutCoverage([]CoverageRow{{FilePath: "a.go", ContentHash: "h"}, {FilePath: "b.go", ContentHash: "h"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes {
+		if err := s.PutNodeCoverage([]NodeCoverageRow{{NodeID: n.ID, ContentHash: "h", LinesCovered: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Twice, as after an interrupted rebuild.
+	for range 2 {
+		if err := s.Clear(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rows, err := s.GetAllNodeCoverage(); err != nil || len(rows) != 3 {
+		t.Fatalf("after Clear: %+v, %v", rows, err)
+	}
+	nodes = []model.Node{nodes[0], nodes[2]}
+	files[1].ContentHash = "h2"
+	insert()
+	if err := s.DropOrphanCoverage(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.GetAllNodeCoverage()
+	if err != nil || len(rows) != 1 || rows[0].NodeID != "function:same" {
+		t.Errorf("after the rebuild: %+v, %v", rows, err)
+	}
+	if rows, err := s.GetAllCoverage(); err != nil || len(rows) != 2 {
+		t.Errorf("per-file rows: %+v, %v", rows, err)
+	}
+
+	// Foreign keys are enforced again.
+	if err := s.DeleteNode("function:same"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := s.GetAllNodeCoverage(); len(rows) != 0 {
+		t.Errorf("deleting a node no longer cascades: %+v", rows)
+	}
+}
+
+// Without fsync, a power loss can corrupt the database.
+func TestStoreWithCoverageUsesFsync(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DatabaseFilename)
+	s, err := Initialize(path, WithFastWrites())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const off, normal = 0, 1
+	if err := s.ProtectCoverage(); err != nil || pragmaInt(t, s, "synchronous") != off {
+		t.Errorf("without coverage: synchronous %d, %v", pragmaInt(t, s, "synchronous"), err)
+	}
+	if err := s.PutCoverage([]CoverageRow{{FilePath: "a.go", ContentHash: "h"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ProtectCoverage(); err != nil || pragmaInt(t, s, "synchronous") != normal {
+		t.Errorf("with coverage: synchronous %d, %v", pragmaInt(t, s, "synchronous"), err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = Open(path, WithFastWrites()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if got := pragmaInt(t, s, "synchronous"); got != normal {
+		t.Errorf("reopened: synchronous %d", got)
+	}
+}

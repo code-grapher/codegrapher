@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/specscore/codegrapher/model"
@@ -223,7 +224,7 @@ func TestSemanticOnlyFailedRebuildRetainsStaleVersionForRetry(t *testing.T) {
 	if !retry.FullReindex || len(retry.Errors) > 0 {
 		t.Fatalf("retry = %+v", retry)
 	}
-	if version, err := semanticStore.GetMetadata("indexed_with_extraction_version"); err != nil || version != "16" {
+	if version, err := semanticStore.GetMetadata("indexed_with_extraction_version"); err != nil || version != strconv.Itoa(ExtractionVersion) {
 		t.Fatalf("retry version %q, %v", version, err)
 	}
 }

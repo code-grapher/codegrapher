@@ -1,6 +1,9 @@
 package store
 
-import "database/sql"
+import (
+	"database/sql"
+	"fmt"
+)
 
 // CoverageRow is a per-file line-coverage record (the `coverage` table). It is
 // the store's own row type so the store package stays free of any dependency on
@@ -99,6 +102,33 @@ func (s *Store) PutNodeCoverage(rows []NodeCoverageRow) error {
 		}
 		return nil
 	})
+}
+
+// DropOrphanCoverage deletes the per-node rows that a rebuild after Clear did not
+// take over: those of vanished functions and of changed files. The per-file rows
+// of these files stay and mark them as stale, as after an incremental update.
+func (s *Store) DropOrphanCoverage() error {
+	_, err := s.db.Exec(`DELETE FROM node_coverage WHERE NOT EXISTS (
+		SELECT 1 FROM nodes JOIN files ON files.path = nodes.file_path
+		WHERE nodes.id = node_coverage.node_id AND files.content_hash = node_coverage.content_hash)`)
+	return err
+}
+
+// ProtectCoverage gives up WithFastWrites on a store that holds coverage: a power
+// loss must not corrupt data that no rebuild brings back.
+func (s *Store) ProtectCoverage() error {
+	if !s.fastWrites {
+		return nil
+	}
+	var held bool
+	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM coverage) OR EXISTS (SELECT 1 FROM node_coverage)`).Scan(&held); err != nil || !held {
+		return err
+	}
+	if _, err := s.db.Exec(`PRAGMA synchronous=NORMAL`); err != nil {
+		return fmt.Errorf("store: protect coverage in %s: %w", s.path, err)
+	}
+	s.fastWrites = false
+	return nil
 }
 
 // GetAllCoverage returns every per-file coverage row ordered by file path.

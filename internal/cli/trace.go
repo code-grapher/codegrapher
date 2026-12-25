@@ -3,10 +3,8 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/specscore/codegrapher/indexer"
-	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/scope"
 	"github.com/specscore/codegrapher/store"
 	"github.com/specscore/codegrapher/trace"
@@ -34,7 +32,7 @@ func newTraceCmd() *cobra.Command {
 			if !indexer.IsInitialized(projectPath) {
 				return fmt.Errorf("no codegraph index found at %s — run 'codegrapher init' first", projectPath)
 			}
-			idx, err := openIndexForRead(projectPath, refresh)
+			idx, _, err := openAnswer(cmd, projectPath, refresh)
 			if err != nil {
 				return fmt.Errorf("trace: open index: %w", err)
 			}
@@ -48,7 +46,7 @@ func newTraceCmd() *cobra.Command {
 				return err
 			}
 			if wantsJSON(format, jsonOut) {
-				return json.Encode(os.Stdout, result)
+				return idx.encode(result)
 			}
 			fmt.Printf("%s (%s)\n", result.Reference, result.IndexedRevision)
 			fmt.Printf("implements: %d\nverifies: %d\nreferences: %d\n", len(result.Implements), len(result.Verifies), len(result.References))

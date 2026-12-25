@@ -5,7 +5,6 @@ import (
 	"os"
 
 	"github.com/specscore/codegrapher/indexer"
-	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/spf13/cobra"
 )
 
@@ -37,7 +36,7 @@ func newImpactCmd() *cobra.Command {
 				os.Exit(1)
 			}
 
-			idx, err := openIndexForRead(projectPath, refresh)
+			idx, _, err := openAnswer(cmd, projectPath, refresh)
 			if err != nil {
 				failOpen(err)
 			}
@@ -51,7 +50,7 @@ func newImpactCmd() *cobra.Command {
 			}
 
 			if wantsJSON(format, jsonOut) {
-				return json.EncodeIndent(os.Stdout, result)
+				return idx.encodeIndent(result)
 			}
 
 			if result.NodeCount == 0 {

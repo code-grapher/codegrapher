@@ -196,6 +196,17 @@ func (fl *FileLock) Release() {
 	_ = os.Remove(fl.path)
 }
 
+// HeldByLiveProcess reports whether the lock file names a running process, this
+// one included. It never changes the lock.
+func (fl *FileLock) HeldByLiveProcess() bool {
+	content, err := os.ReadFile(fl.path)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(content)))
+	return err == nil && fl.alive(pid)
+}
+
 // WithLock acquires the lock, calls fn, then releases. The lock is released
 // even if fn panics.
 func (fl *FileLock) WithLock(fn func() error) error {

@@ -48,3 +48,44 @@ binding that is deliberately MORE accurate than the original's heuristics —
 a documented divergence, never the default while drop-in parity is the goal.
 Cost note: requires package loading (module downloads, much higher memory/
 time) — another reason it stays opt-in.
+
+### Amendment 2026-12-25 (owner-approved): built-in inference is on by default
+
+The decision above kept type-based resolution opt-in for two reasons: the cost
+of package loading, and parity with the original tool, which resolves by name.
+The built-in inference has no such cost, but its links do differ from the
+original's. This amendment departs from parity on purpose, for indexes that
+cover several Go modules, because correct links matter more there:
+
+- **On by default:** the built-in inference in `resolve/`. In an index that
+  covers several Go modules it follows types through the parsed source of the
+  indexed files. It loads no packages, downloads no modules and never reads the
+  module cache, so the cost note above does not apply to it. An index that is a
+  single module at its root keeps the name heuristics.
+- **Still opt-in:** a resolver built on `go/types` with package loading.
+- **Still rejected:** gopls.
+
+Measured on 22 repositories indexed together, against `go/types` as the
+reference. Both builds follow imports between modules and fall back to name
+heuristics within one; neither column describes the release before this feature.
+
+- **Explicit types only:** commit `512ba2c` with a local patch, not committed,
+  that lets a receiver's type come only from a written type. Results of calls,
+  `x := T{}` and types reached through a field are not followed.
+- **Built-in inference:** commit `512ba2c` as it is.
+
+| | Explicit types only | Built-in inference |
+|---|---|---|
+| Correct links between modules | 29,464 | 38,012 |
+| Wrong links within a module | 20,163 | 3,050 |
+| Index time | 161 s | 138 s |
+
+Limits: each figure comes from a single run, so the difference in index time is
+probably noise. Files that the type checker could not process are left out of
+the counts. The inference takes about 300 lines more than linking only
+explicitly written types; `resolve/go_*.go` is about 2,300 lines in total,
+without tests.
+
+Untested option: `go/types` with a stub importer, which would check the indexed
+source without loading anything else and might replace the hand-written
+inference.

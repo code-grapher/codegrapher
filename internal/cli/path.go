@@ -75,7 +75,7 @@ func newPathCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			idx, refreshed, err := openIndexForReadResult(root, refresh)
+			idx, refreshed, err := openAnswer(cmd, root, refresh)
 			if err != nil {
 				return fmt.Errorf("open index: %w", err)
 			}
@@ -84,13 +84,13 @@ func newPathCmd() *cobra.Command {
 			var result PathResult
 			if err := idx.WithConsistentRead(func() error {
 				var readErr error
-				result, readErr = findCallPathWithLimits(idx, splitCSV(scope), args[0], args[1], maxHops, pathLimits{maxNodes: maxNodes, maxEdges: maxEdges}, sourceMode != "", fresh)
+				result, readErr = findCallPathWithLimits(idx.Indexer, splitCSV(scope), args[0], args[1], maxHops, pathLimits{maxNodes: maxNodes, maxEdges: maxEdges}, sourceMode != "", fresh)
 				return readErr
 			}); err != nil {
 				return err
 			}
 			if wantsJSON(format, jsonOut) {
-				if err := json.Encode(cmd.OutOrStdout(), result); err != nil {
+				if err := idx.encode(result); err != nil {
 					return err
 				}
 			} else if sourceMode == "footer" {

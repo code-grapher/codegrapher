@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,4 +189,28 @@ func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("condition was not satisfied before timeout")
+}
+
+// `daemon status` shows this health.
+func TestStatusNoticesUpdateByAnotherProcess(t *testing.T) {
+	dir := initializedRepository(t)
+	owner, _, err := freshness.Start(context.Background(), dir, freshness.Options{Watch: watch.Options{InertForTests: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Close() })
+	if status := owner.Status(); !status.IndexCurrent || status.LastError != "" {
+		t.Fatalf("complete index: %+v", status)
+	}
+	other, err := indexer.Open(dir, indexer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	if err := other.Store().SetMetadata("update_incomplete", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if status := owner.Status(); status.IndexCurrent || !strings.Contains(status.LastError, "codegrapher sync") {
+		t.Errorf("incomplete index: %+v", status)
+	}
 }

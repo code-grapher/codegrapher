@@ -102,7 +102,8 @@ coverprofiles do not themselves contain a source hash, so copying an old
 profile and changing its timestamp cannot be detected. After production source
 changes, regenerate profiles and ingest without `--merge` to reset affected
 files. `codegrapher sync` marks earlier coverage stale when its file hash no
-longer matches.
+longer matches. `codegrapher index` does the same and keeps the coverage of
+unchanged files, even if it is interrupted.
 
 The ranked inventory and percentages use Go `NumStmt`, not measured line
 counts. `context --coverage` leaves source text copyable and puts the statement
@@ -112,6 +113,24 @@ sync that replaces function nodes cannot silently hide old coverage. JSON
 context returns structured `coverage` data. The older
 `--uncovered` marker remains available; it includes partial lines and suppresses
 stale coverage.
+
+### Index several Go modules together
+
+Run `codegrapher init` in a directory that holds several Go modules, such as a
+folder of cloned repositories. An import path resolves to the indexed module
+with the longest matching module path, so `callers`, `callees`, `impact` and
+`path` follow calls from one module into another. Nested modules and `/vN` paths
+work; dependencies outside the index are never fetched or read.
+
+- If two indexed modules declare the same module path, imports of it from other
+  modules are not linked, and `init` or `sync` prints a warning.
+- A `replace` directive applies to the imports of the module that contains it.
+  They link to the replacement if it is indexed, and to nothing if it is not.
+  `replace` directives in a `go.work` file are ignored.
+- A module whose go.mod has no `go` directive is stored separately and is not
+  linked with the others. Neither are separate indexes.
+- A method call links across modules only when the receiver's type can be
+  followed through the indexed source.
 
 ### Trace a precise code route
 
@@ -170,10 +189,10 @@ a concurrent `sync` is never blocked by one. `serve` is read-only only without
 watch (`serve --mcp` and/or `--api`): the default capability set and `--watch`
 make it the read-write owner that keeps the index current, and `--refresh` is
 rejected there. Write commands (`init`, `sync`, `index`, `watch`, `daemon`,
-`import`, `coverage`, `export`) use a faster write mode (no fsync, in-memory
-journal): the index is derived data, so after a crash mid-write the recovery is
-a rebuild (`codegrapher uninit`, then `codegrapher init`), which corrupt-index
-errors say.
+`import`, `coverage`, `export`) write without fsync. A killed process does not
+corrupt the index, but a power loss can: the index is derived data, so the
+recovery is a rebuild (`codegrapher uninit`, then `codegrapher init`), which
+corrupt-index errors say. A database that holds coverage is written with fsync.
 
 - `--refresh` (on every read command) runs a read-write sync first, then answers.
   Without it a command answers from the index as it is; `node`, `path` and
@@ -183,6 +202,13 @@ errors say.
 - An index with an old schema, or one still in WAL mode from an earlier release,
   fails read commands with an "index needs upgrade" error (exit code 3) that
   names `codegrapher sync` and `--refresh`; either performs the upgrade.
+- While an update runs, or after one was interrupted, answers may be incomplete.
+  Every command, MCP tool and API response then says so and names the repair,
+  `codegrapher sync`. JSON objects get a first field `indexWarning` (`state`,
+  `message`, `command`); JSON arrays (`query`, `files`, `node`) become
+  `{"indexWarning": ..., "results": [...]}`. `export` and `coverage` refuse to
+  run. If a killed process left a transaction behind, read commands fail with
+  the same advice (exit code 3).
 - `status` is where staleness is reported: it scans for pending changes unless
   `--no-pending` is given (JSON `pendingChanges` is then `null`, "unknown", not
   zeros), prints what it can for an index needing upgrade plus the notice

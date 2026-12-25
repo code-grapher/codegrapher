@@ -856,3 +856,44 @@ func TestServeRefreshWithWatchIsAnError(t *testing.T) {
 		}
 	}
 }
+
+// An index another version built can miss links, so no read may present its
+// answer as complete.
+func TestReadsReportOldIndexFormat(t *testing.T) {
+	root := indexedFixture(t)
+	run := func(cmd *cobra.Command, args ...string) (stdout, stderr string) {
+		return captureOutput(t, func() {
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				t.Errorf("%s: %v", cmd.Name(), err)
+			}
+		})
+	}
+	const notice = "different version of codegrapher"
+	if out, _ := run(newStatusCmd(), "--path", root); strings.Contains(out, notice) || !strings.Contains(out, "up to date") {
+		t.Errorf("status of a current index:\n%s", out)
+	}
+	if out, errOut := run(newCallersCmd(), "NoSuchSymbol", "--path", root); strings.Contains(out+errOut, notice) {
+		t.Errorf("callers on a current index:\n%s%s", out, errOut)
+	}
+
+	idx, err := indexer.Open(root, indexer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stores := idx.Stores()
+	if err := stores[len(stores)-1].SetMetadata("indexed_with_extraction_version", "16"); err != nil {
+		t.Fatal(err)
+	}
+	_ = idx.Close()
+
+	if out, _ := run(newStatusCmd(), "--path", root); !strings.Contains(out, notice) || strings.Contains(out, "up to date") {
+		t.Errorf("status of an old index:\n%s", out)
+	}
+	if out, errOut := run(newCallersCmd(), "NoSuchSymbol", "--path", root); !strings.Contains(out, notice) || !strings.Contains(errOut, notice) {
+		t.Errorf("callers on an old index: stdout %q, stderr %q", out, errOut)
+	}
+	if out, errOut := run(newCallersCmd(), "NoSuchSymbol", "--path", root, "--json"); strings.Contains(out, notice) || !strings.Contains(errOut, notice) {
+		t.Errorf("callers --json on an old index: stdout %q, stderr %q", out, errOut)
+	}
+}

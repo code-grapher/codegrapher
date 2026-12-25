@@ -2,9 +2,12 @@ package indexer
 
 import (
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/specscore/codegrapher/store"
 )
 
 // These tests cover the version-gated reindex behavior (spec feature
@@ -140,4 +143,56 @@ func TestStaleVersionRebuildStampsUsableIndexWithSkipWarning(t *testing.T) {
 	if got := storedMeta(t, idx, "indexed_with_extraction_version"); got != strconv.Itoa(ExtractionVersion) {
 		t.Fatalf("usable rebuild version = %q, want current", got)
 	}
+}
+
+// A plain index of an unchanged tree must not certify data an older version
+// extracted or resolved: like sync, it rebuilds.
+func TestIndexAllRebuildsOnVersionMismatch(t *testing.T) {
+	_, idx := newGoModulesProject(t)
+	want := goEdges(t, idx)
+	for _, s := range idx.Stores() {
+		if err := s.SetMetadata("indexed_with_extraction_version", "16"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What a version 16 index of these modules looked like: no links.
+	if err := idx.Store().ReplaceHeuristicEdges("implements", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"app/main.go", "lib/db/db.go"} {
+		s := storeOf(t, idx, file)
+		if err := s.RequeueReferences(file, goReferenceKinds, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !idx.VersionStale() {
+		t.Error("VersionStale = false for a version 16 index")
+	}
+
+	res := idx.IndexAll(Options{})
+	if !res.Success || res.FilesIndexed == 0 {
+		t.Fatalf("IndexAll = %+v, want a rebuild", res)
+	}
+	if got := goEdges(t, idx); !slices.Equal(got, want) {
+		t.Errorf("edges after index:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+	if idx.VersionStale() {
+		t.Error("VersionStale = true after a rebuild")
+	}
+	if again := idx.IndexAll(Options{}); !again.Success || again.FilesIndexed == 0 && again.NodesCreated != 0 {
+		t.Errorf("second IndexAll = %+v", again)
+	}
+}
+
+func storeOf(t *testing.T, idx *Indexer, file string) *store.Store {
+	t.Helper()
+	for _, s := range idx.Stores() {
+		if rec, err := s.GetFileByPath(file); err != nil {
+			t.Fatal(err)
+		} else if rec != nil {
+			return s
+		}
+	}
+	t.Fatalf("%s is not indexed", file)
+	return nil
 }

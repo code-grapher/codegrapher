@@ -69,17 +69,18 @@ func WithAllowStale() Option {
 }
 
 // WithFastWrites tunes a READ-WRITE handle for bulk indexing speed:
-// synchronous=OFF (no fsync) and journal_mode=MEMORY (the rollback journal
-// lives in RAM, so a write transaction does not create/delete a -journal file).
-// Both are per-connection; nothing is persisted, so readers (which never use
-// this option) keep SQLite's defaults and still never write.
+// synchronous=OFF (no fsync). It is per-connection; nothing is persisted, so
+// readers (which never use this option) keep SQLite's defaults and still never
+// write.
 //
-// Crash safety: with these settings an OS crash or power loss in the middle of
-// a write transaction can leave the database file corrupt, and a process crash
-// mid-transaction cannot be rolled back. That is acceptable here because the
-// index is derived, rebuildable data: a corrupt index is reported as a
-// *CorruptError telling the user to delete it (`codegrapher uninit`) and
-// rebuild it (`codegrapher init`).
+// Crash safety: the rollback journal stays on disk, so the next write handle
+// undoes a transaction that a killed process left behind; until then readers get
+// an *InterruptedError. An OS crash or power loss in the middle of a write
+// transaction can still leave the database file corrupt. That is acceptable here
+// because the index is derived, rebuildable data: a corrupt index is reported as
+// a *CorruptError telling the user to delete it (`codegrapher uninit`) and
+// rebuild it (`codegrapher init`). Coverage is not derived from the source, so a
+// store that holds any is written with fsync; see ProtectCoverage.
 func WithFastWrites() Option {
 	return func(s *Store) { s.fastWrites = true }
 }
@@ -94,10 +95,10 @@ func (s *Store) tuneWrites() error {
 		return fmt.Errorf("store: tune %s: %w", s.path, err)
 	}
 	var mode string
-	if err := s.db.QueryRow("PRAGMA journal_mode=MEMORY").Scan(&mode); err != nil {
+	if err := s.db.QueryRow("PRAGMA journal_mode=DELETE").Scan(&mode); err != nil {
 		return fmt.Errorf("store: tune %s: %w", s.path, err)
 	}
-	return requireJournalMode(s.path, "memory", mode)
+	return requireJournalMode(s.path, "delete", mode)
 }
 
 // requireJournalMode fails when SQLite reports a journal mode other than the
@@ -142,18 +143,56 @@ func LooksCorrupt(msg string) bool {
 		strings.Contains(msg, "SQLITE_CORRUPT") || strings.Contains(msg, "SQLITE_NOTADB")
 }
 
-// classify turns SQLite "malformed"/"not a database" failures into CorruptError.
+// ErrInterrupted is matched (errors.Is) by every interrupted-write error.
+var ErrInterrupted = errors.New("the last index update was interrupted")
+
+// InterruptedError reports that a killed process left a transaction behind,
+// which a read-only handle cannot undo.
+type InterruptedError struct {
+	Path string
+	Err  error
+}
+
+func (e *InterruptedError) Error() string {
+	if e.Path == "" {
+		return fmt.Sprintf("%v (%v); %s", ErrInterrupted, e.Err, RepairAdvice)
+	}
+	return fmt.Sprintf("%v: %s (%v); %s", ErrInterrupted, e.Path, e.Err, RepairAdvice)
+}
+
+func (e *InterruptedError) Unwrap() error { return e.Err }
+
+// Is makes errors.Is(err, ErrInterrupted) true.
+func (e *InterruptedError) Is(target error) bool { return target == ErrInterrupted }
+
+// RepairAdvice tells the user how to recover from an interrupted update.
+const RepairAdvice = "run `codegrapher sync` or pass --refresh to repair it"
+
+// LooksInterrupted reports whether an error message is the one SQLite gives a
+// read-only handle that finds the journal of an unfinished transaction.
+func LooksInterrupted(msg string) bool {
+	return strings.Contains(msg, "attempt to write a readonly database") || strings.Contains(msg, "SQLITE_READONLY")
+}
+
+// classify turns SQLite "malformed"/"not a database" failures into CorruptError
+// and those of a left-over journal into InterruptedError.
 func classify(path string, err error) error {
-	if err != nil && LooksCorrupt(err.Error()) {
+	switch {
+	case err == nil:
+		return nil
+	case LooksCorrupt(err.Error()):
 		return &CorruptError{Path: path, Err: err}
+	case LooksInterrupted(err.Error()):
+		return &InterruptedError{Path: path, Err: err}
 	}
 	return err
 }
 
-// AsCorrupt wraps a corruption error whose database path is unknown (it
-// surfaced from a query) as a *CorruptError; other errors pass through.
+// AsCorrupt wraps a corruption or left-over journal error whose database path is
+// unknown (it surfaced from a query) as a *CorruptError or *InterruptedError;
+// other errors pass through.
 func AsCorrupt(err error) error {
-	if err == nil || errors.Is(err, ErrCorrupt) {
+	if err == nil || errors.Is(err, ErrCorrupt) || errors.Is(err, ErrInterrupted) {
 		return err
 	}
 	return classify("", err)
@@ -367,6 +406,9 @@ func (s *Store) bootstrapSchema() (fresh bool, err error) {
 	}
 }
 
+// IsBusy reports whether err is SQLite's "another connection is writing" failure.
+func IsBusy(err error) bool { return isSQLiteBusy(err) }
+
 func isSQLiteBusy(err error) bool {
 	return err != nil && (strings.Contains(err.Error(), "SQLITE_BUSY") || strings.Contains(err.Error(), "database is locked"))
 }
@@ -440,6 +482,10 @@ func Open(path string, opts ...Option) (*Store, error) {
 			return nil, err
 		}
 	}
+	if err := s.ProtectCoverage(); err != nil {
+		_ = s.db.Close()
+		return nil, classify(path, err)
+	}
 	return s, nil
 }
 
@@ -460,16 +506,7 @@ func (s *Store) Size() (int64, error) {
 
 // JournalMode reports the journal mode actually in effect: "delete" for a
 // current index, "wal" for a legacy one not yet upgraded. Surfaced in status.
-//
-// It reports the file-level mode, not the per-connection tuning applied by
-// WithFastWrites (whose in-memory journal would otherwise show up as "memory").
 func (s *Store) JournalMode() string {
-	if s.fastWrites {
-		if wal, err := fileIsWAL(s.path); err == nil && wal {
-			return "wal"
-		}
-		return "delete"
-	}
 	var mode string
 	if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
 		return ""

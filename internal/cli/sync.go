@@ -116,7 +116,9 @@ func newSyncCmdWithRunner(runSync syncRunner) *cobra.Command {
 			}
 
 			totalChanges := result.FilesAdded + result.FilesModified + result.FilesRemoved
-			if totalChanges == 0 {
+			if result.FullReindex {
+				printSuccess("Rebuilt the whole index")
+			} else if totalChanges == 0 {
 				printInfo("Already up to date")
 			} else {
 				printSuccess(fmt.Sprintf("Synced %s changed files", formatNumber(totalChanges)))
@@ -135,6 +137,7 @@ func newSyncCmdWithRunner(runSync syncRunner) *cobra.Command {
 					formatNumber(result.NodesUpdated),
 					formatDuration(result.DurationMs)))
 			}
+			printWarnings(unlinkedImports(result.Errors))
 			return nil
 		},
 	}

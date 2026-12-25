@@ -21,12 +21,23 @@ import (
 // Tests use mockQuerier instead.
 type StoreQuerier struct {
 	stores []*store.Store
+	// verbLimit caps Callers and Callees; <= 0 returns every match.
+	verbLimit int
 }
+
+// defaultVerbLimit is the --limit default of the callers and callees commands.
+const defaultVerbLimit = 20
 
 // NewStoreQuerier wraps one or more *store.Store as a GraphQuerier. With a
 // single store it behaves identically to the original single-store wrapper.
 func NewStoreQuerier(stores ...*store.Store) GraphQuerier {
-	return &StoreQuerier{stores: stores}
+	return NewStoreQuerierWithLimit(defaultVerbLimit, stores...)
+}
+
+// NewStoreQuerierWithLimit is NewStoreQuerier with another cap on the number
+// of callers and callees read; limit <= 0 reads all of them.
+func NewStoreQuerierWithLimit(limit int, stores ...*store.Store) GraphQuerier {
+	return &StoreQuerier{stores: stores, verbLimit: limit}
 }
 
 func (q *StoreQuerier) SearchNodes(rawQuery string, opts SearchOptions) ([]model.SearchResult, error) {
@@ -140,7 +151,7 @@ func (q *StoreQuerier) Callers(symbol string) (*CallersResult, error) {
 		return nil, err
 	}
 	for _, s := range stores {
-		r, err := query.Callers(s, symbol)
+		r, err := query.CallersWithLimit(s, symbol, q.verbLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -167,7 +178,7 @@ func (q *StoreQuerier) Callees(symbol string) (*CalleesResult, error) {
 		return nil, err
 	}
 	for _, s := range stores {
-		r, err := query.Callees(s, symbol)
+		r, err := query.CalleesWithLimit(s, symbol, q.verbLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -250,6 +261,8 @@ func (q *StoreQuerier) Status(projectPath string) (*StatusResult, error) {
 			}
 			first = false
 		}
+		// One outdated scope is enough to need a rebuild.
+		out.Index.ReindexRecommended = out.Index.ReindexRecommended || r.Index.ReindexRecommended
 		out.FileCount += r.FileCount
 		out.NodeCount += r.NodeCount
 		out.EdgeCount += r.EdgeCount

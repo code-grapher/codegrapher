@@ -227,6 +227,17 @@ func (o *Owner) observe(observation watch.Observation) {
 // Status returns live health, deriving currency from watcher generations so an
 // older successful operation cannot hide later queued dirtiness.
 func (o *Owner) Status() Status {
+	status := o.watcherStatus()
+	if status.IndexCurrent {
+		// The watcher does not see another process update the index.
+		if warning := o.indexer.StartRead().Warning(); warning != nil {
+			status.IndexCurrent, status.LastError = false, warning.Message
+		}
+	}
+	return status
+}
+
+func (o *Owner) watcherStatus() Status {
 	dirty := o.watcher.DirtyState()
 	o.mu.Lock()
 	defer o.mu.Unlock()

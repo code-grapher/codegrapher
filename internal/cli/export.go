@@ -2,8 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"maps"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/specscore/codegrapher/indexer"
@@ -53,11 +55,19 @@ current branch, falling back to HEAD).`,
 			}
 			defer func() { _ = reg.Close() }()
 
+			check := indexer.StartRead(projectPath, slices.Collect(maps.Values(reg.Stores())))
+			if err := requireComplete(check); err != nil {
+				return fmt.Errorf("export refused: %w", err)
+			}
+
 			printInfo(fmt.Sprintf("Exporting index → %s (ref %s)", out, ref))
 
 			manifest, sizes, err := snapshot.ExportScoped(reg.Stores(), out, ref)
 			if err != nil {
 				return fmt.Errorf("export failed: %w", err)
+			}
+			if err := requireComplete(check); err != nil {
+				return fmt.Errorf("discard the snapshot in %s and export again: %w", out, err)
 			}
 
 			printSuccess(fmt.Sprintf("Snapshot written to %s", out))

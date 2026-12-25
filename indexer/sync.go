@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,7 +27,7 @@ func (idx *Indexer) Sync(opts Options) SyncResult {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return syncLockFailure(err)
 	}
 	defer idx.lock.Release()
@@ -56,7 +57,8 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 	// incrementally merging new-format data onto stale-format data yields a
 	// silently inconsistent graph. Rebuild from scratch instead. indexAllLocked
 	// re-stamps the current version metadata when it finishes.
-	if idx.indexVersionStale() {
+	// The same goes for an index that an interrupted update left behind.
+	if idx.indexVersionStale() || idx.updateIncomplete() {
 		return idx.fullRebuildLocked(opts, start, now)
 	}
 
@@ -89,6 +91,8 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 	// Removals: tracked in the DB but no longer a present source file. Check
 	// the filesystem directly — `git ls-files` still lists a file deleted
 	// from disk but not yet staged.
+	goModRemoved := false
+	var removed []string
 	for _, rec := range tracked {
 		exists := true
 		if _, err := os.Stat(filepath.Join(idx.root, filepath.FromSlash(rec.Path))); err != nil {
@@ -106,6 +110,10 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 			}
 			if deleted {
 				result.FilesRemoved++
+				// The files below a removed go.mod now belong to the enclosing
+				// module, and its module path no longer resolves here.
+				removed = append(removed, rec.Path)
+				goModRemoved = goModRemoved || filepath.Base(rec.Path) == "go.mod"
 			}
 		}
 	}
@@ -129,6 +137,7 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 				if deleteErr != nil {
 					result.Errors = append(result.Errors, model.ExtractionError{Message: deleteErr.Error(), FilePath: filePath, Severity: "error", Code: "delete_error"})
 				} else if deleted {
+					removed = append(removed, filePath)
 					result.FilesRemoved++
 					result.ChangedFilePaths = append(result.ChangedFilePaths, filePath)
 				}
@@ -170,11 +179,18 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 			result.FilesModified++
 		}
 	}
-	if requiresScopeRebuild(result.ChangedFilePaths) {
+	if goModRemoved || requiresScopeRebuild(result.ChangedFilePaths) {
 		return idx.fullRebuildLocked(opts, start, now)
 	}
 
-	idx.syncChangedFiles(filesToIndex, opts, &result)
+	idx.applyChanges(filesToIndex, removed, opts, &result)
+	result.DurationMs = now() - start
+	return result
+}
+
+// applyChanges brings links and projections in line with the changed files.
+func (idx *Indexer) applyChanges(filesToIndex, removed []string, opts Options, result *SyncResult) {
+	linked := idx.syncChangedFiles(filesToIndex, removed, opts, result)
 	// Keep the cross-scope trace projection aligned with the exact working tree
 	// revision even when only directives or spec files changed.
 	if err := idx.indexTrace(); err != nil {
@@ -183,12 +199,17 @@ func (idx *Indexer) syncLocked(opts Options) SyncResult {
 	if err := idx.indexSemantic(); err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "semantic_error"})
 	}
-
+	// A projection that failed keeps its earlier content, and every sync builds
+	// it again.
+	if linked {
+		reindexed := func(file string) bool { return slices.Contains(filesToIndex, file) }
+		if err := idx.completeUpdate(reindexed, opts); err != nil {
+			result.Errors = append(result.Errors, *err)
+		}
+	}
 	if result.FilesAdded > 0 || result.FilesModified > 0 || result.FilesRemoved > 0 {
 		idx.runMaintenanceAll()
 	}
-	result.DurationMs = now() - start
-	return result
 }
 
 // SyncFiles incrementally re-indexes a known set of changed files (e.g. from
@@ -208,7 +229,7 @@ func (idx *Indexer) SyncFiles(changed []string, opts Options) SyncResult {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return syncLockFailure(err)
 	}
 	defer idx.lock.Release()
@@ -218,6 +239,9 @@ func (idx *Indexer) SyncFiles(changed []string, opts Options) SyncResult {
 
 	now := opts.clock()
 	start := now()
+	if idx.updateIncomplete() {
+		return idx.fullRebuildLocked(opts, start, now)
+	}
 	result := SyncResult{FilesChecked: len(changed)}
 
 	var filesToIndex []string
@@ -303,17 +327,17 @@ func (idx *Indexer) SyncFiles(changed []string, opts Options) SyncResult {
 		}
 	}
 
-	idx.syncChangedFiles(filesToIndex, opts, &result)
-	if err := idx.indexTrace(); err != nil {
-		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "trace_error"})
-	}
-	if err := idx.indexSemantic(); err != nil {
-		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "semantic_error"})
+	// A removed directory is reported as one path, so the check above could not
+	// see which files it held.
+	if requiresScopeRebuild(result.ChangedFilePaths) {
+		return idx.fullRebuildLocked(opts, start, now)
 	}
 
-	if result.FilesAdded > 0 || result.FilesModified > 0 || result.FilesRemoved > 0 {
-		idx.runMaintenanceAll()
-	}
+	// Everything reported as changed but not re-extracted was deleted above.
+	removed := slices.DeleteFunc(slices.Clone(result.ChangedFilePaths), func(p string) bool {
+		return slices.Contains(filesToIndex, p)
+	})
+	idx.applyChanges(filesToIndex, removed, opts, &result)
 	result.DurationMs = now() - start
 	return result
 }
@@ -438,7 +462,7 @@ func (idx *Indexer) deleteTrackedPrefix(prefix string) ([]string, []model.Extrac
 func (idx *Indexer) Rebuild(opts Options) SyncResult {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return syncLockFailure(err)
 	}
 	defer idx.lock.Release()
@@ -461,12 +485,10 @@ func syncLockFailure(err error) SyncResult {
 
 func (idx *Indexer) fullRebuildLocked(opts Options, start int64, now func() int64) SyncResult {
 	result := SyncResult{FullReindex: true}
-	for _, s := range idx.Stores() {
-		if err := s.Clear(); err != nil {
-			result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "clear_error"})
-			result.DurationMs = now() - start
-			return result
-		}
+	if err := idx.clearForRebuild(); err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "clear_error"})
+		result.DurationMs = now() - start
+		return result
 	}
 	ir := idx.indexAllLocked(opts)
 	result.FilesChecked = ir.FilesIndexed
@@ -490,22 +512,41 @@ func requiresScopeRebuild(paths []string) bool {
 // references they recorded. Resolution is naturally scoped: the unresolved
 // table only ever holds refs from files (re-)extracted since the last
 // resolution pass, matching the original's changed-file scoping.
-func (idx *Indexer) syncChangedFiles(filesToIndex []string, opts Options, result *SyncResult) {
-	if len(filesToIndex) == 0 {
-		return
+//
+// removed lists the files whose nodes the caller has already deleted. They only
+// matter to a multi-module Go index, where other files may now link elsewhere.
+//
+// linked reports that there were changes and that all links are resolved again.
+func (idx *Indexer) syncChangedFiles(filesToIndex, removed []string, opts Options, result *SyncResult) (linked bool) {
+	if len(filesToIndex) == 0 && len(removed) == 0 {
+		return false
+	}
+	if err := idx.beginUpdate(); err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
+		return false
 	}
 	sort.Strings(filesToIndex)
 	backups, err := idx.captureIncomingEdges(filesToIndex)
 	if err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "edge_backup_error"})
-		return
+		return false
+	}
+
+	goBefore, err := idx.goFileStates(filesToIndex)
+	if err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "go_dependents_error"})
+		return false
 	}
 
 	var ir IndexResult
 	idx.extractAndStore(filesToIndex, opts, &ir)
 	if err := idx.restoreIncomingEdges(backups); err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "edge_restore_error"})
-		return
+		return false
+	}
+	requeued, err := idx.requeueGoDependents(goBefore, removed, opts)
+	if err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "go_dependents_error"})
 	}
 	// nodesUpdated is the sum of nodes now stored for the changed files
 	// (the original's `nodesUpdated += result.nodes.length`).
@@ -518,15 +559,16 @@ func (idx *Indexer) syncChangedFiles(filesToIndex []string, opts Options, result
 	}
 	result.NodesUpdated = nodesUpdated
 
-	if ir.FilesIndexed > 0 {
-		var dummy IndexResult
-		idx.resolveAll(opts, &dummy)
-		result.Errors = append(result.Errors, dummy.Errors...)
+	var resolved IndexResult
+	if ir.FilesIndexed > 0 || requeued > 0 {
+		idx.resolveAll(opts, &resolved)
+		result.Errors = append(result.Errors, resolved.Errors...)
 	}
 	// Report failed files only after resolving every successfully stored file.
 	// Otherwise a later retry of an unrelated failed file leaves valid callers'
 	// unresolved references stranded indefinitely.
 	result.Errors = append(result.Errors, ir.Errors...)
+	return err == nil && !hasSevereError(resolved.Errors)
 }
 
 // incomingEdgeBackup retains an edge from an unchanged source while its target
@@ -574,6 +616,12 @@ func (idx *Indexer) captureIncomingEdges(changedFiles []string) ([]incomingEdgeB
 	return out, nil
 }
 
+// declarationKey identifies a declaration within its file across an edit that
+// may move it.
+func declarationKey(n model.Node) string {
+	return strings.Join(append([]string{string(n.Kind), n.Name, n.QualifiedName, n.Signature, n.ReturnType}, n.TypeParameters...), "\x00")
+}
+
 func (idx *Indexer) restoreIncomingEdges(backups []incomingEdgeBackup) error {
 	byStoreFile := make(map[*store.Store]map[string][]model.Node)
 	for _, backup := range backups {
@@ -611,7 +659,7 @@ func (idx *Indexer) restoreIncomingEdges(backups []incomingEdgeBackup) error {
 			continue
 		}
 		for _, candidate := range byStoreFile[backup.store][backup.target.FilePath] {
-			if candidate.Kind != backup.target.Kind || candidate.Name != backup.target.Name || candidate.QualifiedName != backup.target.QualifiedName || candidate.Signature != backup.target.Signature || candidate.ReturnType != backup.target.ReturnType || strings.Join(candidate.TypeParameters, "\x00") != strings.Join(backup.target.TypeParameters, "\x00") {
+			if declarationKey(candidate) != declarationKey(backup.target) {
 				continue
 			}
 			edge := backup.edge
@@ -681,7 +729,7 @@ func (idx *Indexer) ensureTraceProjection() error {
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return fmt.Errorf("index is locked: %w", err)
 	}
 	defer idx.lock.Release()
@@ -715,6 +763,16 @@ func (idx *Indexer) refreshForRead(opts Options) (SyncResult, error) {
 			}
 		}
 		return result, nil
+	}
+	if idx.updateIncomplete() {
+		result := idx.Sync(opts)
+		if !result.LockUnavailable {
+			if fatal := firstFatalExtractionError(result.Errors); fatal != nil {
+				return result, fmt.Errorf("rebuild of an incomplete index failed: %w", fatal)
+			}
+			return result, nil
+		}
+		// Not interrupted: another process is updating the index right now.
 	}
 	observedHead, gitRepo := gitHead(idx.root)
 	// An incremental refresh re-extracts only changed candidates, so content
@@ -1151,6 +1209,9 @@ func (idx *Indexer) deleteFileEverywhere(path string) (bool, error) {
 		}
 		if rec == nil {
 			continue
+		}
+		if err := idx.beginUpdate(); err != nil {
+			return false, err
 		}
 		if err := s.DeleteFile(path); err != nil {
 			return false, err

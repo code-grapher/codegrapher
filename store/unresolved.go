@@ -49,6 +49,34 @@ func (s *Store) InsertUnresolvedRefs(refs []model.UnresolvedReference) error {
 	})
 }
 
+// RequeueReferences drops the resolved edges of the given kinds that start in
+// filePath and records refs to be resolved again. Heuristic edges stay: they are
+// not derived from references.
+func (s *Store) RequeueReferences(filePath string, kinds []model.EdgeKind, refs []model.UnresolvedReference) error {
+	args := make([]any, 0, len(kinds)+1)
+	args = append(args, filePath)
+	for _, k := range kinds {
+		args = append(args, string(k))
+	}
+	return s.Transaction(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM unresolved_refs WHERE file_path = ?`, filePath); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM edges
+			WHERE source IN (SELECT id FROM nodes WHERE file_path = ?)
+			  AND kind IN (`+placeholders(len(kinds))+`)
+			  AND COALESCE(provenance, '') != 'heuristic'`, args...); err != nil {
+			return err
+		}
+		for _, r := range refs {
+			if err := insertUnresolvedRef(tx, r); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // DeleteUnresolvedByNode removes references originating from nodeID.
 func (s *Store) DeleteUnresolvedByNode(nodeID string) error {
 	_, err := s.db.Exec(`DELETE FROM unresolved_refs WHERE from_node_id = ?`, nodeID)

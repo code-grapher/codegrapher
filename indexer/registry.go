@@ -85,7 +85,7 @@ func openRegistry(projectRoot string, readOnly, allowStale bool, opts []store.Op
 	}
 	if !readOnly {
 		// Write registries (init, sync, watch, daemon, coverage, export) bulk-write
-		// the derived index: skip fsync and keep the rollback journal in memory.
+		// the derived index: skip fsync.
 		// See store.WithFastWrites for the crash-safety trade-off.
 		opts = append(append([]store.Option{}, opts...), store.WithFastWrites())
 	}

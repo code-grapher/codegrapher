@@ -13,7 +13,7 @@ func newIndexCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "index [path]",
-		Short: "Index all files in the project",
+		Short: "Rebuild the index of the whole project",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			projectPath := resolveArg(args)
@@ -34,16 +34,6 @@ func newIndexCmd() *cobra.Command {
 				os.Exit(1)
 			}
 			defer func() { _ = idx.Close() }()
-
-			if force {
-				if err := idx.Store().Clear(); err != nil {
-					printError(fmt.Sprintf("Failed to clear index: %s", err))
-					os.Exit(1)
-				}
-				if !quiet {
-					printInfo("Cleared existing index")
-				}
-			}
 
 			opts := indexer.Options{}
 			if quiet {
@@ -74,7 +64,7 @@ func newIndexCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "Force full re-index")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "Accepted for compatibility: every run is a full re-index")
 	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "Suppress progress output")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Show detailed progress")
 	return cmd

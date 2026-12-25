@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"sync"
 
@@ -94,7 +95,7 @@ func (idx *Indexer) IndexAll(opts Options) IndexResult {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
-	if err := idx.lock.Acquire(); err != nil {
+	if err := idx.acquireLock(); err != nil {
 		return IndexResult{
 			Success: false,
 			Errors: []model.ExtractionError{
@@ -108,6 +109,11 @@ func (idx *Indexer) IndexAll(opts Options) IndexResult {
 	}
 	observedHead, gitRepo := gitHead(idx.root)
 	dirtyBefore := workingTreeDirty(idx.root)
+	// Start over: storing skips unchanged files, whose links would then not be
+	// resolved against the changed ones.
+	if err := idx.clearForRebuild(); err != nil {
+		return IndexResult{Success: false, Errors: []model.ExtractionError{{Message: err.Error(), Severity: "error", Code: "clear_error"}}}
+	}
 	result := idx.indexAllLocked(opts)
 	if gitRepo && result.Success {
 		// Record the base commit the full build matches (see Sync).
@@ -138,9 +144,14 @@ func (idx *Indexer) indexVersionStale() bool {
 	return false
 }
 
-// indexAllLocked indexes every source file. The caller MUST already hold
-// idx.mu and the cross-process file lock: IndexAll acquires them, and Sync's
-// version-gated escalation already holds them.
+// VersionStale reports whether another version of codegrapher built the index.
+// Its answers may then miss or misplace links until a sync rebuilds it.
+func (idx *Indexer) VersionStale() bool { return idx.indexVersionStale() }
+
+// indexAllLocked indexes every source file into stores that the caller cleared
+// with clearForRebuild. The caller MUST already hold idx.mu and the cross-process
+// file lock: IndexAll acquires them, and Sync's version-gated escalation already
+// holds them.
 func (idx *Indexer) indexAllLocked(opts Options) IndexResult {
 	now := opts.clock()
 	start := now()
@@ -162,58 +173,63 @@ func (idx *Indexer) indexAllLocked(opts Options) IndexResult {
 	// Phase 2: concurrent extraction, serialized store writes.
 	idx.extractAndStore(files, opts, &result)
 
-	result.Success = !hasSevereError(result.Errors)
-
-	// Phase 3: resolution.
-	if result.Success && result.FilesIndexed > 0 {
-		idx.resolveAll(opts, &result)
-		result.Success = !hasSevereError(result.Errors)
+	// Phase 3: resolution. The files that were stored get their links even if
+	// others failed.
+	var resolved IndexResult
+	if result.FilesIndexed > 0 {
+		idx.resolveAll(opts, &resolved)
+		result.Errors = append(result.Errors, resolved.Errors...)
 	}
-	if result.Success && result.FilesIndexed == 0 {
-		if err := idx.indexSemantic(); err != nil {
-			result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "semantic_index_error"})
-		}
-		result.Success = !hasSevereError(result.Errors)
-		if result.Success {
-			for _, s := range idx.Stores() {
-				if err := s.SetMetadata("indexed_with_version", PackageVersion); err != nil {
-					result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
-				}
-				if err := s.SetMetadata("indexed_with_extraction_version", strconv.Itoa(ExtractionVersion)); err != nil {
-					result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
-				}
-			}
-			result.Success = !hasSevereError(result.Errors)
-		}
-	}
-
-	// Phase 4: maintenance, trace projection, then metadata. A revision stamp
-	// is a freshness certificate, so write it only after the whole rebuild.
-	if result.Success && result.FilesIndexed > 0 {
+	if result.FilesErrored == 0 { // else the coverage of an unread file waits for its nodes
 		for _, s := range idx.Stores() {
-			s.RunMaintenance()
+			if err := s.DropOrphanCoverage(); err != nil {
+				result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "warning", Code: "coverage_error"})
+			}
 		}
-		if err := idx.indexTrace(); err != nil {
-			result.Errors = append(result.Errors, model.ExtractionError{
-				Message: err.Error(), Severity: "error", Code: "trace_index_error",
-			})
+	}
+	result.Success = !hasSevereError(result.Errors)
+	stored := result.Success
+
+	// Phase 4: maintenance, projections, then metadata. Clearing emptied the
+	// semantic projection too, so files that failed do not hold it up.
+	complete := !hasSevereError(resolved.Errors) && (stored || result.FilesIndexed > 0)
+	if complete {
+		if result.FilesIndexed > 0 {
+			for _, s := range idx.Stores() {
+				s.RunMaintenance()
+			}
+			if err := idx.indexTrace(); err != nil {
+				complete = false
+				result.Errors = append(result.Errors, model.ExtractionError{
+					Message: err.Error(), Severity: "error", Code: "trace_index_error",
+				})
+			}
 		}
 		if err := idx.indexSemantic(); err != nil {
+			complete = false
 			result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "semantic_index_error"})
 		}
 		result.Success = !hasSevereError(result.Errors)
-		if result.Success {
-			for _, s := range idx.Stores() {
-				if err := s.SetMetadata("indexed_with_version", PackageVersion); err != nil {
-					result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
-				}
-				if err := s.SetMetadata("indexed_with_extraction_version", strconv.Itoa(ExtractionVersion)); err != nil {
-					result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
-				}
+	}
+	// A revision stamp is a freshness certificate, so write it only after the
+	// whole rebuild.
+	if result.Success {
+		for _, s := range idx.Stores() {
+			if err := s.SetMetadata("indexed_with_version", PackageVersion); err != nil {
+				result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
 			}
-			result.Success = !hasSevereError(result.Errors)
+			if err := s.SetMetadata("indexed_with_extraction_version", strconv.Itoa(ExtractionVersion)); err != nil {
+				result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "metadata_error"})
+			}
 		}
-
+		result.Success = !hasSevereError(result.Errors)
+	}
+	if complete {
+		if err := idx.completeUpdate(func(string) bool { return true }, opts); err != nil {
+			result.Errors = append(result.Errors, *err)
+		}
+	}
+	if stored && result.FilesIndexed > 0 {
 		if after, err := idx.aggregateStats(); err == nil {
 			result.NodesCreated = after.NodeCount - before.NodeCount
 			result.EdgesCreated = after.EdgeCount - before.EdgeCount
@@ -305,17 +321,44 @@ func (idx *Indexer) resolveAll(opts Options, result *IndexResult) {
 		total += n
 	}
 	opts.progress(IndexProgress{Phase: PhaseResolving, Current: 0, Total: total})
+	goModFiles, err := idx.goModFiles()
+	if err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{
+			Message: err.Error(), Severity: "error",
+		})
+		return
+	}
 	// Each scope resolves independently; cross-language references stay
 	// unresolved (their targets live in another scope's database).
 	for _, s := range stores {
-		if _, err := resolve.Resolve(s, idx.root); err != nil {
+		stats, err := resolve.ResolveWithOptions(s, idx.root, resolve.Options{GoModFiles: goModFiles})
+		if err != nil {
 			result.Errors = append(result.Errors, model.ExtractionError{
 				Message: err.Error(), Severity: "error",
 			})
 			return
 		}
+		result.Errors = append(result.Errors, stats.Warnings...)
 	}
 	opts.progress(IndexProgress{Phase: PhaseResolving, Current: total, Total: total})
+}
+
+// goModFiles returns the tracked go.mod files of every scope. Modules on
+// different Go major versions live in different stores, but each still bounds
+// the import paths it owns.
+func (idx *Indexer) goModFiles() ([]string, error) {
+	tracked, err := idx.allTrackedFiles()
+	if err != nil {
+		return nil, err
+	}
+	files := []string{}
+	for _, f := range tracked {
+		if filepath.Base(f.Path) == "go.mod" {
+			files = append(files, f.Path)
+		}
+	}
+	sort.Strings(files)
+	return files, nil
 }
 
 // extractJob carries one file through the read → parse → store pipeline.

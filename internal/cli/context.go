@@ -286,13 +286,13 @@ mid-item.`,
 			if !indexer.IsInitialized(projectPath) {
 				return fmt.Errorf("CodeGraph not initialized in %s", projectPath)
 			}
-			idx, err := openIndexForRead(projectPath, refresh)
+			idx, _, err := openAnswer(cmd, projectPath, refresh)
 			if err != nil {
 				return fmt.Errorf("open index: %w", err)
 			}
 			defer func() { _ = idx.Close() }()
 
-			result, err := buildContext(idx, targets, contextOptions{
+			result, err := buildContext(idx.Indexer, targets, contextOptions{
 				scopes:           splitCSV(scopeFlag),
 				forTest:          forFlag == "test",
 				uncovered:        uncovered,
@@ -309,7 +309,7 @@ mid-item.`,
 
 			out := cmd.OutOrStdout()
 			if wantsJSON(format, jsonOut) {
-				return json.EncodeIndent(out, result)
+				return idx.encodeIndent(result)
 			}
 			return printContextMarkdown(out, result)
 		},

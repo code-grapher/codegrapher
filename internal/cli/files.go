@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/specscore/codegrapher/indexer"
-	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/spf13/cobra"
 )
 
@@ -42,7 +41,7 @@ func newFilesCmd() *cobra.Command {
 				os.Exit(1)
 			}
 
-			idx, err := openIndexForRead(projectPath, refresh)
+			idx, _, err := openAnswer(cmd, projectPath, refresh)
 			if err != nil {
 				failOpen(err)
 			}
@@ -55,9 +54,17 @@ func newFilesCmd() *cobra.Command {
 				os.Exit(1)
 			}
 
-			if len(files) == 0 {
-				printInfo("No files indexed. Run \"codegrapher index\" first.")
+			empty := func(message string) error {
+				// JSON output has always had this text for an empty list, but a
+				// list that may only look empty must say so in JSON.
+				if wantsJSON(format, jsonOut) && idx.check.Warning() != nil {
+					return idx.encodeIndent([]FileInfo{})
+				}
+				printInfo(message)
 				return nil
+			}
+			if len(files) == 0 {
+				return empty("No files indexed. Run \"codegrapher index\" first.")
 			}
 
 			// Filter by directory prefix.
@@ -87,12 +94,11 @@ func newFilesCmd() *cobra.Command {
 			}
 
 			if len(files) == 0 {
-				printInfo("No files found matching the criteria.")
-				return nil
+				return empty("No files found matching the criteria.")
 			}
 
 			if wantsJSON(format, jsonOut) {
-				return json.EncodeIndent(os.Stdout, files)
+				return idx.encodeIndent(files)
 			}
 
 			switch format {
