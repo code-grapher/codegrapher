@@ -29,6 +29,7 @@ type Set struct {
 	results  map[*Repo]int
 	unlinked map[unlinkedCall]bool
 	methods  bool // method calls were looked for, and some may be missing
+	users    bool // the answer is about users: Report names all that were asked
 }
 
 // link says that an answer used a declaration of used in user, which imports it

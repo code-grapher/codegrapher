@@ -47,6 +47,7 @@ var indexReaders = map[string]struct {
 	"intel expand":        {args: []string{"none", "ROOT"}},
 	"intel review-packet": {args: []string{"ROOT", "--target", "New"}},
 	"upgrade-report":      {args: []string{"example.com/lib@v1.0.0", "--path", "ROOT"}, refuses: true},
+	"usage":               {args: []string{"--path", "ROOT"}, refuses: true},
 	"export":              {args: []string{"ROOT", "--out", "ROOT/out"}, refuses: true},
 	"coverage":            {args: []string{"ROOT/cover.out", "--root", "ROOT"}, refuses: true},
 }
