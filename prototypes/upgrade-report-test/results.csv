@@ -1,0 +1,71 @@
+repository,commit_before,from,to,gone,changed,deprecated,no_change_found,unchecked_uses_at_least,changed_names,vet_before,vet_after,first_error,index_ms,report_ms,get_and_vet_ms,staticcheck_ms
+assetus,12916563c022d3806b7c55b598344d847af9c760,v0.91.12,v0.91.13,0,0,0,64,24,,0,0,,2211,2250,2156,4922
+assetus,6cdd4d86d29ca04ffdbd1539888007202801b6fd,v0.89.4,v0.90.0,0,0,0,64,24,,0,0,,2100,2160,2146,2065
+assetus,7711c4d352e4cdc9d6c92bd49f5c1979f7080f22,v0.62.2,v0.66.3,0,1,0,53,24,extension.Config,0,0,,2265,2702,1970,7993
+assetus,80d8c6c56679bc0e629818e76b8a4146c2a8f469,v0.66.3,v0.67.10-0.20260906163259-ae0ddbe770a8,0,0,0,54,24,,0,0,,2361,2534,9595,8356
+assetus,82f049e1dd098b2a25d56bef97148e23faf1a1d4,v0.90.4,v0.91.1,0,0,0,64,24,,0,0,,3448,2685,2124,4563
+assetus,aa697510c076482ffd4b9e582ba46769e86107cd,v0.91.14,v0.92.1,0,0,0,65,24,,0,0,,5372,2731,1850,4022
+assetus,adc0e20dad31ac1cc4e1b9c0f300091c0364dce6,v0.91.13,v0.91.14,0,0,0,64,24,,0,0,,3524,3128,2260,3610
+assetus,b7293ed381b14d4a04ebbfd171620c44444c3939,v0.55.4,v0.59.1,0,1,0,47,24,extension.Config,0,0,,2611,2045,2293,5260
+assetus,ca08c2027b140d1ad56ee84ce402ff7bbe921da4,v0.60.0,v0.60.2,0,0,0,48,24,,0,0,,1954,1653,2267,10711
+assetus,dd751824c7b75a07d68835467ab0e8364ba701c9,v0.60.3,v0.60.4,0,0,0,50,24,,0,1,"github.com/sneat-co/sneat-core-modules@v0.53.4/spaceus/dbo4spaceus/space_entry.go:4:2: module github.com/dal-go/dalgo@latest found (v0.105.6), but does not contain package github.com/dal-go/dalgo/reco",3304,2685,2710,5209
+calendarius,3427db82d1a89a089de8e22951afed7ed05a19f2,v0.91.12,v0.91.13,0,0,0,84,18,,0,0,,10223,3939,4143,6664
+calendarius,36f0ddb25e7b5b473390b77c1e858af121202765,v0.60.0,v0.60.2,0,0,0,39,0,,0,0,,1486,2358,2918,6441
+calendarius,3e15a57a61b0fda622c507d9f1bc48466ecf9edb,v0.90.4,v0.91.1,0,0,0,83,18,,0,0,,8367,2868,3490,10515
+calendarius,48ea6f12b473cac2f4daa91955909a72bb2c0e76,v0.91.13,v0.91.14,0,0,0,84,18,,0,0,,9508,2909,3019,13541
+calendarius,4bf4c0670db322cb204c7016b78b4608440d687f,v0.62.2,v0.63.0,0,0,0,41,0,,0,0,,1422,1423,3548,5257
+calendarius,564f5769198b7272cc3409cc71634ad59534e60d,v0.67.5,v0.67.10-0.20260906163259-ae0ddbe770a8,0,0,0,57,0,,0,0,,2777,2702,4284,6335
+calendarius,59894889c54f474618b0ae4e5bd489dc77b896b7,v0.60.2,v0.60.3,0,1,0,39,0,facade.GetSneatDB,0,1,vet: facade4calendarius/happenings_get_briefs_test.go:28:17: use of package facade not in selector,1240,1208,3399,5246
+calendarius,69d10d5de7d93114d9dc1e5680a948a58d061f48,v0.66.7,v0.67.4,0,0,0,49,0,,0,0,,1692,1370,2839,8168
+calendarius,6b760c9c1cf875bec1c63e206a0226146c8c62fe,v0.89.4,v0.90.0,0,0,0,83,18,,0,0,,6977,3571,3415,8182
+calendarius,9f2a93bbc78cd513dcafbf48707d25a0d5c0f426,v0.63.0,v0.66.6,0,1,0,45,0,extension.Config,0,0,,1415,1831,2723,7373
+calendarius,ba64fca777a9045e898dd0beb46f5af82d3b0bc3,v0.91.14,v0.92.0,0,0,0,84,18,,0,0,,8798,3928,3954,7735
+calendarius,ca55b772af00f186a02ef62c889255955e6651a3,v0.60.3,v0.60.4,0,0,0,41,0,,0,1,"dbo4calendarius/calendar_day.go:8:2: module github.com/dal-go/dalgo@latest found (v0.105.6), but does not contain package github.com/dal-go/dalgo/record",1179,2032,656,7359
+calendarius,d9fcafc4b5321de19f39f843c8175147419fef09,v0.60.4,v0.62.2,0,0,0,41,0,,0,0,,1803,2195,3395,12108
+calendarius,e40e864155cc10135cef807c008c53967934f3b9,v0.67.10-0.20260906163259-ae0ddbe770a8,v0.67.10-0.20260906165239-201544baf4e1,0,1,0,65,0,entityreferences.ErrReferenceNotFound,0,0,,2165,1288,5340,16451
+contactus,02b34ddc33de979be82b7f3e49bbeb75847b3656,v0.66.7,v0.67.1,0,0,0,69,0,,0,0,,1665,2591,6343,14344
+contactus,03faf5093f66cf5e1afa9dd6211ee65edd3c9121,v0.69.1,v0.74.0,0,1,0,84,0,models/dbmodels.RemoteClientInfo,0,1,github.com/sneat-co/sneat-core-modules@v0.74.0/spaceus/facade4spaceus/register_space.go:152:13: profile.SlugNamespace undefined (type extension.SpaceRegistrationProfile has no field or method SlugName,3293,3571,15936,16586
+contactus,16c6d2f2b1b234713d50830ea4be9f5d994f63c3,v0.63.1,v0.66.3,0,1,0,67,0,extension.Config,0,0,,1153,2883,3430,15685
+contactus,248344a1f07d6d0c9db3e5920634766eb54d4f71,v0.90.4,v0.91.1,0,0,0,94,3,,0,0,,3739,1926,3149,6306
+contactus,2c1931040980f41a7f4722c2b8b0c83a0fc7419e,v0.91.13,v0.91.14,0,0,0,94,3,,0,0,,2599,2088,2342,6683
+contactus,45714ff8e53d9924e57abdfbc3e0b3683226c9c5,v0.89.4,v0.90.0,0,0,0,88,3,,0,0,,1937,1818,2885,13144
+contactus,5f08a66dce85c05b4d23af4c51d46e665ac83d6f,v0.55.3,v0.55.6,0,0,0,55,0,,0,0,,994,4332,6305,5391
+contactus,6ad82e8fd11c2a0bc019f3401c3b16e9681ba8ad,v0.60.0,v0.60.2,0,0,0,57,0,,0,0,,891,2285,1733,12179
+contactus,772c9c1654900602561d483537a3756d5524ca94,v0.60.2,v0.60.3,0,1,0,57,0,facade.GetSneatDB,0,1,vet: facade4contactus/get_user_of_contact_test.go:50:4: use of package facade not in selector,967,2019,3367,5361
+contactus,82887e0580fb729b40a54c612afefd41c2330c9a,v0.91.14,v0.92.0,0,0,0,94,3,,0,0,,2362,1716,855,389
+contactus,870483318cdb6f6149e38b742bd276524c55df0e,v0.85.2,v0.86.0,0,0,0,87,3,,0,0,,3074,2740,7638,5280
+contactus,8f938d019a27850a834479d6b34babdb8320542b,v0.67.4,v0.67.10-0.20260906163259-ae0ddbe770a8,0,1,0,69,0,sneatauth.Token,0,0,,1112,2245,2819,8271
+contactus,91175f8d433d7d91122b34322d12c98b61db74f1,v0.55.6,v0.58.6,0,1,0,54,0,extension.Config,0,0,,873,1849,4221,5316
+contactus,9288dbc22d90bb0da90cd2537258520dfd57dae5,v0.67.1,v0.67.4,0,0,0,70,0,,0,0,,792,2288,2385,4888
+contactus,a18b57202261e37e8078484e251434ff18e24bc4,v0.60.3,v0.60.4,0,3,0,57,0,facade/db.TxUpdate models/dbmodels.WithUpdatedAndVersion.GetUpdates models/dbmodels.WithUserIDs.AddUserID,0,1,"dal4contactus/contact_entry.go:7:2: module github.com/dal-go/dalgo@latest found (v0.105.6), but does not contain package github.com/dal-go/dalgo/record",821,1702,731,7769
+contactus,a9e9d92b572bd81afee882b462285190d9d6376c,v0.60.4,v0.62.2,0,0,0,68,0,,0,1,vet: facade4contactus/get_user_of_contact_test.go:48:19: undefined: mock_dal.NewMockDB,1030,2104,1788,5142
+contactus,b6e0132f72c1dc81cc9b15ac62673496446f1c30,v0.91.12,v0.91.13,0,0,0,94,3,,0,0,,2777,2232,2868,9158
+contactus,bb0879919aa9ef9b15e52180c3bea84df1fbb5d3,v0.66.3,v0.66.7,0,0,0,69,0,,0,0,,751,1656,2470,8120
+contactus,eaa4ea0ea8721c38096886d6d2e7b3dc5a4d1957,v0.77.0,v0.79.1,0,0,0,87,3,,1,1,facade4contactus/create_contact.go:124:26: undefined: facade4invitus.CheckClientAssignedSpaceRoles,2366,2139,6143,5532
+listus,05babb68f0cba3a0d9a697aa5f40949f7a371c04,v0.60.2,v0.60.3,0,1,0,42,4,facade.GetSneatDB,0,1,vet: dal4listus/list_worker_test.go:44:2: use of package facade not in selector,1413,2302,1580,8198
+listus,12f3f80f982c7bba469d96816004d14f0ca538bb,v0.90.4,v0.91.1,0,0,0,62,6,,0,0,,1454,2332,2001,5194
+listus,293448605d11de90331c375a4b299137215ca160,v0.91.13,v0.91.14,0,0,0,62,6,,0,0,,2228,2434,2679,6928
+listus,7754f82add1dfc04eddc712285197f597505b62b,v0.60.0,v0.60.2,0,0,0,42,4,,0,0,,1062,1372,947,6227
+listus,b36357d20b4972536b166ccd8e0c238b7d3333f1,v0.60.3,v0.60.4,0,1,0,43,4,models/dbmodels.WithUserIDs.AddUserID,0,1,"github.com/sneat-co/sneat-core-modules@v0.53.3/spaceus/dbo4spaceus/space_entry.go:4:2: module github.com/dal-go/dalgo@latest found (v0.105.6), but does not contain package github.com/dal-go/dalgo/reco",1469,1769,484,8480
+listus,c712b19e71add8b0c5c3e053d1e1e25a59c44ad3,v0.89.4,v0.90.0,0,0,0,62,6,,0,0,,1497,1807,1135,4343
+listus,df55fecf0920c113bde861c528023ce91973aa8d,v0.60.4,v0.66.6,0,1,0,43,4,extension.Config,0,0,,849,1123,551,5164
+listus,e6dcbae8539e2b281afadc3a9af0701facd26492,v0.91.14,v0.92.0,0,0,0,62,6,,0,0,,1966,2779,2118,10043
+listus,e90114dab4e1999cc564b5490add46ee438976e7,v0.91.12,v0.91.13,0,0,0,62,6,,0,0,,1570,1847,929,8107
+togethered,27acd49a9be3e837e801c2c21fb28d4eb477b820,v0.89.3,v0.91.14,0,0,0,24,0,,0,0,,5127,2751,3942,12080
+togethered,5e885b8f26d6a7e39d16f14d7c6d91558246fa6a,v0.63.0,v0.66.6,0,0,0,20,0,,0,0,,3819,1483,2124,5593
+togethered,6fea302a119dc617ced07bcc510bc9c4296aaf90,v0.67.2,v0.67.4,0,0,0,24,0,,0,0,,2740,2230,1652,9176
+togethered,99fa3f011b9d1c4c11b2ae0e9d78fd9e5b05fa6a,v0.88.1,v0.89.3,0,0,0,24,0,,0,0,,3785,1820,1905,8309
+togethered,a4d6c9eb030e12946a959d0a89ee77bac8d0496c,v0.62.2,v0.63.0,0,0,0,20,0,,0,0,,2470,1786,1559,5160
+togethered,bf3989992640ab568db3497bf702d8032728a32b,v0.60.3,v0.60.4,0,0,0,18,1,,0,1,"github.com/sneat-co/sneat-core-modules@v0.53.4/invitus/facade4invitus/record_contexts.go:5:2: module github.com/dal-go/dalgo@latest found (v0.105.6), but does not contain package github.com/dal-go/dal",2693,1399,510,2815
+togethered,db2a36cbc7d86e8576a2bd6707dc2df311202c7a,v0.60.2,v0.60.3,0,0,0,1,0,,0,0,,2172,1019,546,8282
+togethered,eef79ec5ab206b4d0f57b71d442647e9b1986169,v0.91.14,v0.92.1,0,0,0,24,0,,0,0,,4773,2758,4754,12303
+trackus,12e83ec1c50043357442bf3067af1e6660f8d45b,v0.91.11,v0.91.13,0,0,0,47,10,,0,0,,2128,2101,1212,5016
+trackus,479957f24c7376e2b3c5a21c62d024ff317ca35c,v0.66.7,v0.67.4,0,0,0,42,9,,0,0,,1505,1367,1431,7125
+trackus,781c6b5a3a438fe1323f7b1fc4d6f423dbc0caf6,v0.66.3,v0.66.6,0,0,0,41,9,,0,0,,1941,1204,1655,8703
+trackus,7fe5ba6a407bb97a09fae2ee009a94134760107a,v0.91.13,v0.91.14,0,0,0,47,10,,0,0,,2136,1436,1326,9093
+trackus,81bb5a3cce55738aea977628c662e5b705aca9ba,v0.87.6,v0.88.0,0,0,0,47,10,,0,0,,2402,2660,5140,10369
+trackus,81ff1e384f5b6ce1d2bb77a034473b949e6b3750,v0.88.1,v0.89.3,0,0,0,47,10,,0,0,,2039,1972,2820,10516
+trackus,a629688d1a3e8a701e1d2936febefe48bdae16d0,v0.62.0,v0.62.2,0,0,0,40,9,,0,0,,1609,1588,1175,5410
+trackus,b3ee86a477cb76c05e5370e2f936665526e29e2e,v0.60.3,v0.60.4,0,0,0,38,3,,0,1,"github.com/sneat-co/sneat-core-modules@v0.53.4/spaceus/dbo4spaceus/space_entry.go:4:2: module github.com/dal-go/dalgo@latest found (v0.105.6), but does not contain package github.com/dal-go/dalgo/reco",1955,1918,461,2920
+trackus,c59687415be38a08d728b03154960b7b2ab6eeee,v0.91.5,v0.91.11,0,0,0,47,10,,0,0,,1693,1571,2201,6938
+trackus,f52999fd8c5c93dc1bcaf122778ba50cf5261ad6,v0.89.3,v0.91.1,0,0,0,47,10,,0,0,,1739,2210,1277,6495
