@@ -123,7 +123,9 @@ work; dependencies outside the index are never fetched or read.
 
 - If two indexed modules declare the same module path, imports of it from other
   modules are not linked, and `init` or `sync` prints a warning.
-- `replace` directives are ignored.
+- A `replace` directive applies to the imports of the module that contains it.
+  They link to the replacement if it is indexed, and to nothing if it is not.
+  `replace` directives in a `go.work` file are ignored.
 - A module whose go.mod has no `go` directive is stored separately and is not
   linked with the others. Neither are separate indexes.
 - A method call links across modules only when the receiver's type can be

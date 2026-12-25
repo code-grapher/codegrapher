@@ -14,10 +14,40 @@ import (
 type goModule struct {
 	dir  string // project-relative slash directory; "" is the project root
 	path string // declared module path; "" when go.mod could not be parsed
+	// replaces holds the replace directives that change what this module's
+	// imports denote, by replaced module path.
+	replaces map[string]gomod.Replace
+}
+
+// activeReplaces returns the directives of f that apply to its own imports. One
+// for a specific version applies only when f requires that version, and one that
+// merely selects another version of the same module changes nothing here.
+func activeReplaces(f *gomod.File) map[string]gomod.Replace {
+	required := map[string]string{}
+	for _, r := range f.Requires {
+		required[r.Path] = r.Version
+	}
+	out := map[string]gomod.Replace{}
+	for _, r := range f.Replaces {
+		specific := r.OldVersion != ""
+		if specific && r.OldVersion != required[r.OldPath] {
+			continue
+		}
+		if _, ok := out[r.OldPath]; !ok || specific {
+			out[r.OldPath] = r
+		}
+	}
+	for path, r := range out {
+		if r.NewPath == path {
+			delete(out, path)
+		}
+	}
+	return out
 }
 
 // goModuleIndex maps files and import paths to the indexed modules owning them.
 type goModuleIndex struct {
+	root   string
 	byDir  map[string]*goModule
 	byPath map[string][]*goModule
 }
@@ -26,7 +56,7 @@ type goModuleIndex struct {
 // cannot be parsed still bounds its directory — the files below it do not
 // belong to the enclosing module — but no import path resolves to it.
 func loadGoModules(projectRoot string, goModFiles []string) *goModuleIndex {
-	x := &goModuleIndex{byDir: map[string]*goModule{}, byPath: map[string][]*goModule{}}
+	x := &goModuleIndex{root: projectRoot, byDir: map[string]*goModule{}, byPath: map[string][]*goModule{}}
 	for _, file := range goModFiles {
 		dir := goDirOf(file)
 		if x.byDir[dir] != nil {
@@ -35,7 +65,7 @@ func loadGoModules(projectRoot string, goModFiles []string) *goModuleIndex {
 		m := &goModule{dir: dir}
 		if data, err := os.ReadFile(filepath.Join(projectRoot, filepath.FromSlash(file))); err == nil {
 			if f, err := gomod.Parse(file, data); err == nil {
-				m.path = f.Module
+				m.path, m.replaces = f.Module, activeReplaces(f)
 			}
 		}
 		x.byDir[dir] = m
@@ -69,22 +99,30 @@ func (x *goModuleIndex) owner(dir string) *goModule {
 }
 
 // resolveImport returns the project-relative directory importPath denotes when
-// imported from module from. The longest indexed module path that is importPath
-// itself or a whole-segment prefix of it owns the import. When several indexed
-// modules declare that path the import is ambiguous and all of them are
-// returned, unless from is one of them: a module always imports itself.
+// imported from module from. The longest indexed or replaced module path that is
+// importPath itself or a whole-segment prefix of it owns the import. A module
+// always imports itself, and a replace directive of from decides before the
+// modules declaring the path do. When several of those remain the import is
+// ambiguous and all of them are returned.
 func (x *goModuleIndex) resolveImport(importPath string, from *goModule) (dir string, ok bool, ambiguous []*goModule) {
 	for prefix := importPath; prefix != "." && prefix != "/"; prefix = path.Dir(prefix) {
 		owners := x.byPath[prefix]
+		if from != nil {
+			if r, replaced := from.replaces[prefix]; from.path == prefix {
+				owners = []*goModule{from}
+			} else if replaced {
+				if owners = x.replacement(from, r); len(owners) == 0 {
+					return "", false, nil // the replacement is not indexed
+				}
+			}
+		}
 		if len(owners) == 0 {
 			continue
 		}
-		owner := owners[0]
-		if from != nil && from.path == prefix {
-			owner = from
-		} else if len(owners) > 1 {
+		if len(owners) > 1 {
 			return "", false, owners
 		}
+		owner := owners[0]
 		dir = path.Join(owner.dir, strings.TrimPrefix(importPath, prefix))
 		dir = strings.TrimPrefix(dir, "/")
 		// A nested go.mod whose module path does not follow its directory cuts
@@ -92,6 +130,29 @@ func (x *goModuleIndex) resolveImport(importPath string, from *goModule) (dir st
 		return dir, x.owner(dir) == owner, nil
 	}
 	return "", false, nil
+}
+
+// replacement returns the indexed modules a replace directive of from selects.
+func (x *goModuleIndex) replacement(from *goModule, r gomod.Replace) []*goModule {
+	if r.NewVersion != "" {
+		return x.byPath[r.NewPath]
+	}
+	target := filepath.FromSlash(r.NewPath)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(x.root, filepath.FromSlash(from.dir), target)
+	}
+	rel, err := filepath.Rel(x.root, target)
+	if err != nil {
+		return nil
+	}
+	dir := filepath.ToSlash(rel)
+	if dir == "." {
+		dir = ""
+	}
+	if m := x.byDir[dir]; m != nil {
+		return []*goModule{m}
+	}
+	return nil
 }
 
 // goDirOf returns the slash directory of a project-relative path, with "" (not
