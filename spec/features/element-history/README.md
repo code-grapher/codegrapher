@@ -17,7 +17,7 @@ For a function, type or other symbol, CodeGrapher shows when it appeared, change
 
 **Decision, owner, 2026-12-25:** not built. The text below stays as it was approved.
 
-**Why:** Git already shows nearly everything that it would add.
+**Why:** functions that still exist rarely moved, and Git can show where most of the moved ones came from.
 
 **What was found:** we followed 23,700 Go functions through 1,016 steps of the main branches of 12 repositories.
 
@@ -25,9 +25,11 @@ For a function, type or other symbol, CodeGrapher shows when it appeared, change
 |---|---|
 | Moved to another file, not counting files that were renamed as a whole | 40 (0.2%) |
 | Of these, edited before the move, which `git log -L` no longer shows | 4 |
-| Of the 40, renamed as well, so `git log -S 'func Name('` does not find the origin | 3 |
+| Of the 40, renamed as well, so searching Git for the name does not find the origin | 3 |
 
-`git log -L` follows a file that was renamed as a whole. A move counted if the function had the same name and at least 70% equal tokens, or another name and the same text of 50 tokens or more. Not measured: other languages, old code bases, and code that moved between repositories.
+`git log -L` follows a file that was renamed as a whole. A move counted if the function had the same name and at least 70% equal tokens, or another name and the same text of 50 tokens or more. For a function, `git log -S 'func Name('` finds where a name appeared. A method needs `git log -S ') Name('`, which can also find other methods with that name.
+
+Only functions that still exist were counted. Another 3,972 disappeared without a match: they were deleted, or changed too much to recognise. Not measured: types and other symbols, other languages, old code bases, and code that moved between repositories.
 
 **It also lost its base:** it relies on [several versions in one index](../versions-in-one-index/README.md#parked), which is parked.
 
