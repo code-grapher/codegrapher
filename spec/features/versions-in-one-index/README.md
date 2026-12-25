@@ -1,17 +1,31 @@
 ---
 format: https://specscore.org/feature-specification
-status: Approved
+status: Rejected
 ---
 
 # Feature: Several versions in one index
 
 > [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/versions-in-one-index?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/versions-in-one-index?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/versions-in-one-index?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/versions-in-one-index?op=request-change) |
-**Status:** Approved
+**Status:** Rejected
 **Source Ideas:** —
 
 ## Summary
 
 One index answers for the current code and for chosen earlier versions, such as releases. Each stored symbol and link says from which version to which it existed, so what did not change is stored once.
+
+## Parked
+
+**Decision, owner, 2026-12-25:** not built. The text below stays as it was approved.
+
+**Why:** the main purpose was to feed the [upgrade report](../upgrade-report/README.md) and [shared usage](../../ideas/shared-library-usage.md). The first [test](../../ideas/shared-library-usage.md#result-of-test-1) showed no advantage of the report over a build, so neither is developed further. The price stays high: every symbol ID changes, and each kept version costs a full index, again after many upgrades.
+
+**What was found:** storing 13 versions together is cheap, about half again the size of one. Making them is not: adding a version took as long as indexing it anew. See [Evidence](#evidence).
+
+**Where the work is:** the prototype that measured this is on the branch [`parked/multi-version-code-index-prototype`](https://github.com/code-grapher/codegrapher/tree/parked/multi-version-code-index-prototype/prototypes/versions-in-one-index). No product code was written.
+
+**What would bring it back:** people or agents who repeatedly ask for callers in an earlier version, and for whom a checkout of that version is too slow. It then starts as a new Feature from this text.
+
+**Start from two indexes, not one** (the owner's proposal, 2026-12-25). The index of today stays as it is, for the current code. A second, optional one holds the versions, with IDs of its own, and can be deleted at any time. The prototype already works like this: it builds the second file from ordinary indexes. It avoids the largest costs of the text below, namely new IDs for all users and any risk for the speed of current answers. What remains is a full index per added version, and a symbol has different IDs in the two, so they meet by file, kind and name. This replaces decision 2 below.
 
 ## Problem
 

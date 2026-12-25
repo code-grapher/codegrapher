@@ -1,17 +1,21 @@
 ---
 format: https://specscore.org/feature-specification
-status: Approved
+status: Amending
 ---
 
 # Feature: History of an element
 
 > [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/element-history?op=request-change) |
-**Status:** Approved
+**Status:** Amending
 **Source Ideas:** —
 
 ## Summary
 
 For a function, type or other symbol, CodeGrapher shows when it appeared, changed, moved or disappeared: in the CLI, the API and the browser.
+
+## Needs another base
+
+**State on 2026-12-25:** this Feature relies on [several versions in one index](../versions-in-one-index/README.md), which is [parked](../versions-in-one-index/README.md#parked). It MUST NOT be built as written. A smaller form would read the history of one symbol from Git when asked, without stored versions. It first has to show that it finds something that `git log -L` and `git log -S` do not.
 
 ## Problem
 
