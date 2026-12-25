@@ -152,3 +152,24 @@ func TestIndexAndQuerySeparatesImplementationVerificationAndCoverage(t *testing.
 		t.Fatalf("result metadata = %+v", result)
 	}
 }
+
+func TestSymbolsByPathGroupsInSourceOrder(t *testing.T) {
+	symbols := map[string]model.Node{}
+	for _, n := range []model.Node{
+		{ID: "d", FilePath: "a.go", StartLine: 9},
+		{ID: "c", FilePath: "a.go", StartLine: 2},
+		{ID: "b", FilePath: "a.go", StartLine: 2},
+		{ID: "a", FilePath: "b.go", StartLine: 1},
+	} {
+		symbols[n.ID] = n
+	}
+	got := map[string]string{}
+	for path, group := range symbolsByPath(symbols) {
+		for _, n := range group {
+			got[path] += n.ID
+		}
+	}
+	if len(got) != 2 || got["a.go"] != "bcd" || got["b.go"] != "a" {
+		t.Errorf("groups = %v", got)
+	}
+}
