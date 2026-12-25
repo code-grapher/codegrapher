@@ -166,6 +166,14 @@ the repository that declares the symbol. The answer may lack callers when it has
 `Skipped`, `Not asked` or `Not listed` line, or calls an index older than its
 files; the first names the command that fixes it. `--limit 0` names all clones.
 
+Before upgrading a Go library, run
+`codegrapher upgrade-report <module>@<version>` in the repository that uses it:
+it lists the used names that are gone, changed or deprecated there, without
+editing or building anything. In a library, `codegrapher usage [<symbol>]` says
+which repositories nearby use an exported name; run it before you remove one.
+Neither proves that a change is safe, and "no use found" does not mean unused:
+run the command that the report ends with.
+
 Treat the graph as investigation evidence. `node --source` is the preferred
 source read for indexed symbols; use ordinary file reads for docs, configs, or
 when CodeGrapher reports a freshness error.

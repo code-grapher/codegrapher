@@ -56,6 +56,9 @@ codegrapher files            Indexed file tree                   (--json)
 codegrapher callers <symbol> What calls this symbol              (-l limit, --across-repos, --json)
 codegrapher callees <symbol> What this symbol calls              (-l limit, --json)
 codegrapher impact <symbol>  Blast-radius analysis               (-l limit, --all, --json)
+codegrapher upgrade-report <module>@<version> What another version of a Go library
+                              changes for this repository        (-l limit, --json)
+codegrapher usage [<symbol>] Who uses this Go library's exports  (-l limit, --json)
 codegrapher context <symbol...> Bounded test-writing bundle: source, types touched,
                               direct callees, existing tests, test helpers
                               (--coverage, --uncovered, --for test, --budget, --file, --line, --json)
@@ -232,11 +235,54 @@ traced. JSON adds `repo` to results, and `repositories`, `skipped`, `notAsked`,
 `notAskedTotal` and `unlinkedCallsAtLeast`. An incomplete index of another
 repository is `skipped`; one of this repository gives an `indexWarning` (below).
 
+### Before you upgrade a Go library
+
+`upgrade-report` compares the version of a library that this repository uses
+with another one, and lists the used names that are gone, changed or deprecated.
+
+```
+$ codegrapher upgrade-report example.com/lib@v1.4.0
+example.com/lib v1.2.0 to v1.4.0: 1 gone, 1 changed, 0 deprecated, 12 without a change found, at least 3 uses unchecked
+  v1.2.0: module cache, commit 1a2b3c4d5
+  v1.4.0: module cache, commit 9f8e7d6c5
+Gone: 1
+lib.Client.Send (method)
+  app/mail.go:31 function notify
+Changed; uses may break: 1
+lib.New (function)
+  was: func New(url string) *Client
+  now: func New(ctx context.Context, url string) *Client
+  app/main.go:12 function main
+Unchecked: at least 3 uses
+  the calling file does not state the receiver type: lib.?.Close (3)
+
+This does not prove that the upgrade works. To prove it: go get example.com/lib@v1.4.0 && go build ./... && go test ./...
+```
+
+It works for a repository that does not build, and changes nothing. Both versions
+are read from Go's module cache, or else from a clone found as above; nothing is
+downloaded or run. If a version is missing, the answer names the
+`go mod download` command and the exit code is 1. A new major version is given by
+its own path, such as `example.com/lib/v2@v2.0.0`.
+
+The report cannot know about changed behaviour, uses through reflection or in
+generated files that are not indexed, new methods of an interface that your code
+implements, or upgrades that the library's own requirements force. Each name is
+listed with one line per using function, also if that uses it more often.
+
+`usage`, run in the library, gives the reverse: its exported names with the number
+of functions and repositories that use them among the clones nearby, and the
+version that each repository requires. `usage Client.Send` lists the functions.
+"No use found in 5 repositories" does not mean unused: others are not known here.
+
+Both need an index built by a version that records every use of a library. For an
+older one they name the command and give no answer.
+
 ### Read-only reads, `--refresh`, and index upgrades
 
 Read commands (`status`, `query`, `node`, `callers`, `callees`, `impact`, `path`,
-`files`, `affected`, `context`, `stacktrace`, `trace`, `coverage targets`)
-open the index **read-only**: they never migrate, convert, re-index, or create
+`files`, `affected`, `context`, `stacktrace`, `trace`, `coverage targets`,
+`upgrade-report`, `usage`) open the index **read-only**: they never migrate, convert, re-index, or create
 `-wal`/`-shm` files, and they do not scan the tree for changes. (The one
 exception is a linked Git worktree with no index yet, which gets a seeded one
 first; see below.) The index uses

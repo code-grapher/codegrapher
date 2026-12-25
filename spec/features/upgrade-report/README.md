@@ -1,12 +1,12 @@
 ---
 format: https://specscore.org/feature-specification
-status: Approved
+status: Implementing
 ---
 
 # Feature: Upgrade report for a library
 
 > [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/upgrade-report?op=explore) | [Edit](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/upgrade-report?op=edit) | [Ask question](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/upgrade-report?op=ask) | [Request change](https://specscore.studio/app/github.com/code-grapher/codegrapher/spec/features/upgrade-report?op=request-change) |
-**Status:** Approved
+**Status:** Implementing
 **Source Ideas:** —
 
 ## Summary
@@ -78,15 +78,47 @@ Both commands MUST accept `--json`, with the groups, the unknown uses and the sk
 | `usage` over 6 indexed repositories | under 1 second |
 | Extra index size for the added uses | at most 5% |
 
+Measured on 2026-12-25, against v0.27.1 on 4 cores. All targets are met:
+
+| Case | Result |
+|---|---|
+| Report for a library of 500 files (284,000 lines) in one package, of which 3,600 names are used | 0.7 s from the module cache, 0.8 s from a clone |
+| `usage` for all names of a library, over 8 indexed repositories | 0.1 s |
+| Size of the index of seven Go repositories, compacted | 0.3% to 1.5% more; the table of uses holds 26% to 80% more entries |
+| Time to index them | within 3% of v0.27.1 at the best of three runs, which is noise |
+
 On 2026-12-25, five Go repositories held 3,907 recorded uses of one shared library, counted once per using function and name. In 518 of them (13%) the receiver type was not stated. So a report leaves a part unchecked. The added uses would give five Go repositories about half as many entries again, and such entries take 8% of a Go index in one of them: about 4% more.
 
 ## Design notes
 
-- `external_refs` keeps one line per using function and name, so the report can point to the first use only.
+- `external_refs` keeps one line per using function, name and kind of use, so the report points to one use in each function: a call or composite literal, if there is one.
+- Names of parameters and results do not count as a difference, nor does `any` for `interface{}` or the order of an interface's methods: no use can depend on them. Field tags and the place in an `iota` group do count.
+- A package that became a program (`package main`) cannot be imported, so its names are gone.
 - A name declared in several files with build constraints counts as changed if any of them changed.
 - Go only at first, as `across-repos`.
 
 **Considered:** checking argument types to decide which changed calls break. It takes type checking of the consumer against the new version, which is what the compiler does.
+
+## Real upgrades
+
+Checked on 2026-12-25 with Go's type checker on the upgraded consumer, tests included ([test](../../../internal/cli/upgrade_report_real_test.go); it needs the network, so it runs only with `CODEGRAPH_EXTERNAL_CORPUS=1`).
+
+| Consumer | Upgrade | Gone | of them compile | Changed | Lines with errors |
+|---|---|---|---|---|---|
+| glow v1.5.1 | glamour v0.6.0 to v1.0.0 | 1 | 0 | 0 | 1 |
+| lazydocker v0.23.1 | docker v20.10.27 (a commit after it) to v28.5.2 | 10 | 0 | 14 | 23 |
+| git-chglog v0.15.4 | urfave/cli v2.24.3 to v3.6.0 | 8 | 0 | 7 | 10 |
+
+Twelve of these lines are not in the report:
+
+- **Eleven concern a name that it lists**, at another line of the same function: six repeat a type that is gone, five set the field `EnvVars` of the flag types that it lists as changed.
+- **One is a real gap:** `c.Client.VolumeList(…)` has a new parameter type. `c` is a type of the consumer that another file declares, so the calling file does not tell that `Client` belongs to the library. Such a call is not even counted as unchecked, which is why the count is a lower bound.
+
+Five more upgrades, checked once by hand (charm, golang-jwt twice, docker and urfave/cli in other consumers), had no wrong "gone" either. They showed three more causes of errors that the report does not announce:
+
+- A type of the library no longer implements an interface that the consumer declares.
+- The consumer calls a method that its own type gets by embedding a type of the library.
+- The result of a changed function, or a field of a changed type, no longer fits where the consumer passes it on.
 
 ## Acceptance Criteria
 
