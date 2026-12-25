@@ -98,7 +98,7 @@ func (ws *goWorkspace) sameModule(fileA, fileB string) bool {
 	return modules.owner(goDirOf(fileA)) == modules.owner(goDirOf(fileB))
 }
 
-// ownModule restricts name lookups to the module that owns file.
+// ownModule restricts name lookups to declarations in the module that owns file.
 func (ws *goWorkspace) ownModule(s *store.Store, file string) goNodeLookup {
 	return goOwnModuleNodes{ws, s, file}
 }
@@ -112,7 +112,7 @@ type goOwnModuleNodes struct {
 func (l goOwnModuleNodes) GetNodesByName(name string) ([]model.Node, error) {
 	nodes, err := l.s.GetNodesByName(name)
 	nodes = slices.DeleteFunc(nodes, func(n model.Node) bool {
-		return !l.ws.sameModule(n.FilePath, l.file)
+		return n.Kind == model.KindImport || n.Kind == model.KindFile || !l.ws.sameModule(n.FilePath, l.file)
 	})
 	// Rows come in insertion order, which a sync changes. The heuristics take
 	// the first of equals, so give them an order that depends on the tree only.

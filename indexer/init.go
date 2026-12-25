@@ -181,6 +181,9 @@ func (idx *Indexer) indexAllLocked(opts Options) IndexResult {
 	// Phase 3: resolution.
 	if result.Success && result.FilesIndexed > 0 {
 		idx.resolveAll(opts, &result)
+		if err := idx.updateGoDeclarations(opts); err != nil {
+			result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "warning", Code: "go_declarations_error"})
+		}
 		result.Success = !hasSevereError(result.Errors)
 	}
 	if result.Success && result.FilesIndexed == 0 {

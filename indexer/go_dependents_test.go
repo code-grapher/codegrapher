@@ -269,3 +269,45 @@ func TestSyncFilesRemovedModuleDirectory(t *testing.T) {
 	}
 	assertSameAsFreshIndex(t, dir, idx)
 }
+
+// Which files an edit of lib/db/db.go requeues, beyond that file. The results
+// themselves are covered by the comparisons with a fresh index.
+func TestSyncRequeuesOnlyAffectedGoFiles(t *testing.T) {
+	for _, tt := range []struct {
+		name, content string
+		noCache       bool
+		want          []string
+	}{
+		{"body, comment and layout", "// Package db.\n" + strings.Replace(libDB, "{ return nil }", "{\n\treturn new(Conn)\n}", 1), false, nil},
+		{"same without the cache", "// Package db.\n" + libDB, true, []string{"app/main.go"}},
+		{"new method", libDB + "\nfunc (*Conn) Ping() {}\n", false, []string{"app/main.go", "lib/ping/ping.go"}},
+		{"new function nobody names", libDB + "\nfunc Other() {}\n", false, []string{"app/main.go"}},
+		{"field", strings.Replace(libDB, "type Conn struct{}", "type Conn struct{ n int }", 1), false, []string{"app/main.go"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, idx := newGoModulesProject(t)
+			writeFile(t, filepath.Join(dir, "lib", "ping", "ping.go"), "package ping\n\nfunc run() { ext.New().Ping() }\n")
+			writeFile(t, filepath.Join(dir, "lib", "idle", "idle.go"), "package idle\n\nfunc run() { ext.New().Pinged() }\n")
+			mustSync(t, idx)
+			if tt.noCache {
+				if err := os.Remove(filepath.Join(GetCodeGraphDir(dir), goDeclarationsFile)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const file = "lib/db/db.go"
+			if tt.content == libDB {
+				t.Fatal("the edit changes nothing")
+			}
+			writeFile(t, filepath.Join(dir, filepath.FromSlash(file)), tt.content)
+			before, err := idx.goFileStates([]string{file})
+			if err != nil {
+				t.Fatal(err)
+			}
+			idx.extractAndStore([]string{file}, Options{}, &IndexResult{})
+			got, err := idx.goDependents(before, nil, Options{})
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Errorf("requeued %v, %v; want %v", got, err, tt.want)
+			}
+		})
+	}
+}

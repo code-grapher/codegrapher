@@ -2,9 +2,13 @@ package resolve
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"go/ast"
 	"go/build"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"io"
 	"maps"
@@ -427,4 +431,39 @@ func goDefaultImportName(importPath string) string {
 		name = path.Base(path.Dir(importPath))
 	}
 	return gopkgInVersion.ReplaceAllString(name, "")
+}
+
+// GoDeclarationsHash identifies what the source src of file declares to other
+// files. It changes unless an edit is confined to function bodies, comments and
+// layout, none of which the resolution of another file reads.
+func GoDeclarationsHash(file string, src []byte) string {
+	h := sha256.New()
+	fset := token.NewFileSet()
+	syntax, err := parser.ParseFile(fset, file, src, parser.SkipObjectResolution)
+	if err != nil {
+		// Recovery from an error in a body can swallow later declarations.
+		h.Write(src)
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	var bodies []*ast.BlockStmt // in source order
+	for _, decl := range syntax.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
+			bodies = append(bodies, fn.Body)
+		}
+	}
+	_, _ = fmt.Fprintln(h, goBuilds(file, src))
+	var s scanner.Scanner
+	s.Init(fset.File(syntax.FileStart), src, nil, 0)
+	for {
+		pos, tok, lit := s.Scan()
+		if tok == token.EOF {
+			return hex.EncodeToString(h.Sum(nil))
+		}
+		for len(bodies) > 0 && pos >= bodies[0].Rbrace {
+			bodies = bodies[1:]
+		}
+		if len(bodies) == 0 || pos <= bodies[0].Lbrace {
+			_, _ = fmt.Fprintf(h, "%d %q\n", tok, lit)
+		}
+	}
 }

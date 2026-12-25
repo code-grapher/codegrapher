@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -78,6 +79,7 @@ var goSyncFiles = map[string][]string{
 		bSource("c.T", "d.T", "c.T"),
 		bSource("c.T", "c.T", "d.T"),
 		bSource("c.T", "*helperless", "d.T"),
+		strings.Replace(bSource("c.T", "c.T", "c.T"), "var Var = helper()", "var Var = d.T{}", 1),
 	},
 	"b/util.go": {
 		"",
@@ -293,7 +295,7 @@ func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 				var changed []string
 				for range 1 + rnd.IntN(2) {
 					pool := sources
-					switch rnd.IntN(8) {
+					switch rnd.IntN(10) {
 					case 0: // rebuilds the index, so keep it rare
 						pool = goMods
 					case 1:
@@ -302,6 +304,16 @@ func TestSyncMatchesFreshIndexAfterRandomEdits(t *testing.T) {
 							changed = append(changed, r[0], r[1])
 							history = append(history, r[0]+" <-> "+r[1])
 						}
+						continue
+					}
+					if rnd.IntN(4) == 0 {
+						// Edit bodies and move declarations, but change none.
+						present := slices.DeleteFunc(slices.Sorted(maps.Keys(tree)), isGoMod)
+						f := present[rnd.IntN(len(present))]
+						body := strings.Replace(tree[f], "() {", fmt.Sprintf("() { _ = %d;", len(history)), 1)
+						tree.set(t, dir, f, "// moved\n\n"+body)
+						changed = append(changed, f)
+						history = append(history, f+" body")
 						continue
 					}
 					f := pool[rnd.IntN(len(pool))]
@@ -365,6 +377,7 @@ func TestSyncRequeuesTransitiveImporters(t *testing.T) {
 		{"embedded type", nil, "b/b.go", 1, "use -calls-> d/d.go:5 T::Foo", ""},
 		{"field type", nil, "b/b.go", 2, "use -calls-> d/d.go:5 T::Foo", ""},
 		{"unexported helper result", nil, "b/b.go", 3, "use -calls-> d/d.go:5 T::Foo", ""},
+		{"inferred variable type", nil, "b/b.go", 5, "use -calls-> d/d.go:5 T::Foo", ""},
 		{"added method", nil, "c/c.go", 1, "use -calls-> c/c.go:7 T::Bar", ""},
 		{"moved method", map[string]int{"c/c.go": 2}, "c/foo.go", 1, "use -calls-> c/foo.go:3 T::Foo", ""},
 		{"name heuristic in another package", nil, "a/inner/inner.go", 1, "guess -calls-> a/inner/inner.go:5 I::Baz", ""},

@@ -522,13 +522,19 @@ func (idx *Indexer) syncChangedFiles(filesToIndex, removed []string, opts Option
 		return
 	}
 
+	goBefore, err := idx.goFileStates(filesToIndex)
+	if err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "go_dependents_error"})
+		return
+	}
+
 	var ir IndexResult
 	idx.extractAndStore(filesToIndex, opts, &ir)
 	if err := idx.restoreIncomingEdges(backups); err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "edge_restore_error"})
 		return
 	}
-	requeued, err := idx.requeueGoDependents(slices.Concat(filesToIndex, removed), opts)
+	requeued, err := idx.requeueGoDependents(goBefore, removed, opts)
 	if err != nil {
 		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "error", Code: "go_dependents_error"})
 	}
@@ -547,6 +553,9 @@ func (idx *Indexer) syncChangedFiles(filesToIndex, removed []string, opts Option
 		var dummy IndexResult
 		idx.resolveAll(opts, &dummy)
 		result.Errors = append(result.Errors, dummy.Errors...)
+	}
+	if err := idx.updateGoDeclarations(opts); err != nil {
+		result.Errors = append(result.Errors, model.ExtractionError{Message: err.Error(), Severity: "warning", Code: "go_declarations_error"})
 	}
 	// Report failed files only after resolving every successfully stored file.
 	// Otherwise a later retry of an unrelated failed file leaves valid callers'
@@ -599,6 +608,12 @@ func (idx *Indexer) captureIncomingEdges(changedFiles []string) ([]incomingEdgeB
 	return out, nil
 }
 
+// declarationKey identifies a declaration within its file across an edit that
+// may move it.
+func declarationKey(n model.Node) string {
+	return strings.Join(append([]string{string(n.Kind), n.Name, n.QualifiedName, n.Signature, n.ReturnType}, n.TypeParameters...), "\x00")
+}
+
 func (idx *Indexer) restoreIncomingEdges(backups []incomingEdgeBackup) error {
 	byStoreFile := make(map[*store.Store]map[string][]model.Node)
 	for _, backup := range backups {
@@ -636,7 +651,7 @@ func (idx *Indexer) restoreIncomingEdges(backups []incomingEdgeBackup) error {
 			continue
 		}
 		for _, candidate := range byStoreFile[backup.store][backup.target.FilePath] {
-			if candidate.Kind != backup.target.Kind || candidate.Name != backup.target.Name || candidate.QualifiedName != backup.target.QualifiedName || candidate.Signature != backup.target.Signature || candidate.ReturnType != backup.target.ReturnType || strings.Join(candidate.TypeParameters, "\x00") != strings.Join(backup.target.TypeParameters, "\x00") {
+			if declarationKey(candidate) != declarationKey(backup.target) {
 				continue
 			}
 			edge := backup.edge
