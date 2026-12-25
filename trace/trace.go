@@ -221,9 +221,14 @@ func Query(reference string, projection *store.Store, sourceStores []*store.Stor
 	if err != nil {
 		return nil, fmt.Errorf("trace: read links: %w", err)
 	}
-	coverage := coverageByNode(sourceStores)
+	coverage, err := coverageByNode(sourceStores)
+	if err != nil {
+		return nil, err
+	}
 	result := &QueryResult{Version: ContractVersion, Reference: normalized, Target: target, Implements: []LinkedSymbol{}, Verifies: []LinkedSymbol{}, References: []LinkedSymbol{}}
-	result.IndexedRevision, _ = projection.GetMetadata("trace_indexed_revision")
+	if result.IndexedRevision, err = projection.GetMetadata("trace_indexed_revision"); err != nil {
+		return nil, fmt.Errorf("trace: read revision: %w", err)
+	}
 	for _, edge := range edges {
 		symbol, ok := byID[edge.SourceID]
 		if !ok || !strings.HasPrefix(symbol.ID, codeNodePrefix) {
@@ -386,18 +391,18 @@ func indexedRevision(root string) string {
 	return strings.TrimSpace(string(output))
 }
 
-func coverageByNode(stores []*store.Store) map[string]Coverage {
+func coverageByNode(stores []*store.Store) (map[string]Coverage, error) {
 	out := make(map[string]Coverage)
 	for _, st := range stores {
 		rows, err := st.GetAllNodeCoverage()
 		if err != nil {
-			continue
+			return nil, err
 		}
 		for _, row := range rows {
 			out[row.NodeID] = Coverage{Available: true, ContentHash: row.ContentHash, LinesCovered: row.LinesCovered, LinesUncovered: row.LinesUncovered, PctCovered: row.PctCovered, RunAt: row.RunAt}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func unique(values []string) []string {

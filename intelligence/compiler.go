@@ -185,8 +185,21 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 		}
 	}
 
-	callers, callees, extraNodes, uncertainty := c.collectDirectNeighbors(*target)
-	openFlangeLinks := c.crossStoreOpenFlangeLinks(*target)
+	callers, callees, extraNodes, uncertainty, err := c.collectDirectNeighbors(*target)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
+	openFlangeLinks, err := c.crossStoreOpenFlangeLinks(*target)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
+	targetEvidence, err := c.evidenceForNode(*target)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 
 	var linkedSpecs, linkedFlows, linkedMeaning, typesTouched []NodeRef
 	for _, n := range extraNodes {
@@ -210,7 +223,7 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 	depNodeIDs := []string{target.ID}
 	expandIDs := make([]string, 0, len(callers)+len(callees)+len(linkedFlows)+len(linkedSpecs))
 
-	evidence := []EvidenceRef{c.evidenceForNode(*target)}
+	evidence := []EvidenceRef{targetEvidence}
 	for _, cr := range callers {
 		depFiles[cr.FilePath] = struct{}{}
 		depNodeIDs = append(depNodeIDs, cr.ID)
@@ -249,7 +262,11 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 	}
 
 	excerpt := c.readLineExcerpt(target.FilePath, target.StartLine, min(target.EndLine, target.StartLine+19))
-	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
+	depHashes, depList, indexStale, err := c.resolveDependencyHashes(depFiles)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	snap := c.computeSnapshotDigest()
 	digest := computeFreshnessDigest("GetSymbolBrief", target.ID, snap, depHashes, depNodeIDs)
 	if indexStale {
@@ -267,7 +284,7 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 			Authority:    AuthorityDeterministic,
 			Provenance:   string(target.Language),
 			Summary:      firstNonEmpty(target.Signature, target.QualifiedName),
-			EvidenceRefs: []EvidenceRef{c.evidenceForNode(*target)},
+			EvidenceRefs: []EvidenceRef{targetEvidence},
 		},
 	}
 	if len(linkedSpecs) > 0 || len(linkedFlows) > 0 || len(linkedMeaning) > 0 {
@@ -327,7 +344,11 @@ func (c *Compiler) getSymbolBriefForNode(target *model.Node, requestLabel string
 		SourceExcerpt: excerpt,
 	}
 	finalizeNodeSize(node, brief)
-	entry := c.buildCachedEntry(cacheKey, "GetSymbolBrief", node, brief)
+	entry, err := c.buildCachedEntry(cacheKey, "GetSymbolBrief", node, brief)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	if !indexStale && entry != nil {
 		c.remember(cacheKey, entry)
 	}
@@ -349,7 +370,11 @@ func (c *Compiler) GetComponentBrief(componentPath string) (*ComponentBrief, err
 		}
 	}
 
-	nodes, edges, files := c.snapshotAll()
+	nodes, edges, files, err := c.snapshotAll()
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	byID := make(map[string]model.Node, len(nodes))
 	for _, n := range nodes {
 		byID[n.ID] = n
@@ -451,7 +476,11 @@ func (c *Compiler) GetComponentBrief(componentPath string) (*ComponentBrief, err
 		expandIDs = append(expandIDs, p.ID)
 	}
 
-	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
+	depHashes, depList, indexStale, err := c.resolveDependencyHashes(depFiles)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	snap := c.computeSnapshotDigest()
 	digest := computeFreshnessDigest("GetComponentBrief", prefix, snap, depHashes, depNodeIDs)
 
@@ -465,7 +494,12 @@ func (c *Compiler) GetComponentBrief(componentPath string) (*ComponentBrief, err
 		if i >= 12 {
 			break
 		}
-		evidence = append(evidence, c.evidenceForNode(n))
+		ref, err := c.evidenceForNode(n)
+		if err != nil {
+			c.finishObservation(&obs, cacheKey, nil, false)
+			return nil, err
+		}
+		evidence = append(evidence, ref)
 	}
 
 	summary := fmt.Sprintf("component %q: %d files, %d symbols (%d exported, %d internal), %d inbound deps, %d outbound deps",
@@ -505,7 +539,11 @@ func (c *Compiler) GetComponentBrief(componentPath string) (*ComponentBrief, err
 		SpecLinks:       specs,
 	}
 	finalizeNodeSize(node, brief)
-	entry := c.buildCachedEntry(cacheKey, "GetComponentBrief", node, brief)
+	entry, err := c.buildCachedEntry(cacheKey, "GetComponentBrief", node, brief)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	if !indexStale && entry != nil {
 		c.remember(cacheKey, entry)
 	}
@@ -526,7 +564,11 @@ func (c *Compiler) GetArchitectureBrief() (*ArchitectureBrief, error) {
 		}
 	}
 
-	nodes, edges, files := c.snapshotAll()
+	nodes, edges, files, err := c.snapshotAll()
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	langs := map[string]int{}
 	depFiles := map[string]struct{}{}
 	for _, f := range files {
@@ -643,7 +685,11 @@ func (c *Compiler) GetArchitectureBrief() (*ArchitectureBrief, error) {
 	sortNodeRefs(features)
 	sortNodeRefs(meanings)
 
-	depHashes, _, indexStale := c.resolveDependencyHashes(depFiles)
+	depHashes, _, indexStale, err := c.resolveDependencyHashes(depFiles)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	snap := c.computeSnapshotDigest()
 	digest := computeFreshnessDigest("GetArchitectureBrief", "root", snap, depHashes, nil)
 
@@ -688,7 +734,11 @@ func (c *Compiler) GetArchitectureBrief() (*ArchitectureBrief, error) {
 		MeaningGraphs:   meanings,
 	}
 	finalizeNodeSize(node, brief)
-	entry := c.buildCachedEntry(cacheKey, "GetArchitectureBrief", node, brief)
+	entry, err := c.buildCachedEntry(cacheKey, "GetArchitectureBrief", node, brief)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	if !indexStale && entry != nil {
 		c.remember(cacheKey, entry)
 	}
@@ -724,9 +774,22 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 		c.finishObservation(&obs, cacheKey, nil, false)
 		return nil, fmt.Errorf("intelligence: target %q not found", target)
 	}
-	alternatives := c.findSymbolAlternatives(target, sym.ID, 10)
+	symEvidence, err := c.evidenceForNode(*sym)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
+	alternatives, err := c.findSymbolAlternatives(target, sym.ID, 10)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 
-	nodes, edges, _ := c.snapshotAll()
+	nodes, edges, _, err := c.snapshotAll()
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	byID := make(map[string]model.Node, len(nodes))
 	for _, n := range nodes {
 		byID[n.ID] = n
@@ -792,7 +855,11 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 	}
 
 	// Also inspect outgoing edges for SpecsCore, MeaningGraph, and OpenFlange contracts.
-	openFlangeLinks, fedLinks, pinDiags := c.crossStoreOpenFlangeLinksDetailed(*sym)
+	openFlangeLinks, fedLinks, pinDiags, err := c.crossStoreOpenFlangeLinksDetailed(*sym)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	flowFiles := map[string]struct{}{}
 	var crossRepoFlows []CrossRepoFlowImpact
 	var pinVerifications []federation.PinStatus
@@ -955,7 +1022,11 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 	sortNodeRefs(affectedRefs)
 	sortNodeRefs(testRefs)
 	affectedFiles := sortedKeys(affectedFileSet)
-	depHashes, depList, indexStale := c.resolveDependencyHashes(affectedFileSet)
+	depHashes, depList, indexStale, err := c.resolveDependencyHashes(affectedFileSet)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	snap := c.computeSnapshotDigest()
 	digest := computeFreshnessDigest(fmt.Sprintf("GetChangeImpact:%d", depth), sym.ID, snap, depHashes, depNodeIDs)
 	if len(alternatives) > 0 {
@@ -1015,7 +1086,7 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 		DependencyHashes: depHashes,
 		CompilerVersion:  CompilerVersion,
 		Summary:          risk,
-		EvidenceRefs:     []EvidenceRef{c.evidenceForNode(*sym)},
+		EvidenceRefs:     []EvidenceRef{symEvidence},
 		UncertaintyNotes: flowUncertainty,
 		ExpandableIDs:    dedupeStrings(expandIDs),
 		IndexStale:       indexStale,
@@ -1040,7 +1111,11 @@ func (c *Compiler) GetChangeImpact(target string, depth int) (*ChangeImpact, err
 		RiskSummary:       risk,
 	}
 	finalizeNodeSize(node, impact)
-	entry := c.buildCachedEntry(cacheKey, "GetChangeImpact", node, impact)
+	entry, err := c.buildCachedEntry(cacheKey, "GetChangeImpact", node, impact)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	cachedPut := false
 	if !indexStale && !hasUnverifiedPins(pinVerifications) && entry != nil {
 		c.remember(cacheKey, entry)
@@ -1066,7 +1141,11 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 		}
 	}
 
-	results := c.searchAcrossStores(taskQuery, 20)
+	results, err := c.searchAcrossStores(taskQuery, 20)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	var selected []SymbolBrief
 	var relatedFlows, relatedSpecs []NodeRef
 	var omitted []string
@@ -1097,7 +1176,8 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 
 		brief, err := c.getSymbolBriefForNode(&n, n.Name, false)
 		if err != nil {
-			continue
+			c.finishObservation(&obs, cacheKey, nil, false)
+			return nil, err
 		}
 		est := brief.Node.TokenEstimate
 		if usedTokens+est > budgetTokens && len(selected) > 0 {
@@ -1110,14 +1190,23 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 			depFiles[df] = struct{}{}
 		}
 		depNodeIDs = append(depNodeIDs, n.ID)
-		evidence = append(evidence, c.evidenceForNode(n))
+		ref, err := c.evidenceForNode(n)
+		if err != nil {
+			c.finishObservation(&obs, cacheKey, nil, false)
+			return nil, err
+		}
+		evidence = append(evidence, ref)
 		expandIDs = append(expandIDs, n.ID)
 		if len(selected) >= 8 {
 			break
 		}
 	}
 
-	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
+	depHashes, depList, indexStale, err := c.resolveDependencyHashes(depFiles)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	snap := c.computeSnapshotDigest()
 	digest := computeFreshnessDigest(fmt.Sprintf("GetTaskContext:%d", budgetTokens), taskQuery, snap, depHashes, depNodeIDs)
 	taskUncertainty := []string{"Task ranking reflects indexed graph matches; expand ExpandableIDs for full symbol source bodies."}
@@ -1156,7 +1245,11 @@ func (c *Compiler) GetTaskContext(taskQuery string, budgetTokens int) (*TaskCont
 		Omitted:         omitted,
 	}
 	finalizeNodeSize(node, tc)
-	entry := c.buildCachedEntry(cacheKey, "GetTaskContext", node, tc)
+	entry, err := c.buildCachedEntry(cacheKey, "GetTaskContext", node, tc)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	if !indexStale && entry != nil {
 		c.remember(cacheKey, entry)
 	}
@@ -1181,13 +1274,26 @@ func (c *Compiler) ExpandContextNode(nodeID string) (*ExpandedNode, error) {
 		}
 	}
 
-	node := c.getNodeByIDAcrossStores(nodeID)
+	node, err := c.getNodeByIDAcrossStores(nodeID)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	if node == nil {
 		c.finishObservation(&obs, cacheKey, nil, false)
 		return nil, fmt.Errorf("intelligence: node %q not found", nodeID)
 	}
+	nodeEvidence, err := c.evidenceForNode(*node)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 
-	nodes, edges, _ := c.snapshotAll()
+	nodes, edges, _, err := c.snapshotAll()
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	byID := make(map[string]model.Node, len(nodes))
 	for _, n := range nodes {
 		byID[n.ID] = n
@@ -1217,7 +1323,11 @@ func (c *Compiler) ExpandContextNode(nodeID string) (*ExpandedNode, error) {
 	}
 
 	fullSource := c.readLineExcerpt(node.FilePath, node.StartLine, node.EndLine)
-	depHashes, depList, indexStale := c.resolveDependencyHashes(depFiles)
+	depHashes, depList, indexStale, err := c.resolveDependencyHashes(depFiles)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	snap := c.computeSnapshotDigest()
 	digest := computeFreshnessDigest("ExpandContextNode", node.ID, snap, depHashes, depNodeIDs)
 	var expUncertainty []string
@@ -1239,7 +1349,7 @@ func (c *Compiler) ExpandContextNode(nodeID string) (*ExpandedNode, error) {
 		DependencyHashes: depHashes,
 		CompilerVersion:  CompilerVersion,
 		Summary:          fmt.Sprintf("expanded %s %s (%s:%d-%d): %d incoming, %d outgoing edges", node.Kind, node.Name, node.FilePath, node.StartLine, node.EndLine, len(inc), len(out)),
-		EvidenceRefs:     []EvidenceRef{c.evidenceForNode(*node)},
+		EvidenceRefs:     []EvidenceRef{nodeEvidence},
 		UncertaintyNotes: expUncertainty,
 		ExpandableIDs:    dedupeStrings(expandIDs),
 		IndexStale:       indexStale,
@@ -1255,7 +1365,11 @@ func (c *Compiler) ExpandContextNode(nodeID string) (*ExpandedNode, error) {
 		Metadata:   node.Metadata,
 	}
 	finalizeNodeSize(intelNode, expanded)
-	entry := c.buildCachedEntry(cacheKey, "ExpandContextNode", intelNode, expanded)
+	entry, err := c.buildCachedEntry(cacheKey, "ExpandContextNode", intelNode, expanded)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	if !indexStale && entry != nil {
 		c.remember(cacheKey, entry)
 	}
@@ -1404,12 +1518,15 @@ func (c *Compiler) isEntryFresh(entry *CachedEntry) bool {
 		return false
 	}
 	if entry.NeighborhoodDigest != "" {
-		curNeighborhood := c.computeNeighborhoodDigest(entry.Key)
-		if curNeighborhood == "" || curNeighborhood != entry.NeighborhoodDigest {
+		curNeighborhood, err := c.computeNeighborhoodDigest(entry.Key)
+		if err != nil || curNeighborhood == "" || curNeighborhood != entry.NeighborhoodDigest {
 			return false
 		}
 	}
-	storeHashes := c.loadStoreFileHashes()
+	storeHashes, err := c.loadStoreFileHashes()
+	if err != nil {
+		return false // compiling the brief again reports the error
+	}
 	for depFile, recordedHash := range entry.DependencyHashes {
 		if c.fileContentHashWithMap(depFile, storeHashes) != recordedHash {
 			return false
@@ -1418,18 +1535,27 @@ func (c *Compiler) isEntryFresh(entry *CachedEntry) bool {
 	return true
 }
 
-func (c *Compiler) computeNeighborhoodDigest(cacheKey string) string {
+func (c *Compiler) computeNeighborhoodDigest(cacheKey string) (string, error) {
 	h := sha256.New()
 	switch {
 	case strings.HasPrefix(cacheKey, "symbol:"):
 		targetID := strings.TrimPrefix(cacheKey, "symbol:")
-		n := c.getNodeByIDAcrossStores(targetID)
+		n, err := c.getNodeByIDAcrossStores(targetID)
+		if err != nil {
+			return "", err
+		}
 		if n == nil {
-			return ""
+			return "", nil
 		}
 		_, _ = fmt.Fprintf(h, "sym:%s|%s|%d-%d\n", n.ID, n.Signature, n.StartLine, n.EndLine)
-		callers, callees, extras, _ := c.collectDirectNeighbors(*n)
-		links := c.crossStoreOpenFlangeLinks(*n)
+		callers, callees, extras, _, err := c.collectDirectNeighbors(*n)
+		if err != nil {
+			return "", err
+		}
+		links, err := c.crossStoreOpenFlangeLinks(*n)
+		if err != nil {
+			return "", err
+		}
 		var ids []string
 		for _, r := range callers {
 			ids = append(ids, "caller:"+r.ID+":"+r.FilePath)
@@ -1448,11 +1574,14 @@ func (c *Compiler) computeNeighborhoodDigest(cacheKey string) string {
 			h.Write([]byte(s))
 			h.Write([]byte{'\n'})
 		}
-		return hex.EncodeToString(h.Sum(nil))
+		return hex.EncodeToString(h.Sum(nil)), nil
 
 	case strings.HasPrefix(cacheKey, "component:"):
 		prefix := strings.TrimPrefix(cacheKey, "component:")
-		nodes, edges, files := c.snapshotAll()
+		nodes, edges, files, err := c.snapshotAll()
+		if err != nil {
+			return "", err
+		}
 		var items []string
 		inComp := map[string]bool{}
 		for _, f := range files {
@@ -1478,22 +1607,28 @@ func (c *Compiler) computeNeighborhoodDigest(cacheKey string) string {
 			h.Write([]byte(it))
 			h.Write([]byte{'\n'})
 		}
-		return hex.EncodeToString(h.Sum(nil))
+		return hex.EncodeToString(h.Sum(nil)), nil
 
 	case strings.HasPrefix(cacheKey, "impact:"):
 		rest := strings.TrimPrefix(cacheKey, "impact:")
 		idx := strings.LastIndex(rest, ":")
 		if idx <= 0 {
-			return ""
+			return "", nil
 		}
 		target := rest[:idx]
 		depth := 2
 		_, _ = fmt.Sscanf(rest[idx+1:], "%d", &depth)
 		sym, err := c.findBestSymbol(target)
-		if err != nil || sym == nil {
-			return ""
+		if err != nil {
+			return "", err
 		}
-		nodes, edges, _ := c.snapshotAll()
+		if sym == nil {
+			return "", nil
+		}
+		nodes, edges, _, err := c.snapshotAll()
+		if err != nil {
+			return "", err
+		}
 		incoming := map[string][]model.Edge{}
 		outgoing := map[string][]model.Edge{}
 		for _, e := range edges {
@@ -1529,7 +1664,11 @@ func (c *Compiler) computeNeighborhoodDigest(cacheKey string) string {
 				items = append(items, "out:"+dst.ID)
 			}
 		}
-		for _, ln := range c.crossStoreOpenFlangeLinks(*sym) {
+		links, err := c.crossStoreOpenFlangeLinks(*sym)
+		if err != nil {
+			return "", err
+		}
+		for _, ln := range links {
 			items = append(items, "flow:"+ln.ID)
 		}
 		sort.Strings(items)
@@ -1537,66 +1676,87 @@ func (c *Compiler) computeNeighborhoodDigest(cacheKey string) string {
 			h.Write([]byte(it))
 			h.Write([]byte{'\n'})
 		}
-		return hex.EncodeToString(h.Sum(nil))
+		return hex.EncodeToString(h.Sum(nil)), nil
 
 	case cacheKey == "architecture:root":
-		nodes, edges, files := c.snapshotAll()
+		nodes, edges, files, err := c.snapshotAll()
+		if err != nil {
+			return "", err
+		}
 		_, _ = fmt.Fprintf(h, "n=%d,e=%d,f=%d\n", len(nodes), len(edges), len(files))
 		sorted := append([]model.FileRecord(nil), files...)
 		sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
 		for _, f := range sorted {
 			_, _ = fmt.Fprintf(h, "%s=%s\n", f.Path, f.ContentHash)
 		}
-		return hex.EncodeToString(h.Sum(nil))
+		return hex.EncodeToString(h.Sum(nil)), nil
 
 	case strings.HasPrefix(cacheKey, "review-packet:"):
-		return c.reviewPacketNeighborhoodDigest(cacheKey)
+		return c.reviewPacketNeighborhoodDigest(cacheKey), nil
 	}
-	return ""
+	return "", nil
 }
 
-func (c *Compiler) loadStoreFileHashes() map[string]string {
+func (c *Compiler) loadStoreFileHashes() (map[string]string, error) {
 	out := make(map[string]string)
 	for storeIdx, s := range c.stores {
 		if s == nil {
 			continue
 		}
-		if fs, err := s.GetAllFiles(); err == nil {
-			for _, f := range fs {
-				storeKey := fmt.Sprintf("store:%d:%s", storeIdx, f.Path)
-				out[storeKey] = f.ContentHash
-				if prev, exists := out[f.Path]; !exists {
-					out[f.Path] = f.ContentHash
-				} else if prev != f.ContentHash {
-					out[f.Path] = prev + "|" + f.ContentHash
-				}
+		fs, err := s.GetAllFiles()
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range fs {
+			storeKey := fmt.Sprintf("store:%d:%s", storeIdx, f.Path)
+			out[storeKey] = f.ContentHash
+			if prev, exists := out[f.Path]; !exists {
+				out[f.Path] = f.ContentHash
+			} else if prev != f.ContentHash {
+				out[f.Path] = prev + "|" + f.ContentHash
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
-func (c *Compiler) buildCachedEntry(key, op string, node *IntelligenceNode, payload any) *CachedEntry {
+func (c *Compiler) buildCachedEntry(key, op string, node *IntelligenceNode, payload any) (*CachedEntry, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return nil
+		return nil, nil //nolint:nilerr // the brief is only not cached
+	}
+	neighborhood, err := c.computeNeighborhoodDigest(key)
+	if err != nil {
+		return nil, err
 	}
 	return &CachedEntry{
 		Key:                key,
 		Operation:          op,
 		SnapshotDigest:     node.SnapshotDigest,
-		NeighborhoodDigest: c.computeNeighborhoodDigest(key),
+		NeighborhoodDigest: neighborhood,
 		FreshnessDigest:    node.FreshnessDigest,
 		CompilerVersion:    node.CompilerVersion,
 		DependencyHashes:   node.DependencyHashes,
 		Node:               node,
 		Payload:            raw,
-	}
+	}, nil
 }
 
-func (c *Compiler) fileContentHash(relPath string) string {
-	hash, _ := c.fileContentHashAndStale(relPath, nil)
-	return hash
+func (c *Compiler) fileContentHash(relPath string) (string, error) {
+	var parts []string
+	for _, s := range c.stores {
+		if s == nil {
+			continue
+		}
+		rec, err := s.GetFileByPath(relPath)
+		if err != nil {
+			return "", err
+		}
+		if rec != nil {
+			parts = append(parts, rec.ContentHash)
+		}
+	}
+	return c.fileContentHashWithMap(relPath, map[string]string{relPath: strings.Join(parts, "|")}), nil
 }
 
 func (c *Compiler) fileContentHashWithMap(relPath string, storeHashes map[string]string) string {
@@ -1621,21 +1781,7 @@ func (c *Compiler) fileContentHashAndStaleCaptured(relPath string, storeHashes m
 			return h, false
 		}
 	}
-	var storeHash string
-	if storeHashes != nil {
-		storeHash = storeHashes[relPath]
-	} else {
-		var parts []string
-		for _, s := range c.stores {
-			if s == nil {
-				continue
-			}
-			if rec, err := s.GetFileByPath(relPath); err == nil && rec != nil {
-				parts = append(parts, rec.ContentHash)
-			}
-		}
-		storeHash = strings.Join(parts, "|")
-	}
+	storeHash := storeHashes[relPath]
 	var diskHash string
 	diskMissing := false
 	if c.projectRoot != "" && relPath != "" {
@@ -1667,16 +1813,19 @@ func (c *Compiler) fileContentHashAndStaleCaptured(relPath string, storeHashes m
 	}
 }
 
-func (c *Compiler) resolveDependencyHashes(files map[string]struct{}) (map[string]string, []string, bool) {
+func (c *Compiler) resolveDependencyHashes(files map[string]struct{}) (map[string]string, []string, bool, error) {
 	return c.resolveDependencyHashesCaptured(files, nil)
 }
 
 // resolveDependencyHashesCaptured is resolveDependencyHashes with the disk
 // component of some files taken from reads the caller already made.
-func (c *Compiler) resolveDependencyHashesCaptured(files map[string]struct{}, captured map[string]*capturedDisk) (map[string]string, []string, bool) {
+func (c *Compiler) resolveDependencyHashesCaptured(files map[string]struct{}, captured map[string]*capturedDisk) (map[string]string, []string, bool, error) {
 	list := sortedKeys(files)
 	hashes := make(map[string]string, len(list))
-	storeHashes := c.loadStoreFileHashes()
+	storeHashes, err := c.loadStoreFileHashes()
+	if err != nil {
+		return nil, nil, false, err
+	}
 	stale := false
 	for _, fp := range list {
 		h, fileStale := c.fileContentHashAndStaleCaptured(fp, storeHashes, captured[fp])
@@ -1685,7 +1834,7 @@ func (c *Compiler) resolveDependencyHashesCaptured(files map[string]struct{}, ca
 			stale = true
 		}
 	}
-	return hashes, list, stale
+	return hashes, list, stale, nil
 }
 
 func (c *Compiler) readRepoFile(relPath string) ([]byte, bool) {
@@ -1722,7 +1871,7 @@ func (c *Compiler) readLineExcerpt(relPath string, startLine, endLine int) strin
 
 // --- store lookup & cross-store helpers ------------------------------------
 
-func (c *Compiler) snapshotAll() ([]model.Node, []model.Edge, []model.FileRecord) {
+func (c *Compiler) snapshotAll() ([]model.Node, []model.Edge, []model.FileRecord, error) {
 	var allNodes []model.Node
 	var allEdges []model.Edge
 	var allFiles []model.FileRecord
@@ -1732,39 +1881,45 @@ func (c *Compiler) snapshotAll() ([]model.Node, []model.Edge, []model.FileRecord
 		if s == nil {
 			continue
 		}
-		if ns, err := s.AllNodes(); err == nil {
-			allNodes = append(allNodes, ns...)
+		ns, err := s.AllNodes()
+		if err != nil {
+			return nil, nil, nil, err
 		}
-		if es, err := s.AllEdges(); err == nil {
-			allEdges = append(allEdges, es...)
+		allNodes = append(allNodes, ns...)
+		es, err := s.AllEdges()
+		if err != nil {
+			return nil, nil, nil, err
 		}
-		if fs, err := s.GetAllFiles(); err == nil {
-			for _, f := range fs {
-				if _, dup := seenFiles[f.Path]; !dup {
-					seenFiles[f.Path] = struct{}{}
-					allFiles = append(allFiles, f)
-				}
+		allEdges = append(allEdges, es...)
+		fs, err := s.GetAllFiles()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for _, f := range fs {
+			if _, dup := seenFiles[f.Path]; !dup {
+				seenFiles[f.Path] = struct{}{}
+				allFiles = append(allFiles, f)
 			}
 		}
 	}
-	return allNodes, allEdges, allFiles
+	return allNodes, allEdges, allFiles, nil
 }
 
-func (c *Compiler) getNodeByIDAcrossStores(id string) *model.Node {
+func (c *Compiler) getNodeByIDAcrossStores(id string) (*model.Node, error) {
 	for _, s := range c.stores {
 		if s == nil {
 			continue
 		}
-		if n, err := s.GetNodeByID(id); err == nil && n != nil {
-			return n
+		if n, err := s.GetNodeByID(id); err != nil || n != nil {
+			return n, err
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func (c *Compiler) findBestSymbol(symbol string) (*model.Node, error) {
-	if node := c.getNodeByIDAcrossStores(symbol); node != nil {
-		return node, nil
+	if node, err := c.getNodeByIDAcrossStores(symbol); err != nil || node != nil {
+		return node, err
 	}
 	var exact []model.Node
 	var exactQual []model.Node
@@ -1772,18 +1927,22 @@ func (c *Compiler) findBestSymbol(symbol string) (*model.Node, error) {
 		if s == nil {
 			continue
 		}
-		if ns, err := s.GetNodesByQualifiedNameExact(symbol); err == nil {
-			for _, n := range ns {
-				if n.Kind != model.KindFile && n.Kind != model.KindImport {
-					exactQual = append(exactQual, n)
-				}
+		qualified, err := s.GetNodesByQualifiedNameExact(symbol)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range qualified {
+			if n.Kind != model.KindFile && n.Kind != model.KindImport {
+				exactQual = append(exactQual, n)
 			}
 		}
-		if ns, err := s.GetNodesByName(symbol); err == nil {
-			for _, n := range ns {
-				if n.Kind != model.KindFile && n.Kind != model.KindImport {
-					exact = append(exact, n)
-				}
+		named, err := s.GetNodesByName(symbol)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range named {
+			if n.Kind != model.KindFile && n.Kind != model.KindImport {
+				exact = append(exact, n)
 			}
 		}
 	}
@@ -1796,7 +1955,10 @@ func (c *Compiler) findBestSymbol(symbol string) (*model.Node, error) {
 		})
 		return &exact[0], nil
 	}
-	results := c.searchAcrossStores(symbol, 10)
+	results, err := c.searchAcrossStores(symbol, 10)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range results {
 		if r.Node.Kind != model.KindFile && r.Node.Kind != model.KindImport {
 			n := r.Node
@@ -1816,7 +1978,7 @@ func (c *Compiler) findBestSymbol(symbol string) (*model.Node, error) {
 	return nil, nil
 }
 
-func (c *Compiler) findSymbolAlternatives(symbol, chosenID string, limit int) []NodeRef {
+func (c *Compiler) findSymbolAlternatives(symbol, chosenID string, limit int) ([]NodeRef, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -1826,41 +1988,47 @@ func (c *Compiler) findSymbolAlternatives(symbol, chosenID string, limit int) []
 		if s == nil {
 			continue
 		}
-		if ns, err := s.GetNodesByName(symbol); err == nil {
-			for _, n := range ns {
-				if n.Kind != model.KindFile && !seen[n.ID] {
-					seen[n.ID] = true
-					out = append(out, toNodeRef(n))
-					if len(out) >= limit {
-						return out
-					}
+		ns, err := s.GetNodesByName(symbol)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range ns {
+			if n.Kind != model.KindFile && !seen[n.ID] {
+				seen[n.ID] = true
+				out = append(out, toNodeRef(n))
+				if len(out) >= limit {
+					return out, nil
 				}
 			}
 		}
 	}
-	results := c.searchAcrossStores(symbol, limit*2)
+	results, err := c.searchAcrossStores(symbol, limit*2)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range results {
 		if r.Node.Kind != model.KindFile && !seen[r.Node.ID] {
 			seen[r.Node.ID] = true
 			out = append(out, toNodeRef(r.Node))
 			if len(out) >= limit {
-				return out
+				return out, nil
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
-func (c *Compiler) searchAcrossStores(rawQuery string, limit int) []model.SearchResult {
+func (c *Compiler) searchAcrossStores(rawQuery string, limit int) ([]model.SearchResult, error) {
 	var all []model.SearchResult
 	for _, s := range c.stores {
 		if s == nil {
 			continue
 		}
 		res, err := query.SearchNodes(s, rawQuery, query.SearchOptions{Limit: limit})
-		if err == nil {
-			all = append(all, res...)
+		if err != nil {
+			return nil, err
 		}
+		all = append(all, res...)
 	}
 	sort.SliceStable(all, func(i, j int) bool {
 		return all[i].Score > all[j].Score
@@ -1868,10 +2036,10 @@ func (c *Compiler) searchAcrossStores(rawQuery string, limit int) []model.Search
 	if len(all) > limit && limit > 0 {
 		all = all[:limit]
 	}
-	return all
+	return all, nil
 }
 
-func (c *Compiler) collectDirectNeighbors(target model.Node) (callers, callees []NodeRef, extras []model.Node, uncertainty []string) {
+func (c *Compiler) collectDirectNeighbors(target model.Node) (callers, callees []NodeRef, extras []model.Node, uncertainty []string, err error) {
 	seenCallers := map[string]struct{}{}
 	seenCallees := map[string]struct{}{}
 	seenExtras := map[string]struct{}{}
@@ -1880,71 +2048,81 @@ func (c *Compiler) collectDirectNeighbors(target model.Node) (callers, callees [
 		if s == nil {
 			continue
 		}
-		if inc, err := s.GetIncomingEdges(target.ID, nil); err == nil {
-			for _, e := range inc {
-				if e.Kind == model.EdgeContains {
-					continue
+		inc, err := s.GetIncomingEdges(target.ID, nil)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		for _, e := range inc {
+			if e.Kind == model.EdgeContains {
+				continue
+			}
+			src, err := s.GetNodeByID(e.Source)
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			if src == nil {
+				continue
+			}
+			if e.Kind == model.EdgeCalls {
+				if _, ok := seenCallers[src.ID]; !ok {
+					seenCallers[src.ID] = struct{}{}
+					callers = append(callers, toNodeRef(*src))
 				}
-				src, err := s.GetNodeByID(e.Source)
-				if err != nil || src == nil {
-					continue
+				if e.Provenance == "heuristic" {
+					uncertainty = append(uncertainty, "Includes heuristic caller edge via interface satisfaction ("+src.Name+").")
 				}
-				if e.Kind == model.EdgeCalls {
-					if _, ok := seenCallers[src.ID]; !ok {
-						seenCallers[src.ID] = struct{}{}
-						callers = append(callers, toNodeRef(*src))
-					}
-					if e.Provenance == "heuristic" {
-						uncertainty = append(uncertainty, "Includes heuristic caller edge via interface satisfaction ("+src.Name+").")
-					}
-				} else if _, ok := seenExtras[src.ID]; !ok {
-					seenExtras[src.ID] = struct{}{}
-					extras = append(extras, *src)
-				}
+			} else if _, ok := seenExtras[src.ID]; !ok {
+				seenExtras[src.ID] = struct{}{}
+				extras = append(extras, *src)
 			}
 		}
-		if out, err := s.GetOutgoingEdges(target.ID, nil, ""); err == nil {
-			for _, e := range out {
-				if e.Kind == model.EdgeContains {
-					continue
+		out, err := s.GetOutgoingEdges(target.ID, nil, "")
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		for _, e := range out {
+			if e.Kind == model.EdgeContains {
+				continue
+			}
+			dst, err := s.GetNodeByID(e.Target)
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			if dst == nil {
+				continue
+			}
+			if e.Kind == model.EdgeCalls || e.Kind == model.EdgeInstantiates {
+				if _, ok := seenCallees[dst.ID]; !ok {
+					seenCallees[dst.ID] = struct{}{}
+					callees = append(callees, toNodeRef(*dst))
 				}
-				dst, err := s.GetNodeByID(e.Target)
-				if err != nil || dst == nil {
-					continue
-				}
-				if e.Kind == model.EdgeCalls || e.Kind == model.EdgeInstantiates {
-					if _, ok := seenCallees[dst.ID]; !ok {
-						seenCallees[dst.ID] = struct{}{}
-						callees = append(callees, toNodeRef(*dst))
-					}
-				} else if _, ok := seenExtras[dst.ID]; !ok {
-					seenExtras[dst.ID] = struct{}{}
-					extras = append(extras, *dst)
-				}
+			} else if _, ok := seenExtras[dst.ID]; !ok {
+				seenExtras[dst.ID] = struct{}{}
+				extras = append(extras, *dst)
 			}
 		}
 	}
 	sortNodeRefs(callers)
 	sortNodeRefs(callees)
-	return callers, callees, extras, uncertainty
+	return callers, callees, extras, uncertainty, nil
 }
 
 // crossStoreOpenFlangeLinks resolves source-code `openflange:` directives
 // against OpenFlange nodes in other scope stores when multi-store indexing is used.
-func (c *Compiler) crossStoreOpenFlangeLinks(target model.Node) []model.Node {
-	localNodes, _, _ := c.crossStoreOpenFlangeLinksDetailed(target)
-	return localNodes
+func (c *Compiler) crossStoreOpenFlangeLinks(target model.Node) ([]model.Node, error) {
+	localNodes, _, _, err := c.crossStoreOpenFlangeLinksDetailed(target)
+	return localNodes, err
 }
 
 // crossStoreOpenFlangeLinksDetailed resolves source-code `openflange:` directives
 // against OpenFlange nodes in other scope stores and optional verified federation checkouts.
-func (c *Compiler) crossStoreOpenFlangeLinksDetailed(target model.Node) (localNodes []model.Node, fedNodes []model.Node, pinDiags []federation.PinStatus) {
+func (c *Compiler) crossStoreOpenFlangeLinksDetailed(target model.Node) (localNodes []model.Node, fedNodes []model.Node, pinDiags []federation.PinStatus, err error) {
 	if len(c.stores) <= 1 && c.federation == nil {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	data, ok := c.readRepoFile(target.FilePath)
 	if !ok {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	dirs, scanErrs := extract.ScanOpenFlangeDirectivesWithErrors(string(data))
 	for _, perr := range scanErrs {
@@ -1957,7 +2135,7 @@ func (c *Compiler) crossStoreOpenFlangeLinksDetailed(target model.Node) (localNo
 		}
 	}
 	if len(dirs) == 0 {
-		return nil, nil, pinDiags
+		return nil, nil, pinDiags, nil
 	}
 	var refs []model.UnresolvedReference
 	for _, d := range dirs {
@@ -1975,9 +2153,12 @@ func (c *Compiler) crossStoreOpenFlangeLinksDetailed(target model.Node) (localNo
 		}
 	}
 	if len(refs) == 0 {
-		return nil, nil, pinDiags
+		return nil, nil, pinDiags, nil
 	}
-	edges, resolvedFedNodes, resolveDiags := resolve.ResolveOpenFlangeDirectivesAcrossStoresWithFederation(c.stores, refs, c.federation)
+	edges, resolvedFedNodes, resolveDiags, err := resolve.ResolveOpenFlangeDirectivesAcrossStoresWithFederation(c.stores, refs, c.federation)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	pinDiags = append(pinDiags, resolveDiags...)
 	fedByID := make(map[string]model.Node, len(resolvedFedNodes))
 	for _, fn := range resolvedFedNodes {
@@ -1986,11 +2167,17 @@ func (c *Compiler) crossStoreOpenFlangeLinksDetailed(target model.Node) (localNo
 	for _, e := range edges {
 		if fn, isFed := fedByID[e.Target]; isFed {
 			fedNodes = append(fedNodes, fn)
-		} else if n := c.getNodeByIDAcrossStores(e.Target); n != nil {
+			continue
+		}
+		n, err := c.getNodeByIDAcrossStores(e.Target)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if n != nil {
 			localNodes = append(localNodes, *n)
 		}
 	}
-	return localNodes, fedNodes, pinDiags
+	return localNodes, fedNodes, pinDiags, nil
 }
 
 func (c *Compiler) analyzeOpenFlangeDocFederation(
@@ -2295,17 +2482,21 @@ func appendUniqueString(dst []string, val string) []string {
 	return append(dst, val)
 }
 
-func (c *Compiler) evidenceForNode(n model.Node) EvidenceRef {
+func (c *Compiler) evidenceForNode(n model.Node) (EvidenceRef, error) {
+	hash, err := c.fileContentHash(n.FilePath)
+	if err != nil {
+		return EvidenceRef{}, err
+	}
 	return EvidenceRef{
 		FilePath:    n.FilePath,
 		StartLine:   n.StartLine,
 		EndLine:     n.EndLine,
-		ContentHash: c.fileContentHash(n.FilePath),
+		ContentHash: hash,
 		NodeID:      n.ID,
 		NodeKind:    n.Kind,
 		Layer:       layerForKind(n.Kind),
 		Excerpt:     n.Signature,
-	}
+	}, nil
 }
 
 func finalizeNodeSize(node *IntelligenceNode, payload any) {

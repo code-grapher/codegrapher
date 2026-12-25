@@ -829,7 +829,7 @@ func TestEmptyIndexFileIsCorruptNotUpgrade(t *testing.T) {
 
 func TestCorruptionAfterOpenGetsRebuildAdvice(t *testing.T) {
 	_, stderr := captureOutput(t, func() { printError("Search failed: database disk image is malformed (11)") })
-	if !strings.Contains(stderr, "codegrapher uninit") {
+	if !strings.Contains(stderr, "codegrapher uninit --force") {
 		t.Errorf("printError lacks advice: %q", stderr)
 	}
 	_, stderr = captureOutput(t, func() { printError("Search failed: " + store.RebuildAdvice + " malformed") })

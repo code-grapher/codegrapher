@@ -217,7 +217,7 @@ var (
 )
 
 // buildFlowFromNamedSymbols mirrors buildFlowFromNamedSymbols.
-func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) flowResult {
+func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) (flowResult, error) {
 	empty := emptyFlow()
 
 	var tokens []string
@@ -237,7 +237,7 @@ func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) flowResult {
 		}
 	}
 	if len(tokens) < 2 {
-		return empty
+		return empty, nil
 	}
 
 	segPool := make(map[string]struct{})
@@ -252,7 +252,10 @@ func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) flowResult {
 	named := NewSubgraph()
 	uniqueNamedNodeIDs := make(map[string]struct{})
 	for _, t := range tokens {
-		all := h.findAllSymbols(t)
+		all, err := h.findAllSymbols(t)
+		if err != nil {
+			return empty, err
+		}
 		var cands []model.Node
 		for _, n := range all.nodes {
 			if flowCallable[n.Kind] {
@@ -295,7 +298,7 @@ func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) flowResult {
 		}
 	}
 	if named.Len() < 2 {
-		return empty
+		return empty, nil
 	}
 
 	const maxHops = 7
@@ -335,7 +338,7 @@ func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) flowResult {
 			}
 			callees, err := h.backend.GetCallees(cur.id)
 			if err != nil {
-				continue
+				return empty, err
 			}
 			for _, c := range callees {
 				if c.Edge.Kind != model.EdgeCalls {
@@ -397,8 +400,14 @@ func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) flowResult {
 		if len(synthLines) >= 6 {
 			break
 		}
-		callers, _ := h.backend.GetCallers(n.ID)
-		callees, _ := h.backend.GetCallees(n.ID)
+		callers, err := h.backend.GetCallers(n.ID)
+		if err != nil {
+			return empty, err
+		}
+		callees, err := h.backend.GetCallees(n.ID)
+		if err != nil {
+			return empty, err
+		}
 		for _, pair := range append(callers, callees...) {
 			if len(synthLines) >= 6 {
 				break
@@ -420,7 +429,11 @@ func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) flowResult {
 			}
 			synthSeen[key] = struct{}{}
 			label := string(edge.Kind)
-			if note := h.synthEdgeNote(&edge); note != nil {
+			note, err := h.synthEdgeNote(&edge)
+			if err != nil {
+				return empty, err
+			}
+			if note != nil {
 				label = note.compact
 			}
 			synthLines = append(synthLines, fmt.Sprintf("- %s → %s   [%s]", src.Name, tgt.Name, label))
@@ -428,7 +441,7 @@ func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) flowResult {
 	}
 
 	if !hasMain && len(synthLines) == 0 {
-		return empty
+		return empty, nil
 	}
 
 	var out []string
@@ -437,7 +450,11 @@ func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) flowResult {
 		for i, step := range best {
 			if step.edge != nil {
 				label := string(step.edge.Kind)
-				if sy := h.synthEdgeNote(step.edge); sy != nil {
+				sy, err := h.synthEdgeNote(step.edge)
+				if err != nil {
+					return empty, err
+				}
+				if sy != nil {
 					label = sy.compact
 				}
 				out = append(out, fmt.Sprintf("   ↓ %s", label))
@@ -465,7 +482,7 @@ func (h *toolHandlers) buildFlowFromNamedSymbols(queryStr string) flowResult {
 		pathNodeIDs:        pathIDs,
 		namedNodeIDs:       namedIDs,
 		uniqueNamedNodeIDs: uniqueNamedNodeIDs,
-	}
+	}, nil
 }
 
 // blastMeaningfulKinds mirrors MEANINGFUL in buildBlastRadiusSection.
@@ -478,7 +495,7 @@ var blastMeaningfulKinds = map[model.NodeKind]bool{
 }
 
 // buildBlastRadiusSection mirrors buildBlastRadiusSection.
-func (h *toolHandlers) buildBlastRadiusSection(sg *Subgraph) string {
+func (h *toolHandlers) buildBlastRadiusSection(sg *Subgraph) (string, error) {
 	const rootCap = 5
 	const fileCap = 4
 	rel := func(p string) string { return strings.ReplaceAll(p, "\\", "/") }
@@ -493,14 +510,14 @@ func (h *toolHandlers) buildBlastRadiusSection(sg *Subgraph) string {
 		}
 	}
 	if len(roots) == 0 {
-		return ""
+		return "", nil
 	}
 
 	var entries []string
 	for _, root := range roots {
 		callers, err := h.backend.GetCallers(root.ID)
 		if err != nil {
-			continue
+			return "", err
 		}
 		seen := make(map[string]struct{})
 		var uniq []model.Node
@@ -574,13 +591,13 @@ func (h *toolHandlers) buildBlastRadiusSection(sg *Subgraph) string {
 			root.Name, rel(root.FilePath), root.StartLine, len(uniq), plural, where, tests))
 	}
 	if len(entries) == 0 {
-		return ""
+		return "", nil
 	}
 
 	parts := []string{"### Blast radius — what depends on these (update/verify before editing)", ""}
 	parts = append(parts, entries...)
 	parts = append(parts, "")
-	return strings.Join(parts, "\n")
+	return strings.Join(parts, "\n"), nil
 }
 
 // isLowValueExplorePath mirrors handleExplore's isLowValue detector
@@ -633,13 +650,11 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 		return *errRes
 	}
 
-	stats, statsErr := h.backend.GetStats()
-	var budget exploreOutputBudget
-	if statsErr == nil {
-		budget = getExploreOutputBudget(stats.FileCount)
-	} else {
-		budget = getExploreOutputBudget(int(^uint(0) >> 1))
+	stats, err := h.backend.GetStats()
+	if err != nil {
+		return failedResult(err)
 	}
+	budget := getExploreOutputBudget(stats.FileCount)
 	maxFiles := clamp(intArg(args, "maxFiles", budget.defaultMaxFiles), 20)
 
 	subgraph, err := findRelevantContext(h.backend, queryStr, FindOptions{
@@ -649,7 +664,7 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 		MinScore:       0.2,
 	})
 	if err != nil {
-		return errorResult(fmt.Sprintf("Tool execution failed: %s", err))
+		return failedResult(err)
 	}
 
 	if subgraph.Len() == 0 {
@@ -668,10 +683,13 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 			break
 		}
 		var neighbors []model.Node
-		callers, err1 := h.backend.GetCallers(rootID)
-		callees, err2 := h.backend.GetCallees(rootID)
-		if err1 != nil && err2 != nil {
-			continue
+		callers, err := h.backend.GetCallers(rootID)
+		if err != nil {
+			return failedResult(err)
+		}
+		callees, err := h.backend.GetCallees(rootID)
+		if err != nil {
+			return failedResult(err)
 		}
 		for _, c := range callers {
 			neighbors = append(neighbors, c.Node)
@@ -749,9 +767,13 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 			isQual := regexp.MustCompile(`[./]|::`).MatchString(t)
 			var raw []model.Node
 			if isQual {
-				raw = h.findAllSymbols(t).nodes
-			} else {
-				raw, _ = h.backend.GetNodesByName(t)
+				all, err := h.findAllSymbols(t)
+				if err != nil {
+					return failedResult(err)
+				}
+				raw = all.nodes
+			} else if raw, err = h.backend.GetNodesByName(t); err != nil {
+				return failedResult(err)
 			}
 			var cands []model.Node
 			for _, n := range raw {
@@ -1024,7 +1046,11 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 		"",
 	}
 
-	if blastRadius := h.buildBlastRadiusSection(subgraph); blastRadius != "" {
+	blastRadius, err := h.buildBlastRadiusSection(subgraph)
+	if err != nil {
+		return failedResult(err)
+	}
+	if blastRadius != "" {
 		lines = append(lines, blastRadius)
 	}
 
@@ -1071,16 +1097,19 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 	}
 
 	// Flow spine (also gates adaptive sizing).
-	flow := h.buildFlowFromNamedSymbols(queryStr)
+	flow, err := h.buildFlowFromNamedSymbols(queryStr)
+	if err != nil {
+		return failedResult(err)
+	}
 
 	// Polymorphic-sibling detection caches.
 	const minSiblings = 3
 	siblingSuper := make(map[string]bool)
-	isPolymorphicSibling := func(nodes []model.Node) bool {
+	isPolymorphicSibling := func(nodes []model.Node) (bool, error) {
 		for _, n := range nodes {
 			edges, err := h.backend.GetOutgoingEdges(n.ID, nil)
 			if err != nil {
-				continue
+				return false, err
 			}
 			for _, e := range edges {
 				if e.Kind != model.EdgeImplements && e.Kind != model.EdgeExtends {
@@ -1089,27 +1118,28 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 				many, ok := siblingSuper[e.Target]
 				if !ok {
 					incoming, err := h.backend.GetIncomingEdges(e.Target, nil)
+					if err != nil {
+						return false, err
+					}
 					count := 0
-					if err == nil {
-						for _, x := range incoming {
-							if x.Kind == model.EdgeImplements || x.Kind == model.EdgeExtends {
-								count++
-							}
+					for _, x := range incoming {
+						if x.Kind == model.EdgeImplements || x.Kind == model.EdgeExtends {
+							count++
 						}
 					}
 					many = count >= minSiblings
 					siblingSuper[e.Target] = many
 				}
 				if many {
-					return true
+					return true, nil
 				}
 			}
 		}
-		return false
+		return false, nil
 	}
 
 	superMany := make(map[string]bool)
-	definesPolymorphicSupertype := func(nodes []model.Node) bool {
+	definesPolymorphicSupertype := func(nodes []model.Node) (bool, error) {
 		for _, n := range nodes {
 			switch n.Kind {
 			case model.KindClass, model.KindInterface, model.KindStruct,
@@ -1120,22 +1150,23 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 			many, ok := superMany[n.ID]
 			if !ok {
 				incoming, err := h.backend.GetIncomingEdges(n.ID, nil)
+				if err != nil {
+					return false, err
+				}
 				count := 0
-				if err == nil {
-					for _, x := range incoming {
-						if x.Kind == model.EdgeImplements || x.Kind == model.EdgeExtends {
-							count++
-						}
+				for _, x := range incoming {
+					if x.Kind == model.EdgeImplements || x.Kind == model.EdgeExtends {
+						count++
 					}
 				}
 				many = count >= minSiblings
 				superMany[n.ID] = many
 			}
 			if many {
-				return true
+				return true, nil
 			}
 		}
-		return false
+		return false, nil
 	}
 
 	lines = append(lines, "### Source Code", "",
@@ -1188,7 +1219,10 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 				break
 			}
 		}
-		fileDefinesSuper := definesPolymorphicSupertype(group.nodes)
+		fileDefinesSuper, err := definesPolymorphicSupertype(group.nodes)
+		if err != nil {
+			return failedResult(err)
+		}
 		spared := spareNamed && !fileDefinesSuper
 		hasSpineNode := false
 		for _, n := range group.nodes {
@@ -1223,8 +1257,16 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 		}
 		onSpineGodFile := hasSpineNode && namedBodyChars > budget.maxCharsPerFile && hasOffPathUniqueNamed
 
-		if adaptiveExploreEnabled() && len(flow.pathNodeIDs) > 0 &&
-			(onSpineGodFile || (!hasSpineNode && isPolymorphicSibling(group.nodes) && !spared)) {
+		skeletonize := false
+		if adaptiveExploreEnabled() && len(flow.pathNodeIDs) > 0 {
+			skeletonize = onSpineGodFile
+			if !hasSpineNode && !spared {
+				if skeletonize, err = isPolymorphicSibling(group.nodes); err != nil {
+					return failedResult(err)
+				}
+			}
+		}
+		if skeletonize {
 			if section, names, ok := h.renderSkeleton(group.nodes, fileLines, flow, budget, fileDefinesSuper, withLineNumbers); ok {
 				tag := "skeleton (signatures only — codegraph_explore a name for its full body; do NOT Read)"
 				if section.hasBodies {
@@ -1293,8 +1335,11 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 		}
 
 		// Cluster nearby symbols.
-		section, symbols, included := h.renderClusters(filePath, group, fileLines, subgraph, flow,
+		section, symbols, included, err := h.renderClusters(filePath, group, fileLines, subgraph, flow,
 			entryNodeIDs, glueNodeIDs, connectedToEntry, budget, totalChars, withLineNumbers)
+		if err != nil {
+			return failedResult(err)
+		}
 		if !included {
 			continue
 		}
@@ -1349,7 +1394,7 @@ func (h *toolHandlers) handleExplore(args map[string]any) toolResult {
 			"> Some file sections were trimmed for size. For a specific symbol you still need, run another `codegraph_explore` (or `codegraph_node`) with its exact name — line-numbered source, cheaper and more complete than Read.")
 	}
 
-	if budget.includeBudgetNote && statsErr == nil {
+	if budget.includeBudgetNote {
 		callBudget := getExploreBudget(stats.FileCount)
 		lines = append(lines, "",
 			fmt.Sprintf("> **Explore budget: %d calls for this project (%s files indexed).** Each call covers ~6 files; if your question spans more, spend your remaining calls on the uncovered area BEFORE falling back to Read — another explore is cheaper and more complete than reading those files. Synthesize once you've used %d.",
@@ -1513,7 +1558,7 @@ type clusterSection struct {
 // renderClusters implements the cluster-based render for large files.
 func (h *toolHandlers) renderClusters(filePath string, group *fileGroup, fileLines []string, subgraph *Subgraph, flow flowResult,
 	entryNodeIDs, glueNodeIDs, connectedToEntry map[string]struct{},
-	budget exploreOutputBudget, totalChars int, withLineNumbers bool) (clusterSection, string, bool) {
+	budget exploreOutputBudget, totalChars int, withLineNumbers bool) (clusterSection, string, bool, error) {
 
 	type rng struct {
 		start, end int
@@ -1533,7 +1578,10 @@ func (h *toolHandlers) renderClusters(filePath string, group *fileGroup, fileLin
 			continue
 		}
 		n, err := h.backend.GetNodeByID(id)
-		if err != nil || n == nil {
+		if err != nil {
+			return clusterSection{}, "", false, err
+		}
+		if n == nil {
 			continue
 		}
 		if n.FilePath == filePath && n.StartLine > 0 && n.EndLine > 0 {
@@ -1564,7 +1612,7 @@ func (h *toolHandlers) renderClusters(filePath string, group *fileGroup, fileLin
 	for _, node := range group.nodes {
 		outgoing, err := h.backend.GetOutgoingEdges(node.ID, nil)
 		if err != nil {
-			continue
+			return clusterSection{}, "", false, err
 		}
 		for _, edge := range outgoing {
 			if edge.Line <= 0 || edge.Kind == model.EdgeContains {
@@ -1585,7 +1633,7 @@ func (h *toolHandlers) renderClusters(filePath string, group *fileGroup, fileLin
 
 	sort.SliceStable(ranges, func(i, j int) bool { return ranges[i].start < ranges[j].start })
 	if len(ranges) == 0 {
-		return clusterSection{}, "", false
+		return clusterSection{}, "", false, nil
 	}
 
 	type cluster struct {
@@ -1716,7 +1764,7 @@ func (h *toolHandlers) renderClusters(filePath string, group *fileGroup, fileLin
 		headerSuffix = fmt.Sprintf("%s, +%d more", headerSuffix, omitted)
 	}
 
-	return clusterSection{text: fileSection.String(), trimmed: trimmed}, headerSuffix, true
+	return clusterSection{text: fileSection.String(), trimmed: trimmed}, headerSuffix, true, nil
 }
 
 // localeString mirrors Number.prototype.toLocaleString for en-US integers

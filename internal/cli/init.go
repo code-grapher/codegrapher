@@ -6,6 +6,7 @@ import (
 
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/model"
+	"github.com/specscore/codegrapher/store"
 	"github.com/spf13/cobra"
 )
 
@@ -103,11 +104,14 @@ func printIndexResult(result indexer.IndexResult, projectPath string) {
 
 	if hasErrors {
 		printErrorBreakdown(result.Errors)
+		if msg := corruptMessage(result.Errors); msg != "" {
+			printError(msg)
+		}
 		if projectPath != "" {
 			writeErrorLog(projectPath, result.Errors)
 			printInfo("See .codegraph/errors.log for details")
 		}
-		if result.FilesIndexed > 0 {
+		if result.FilesIndexed > 0 && corruptMessage(result.Errors) == "" {
 			printInfo("The index is fully usable — only the failed files are missing.")
 		}
 	}
@@ -125,6 +129,16 @@ func unlinkedImports(errors []model.ExtractionError) []string {
 		}
 	}
 	return out
+}
+
+// corruptMessage returns the first error that says that the index is corrupt.
+func corruptMessage(errors []model.ExtractionError) string {
+	for _, e := range errors {
+		if store.LooksCorrupt(e.Message) {
+			return e.Message
+		}
+	}
+	return ""
 }
 
 func printErrorBreakdown(errors []model.ExtractionError) {

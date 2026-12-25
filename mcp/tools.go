@@ -13,6 +13,7 @@ import (
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
 	"github.com/specscore/codegrapher/model"
 	"github.com/specscore/codegrapher/query"
+	"github.com/specscore/codegrapher/store"
 )
 
 // -----------------------------------------------------------------------
@@ -64,6 +65,12 @@ func errorResult(message string) toolResult {
 		Content: []contentBlock{{Type: "text", Text: "Error: " + message}},
 		IsError: true,
 	}
+}
+
+// failedResult reports that reading the index failed, with the way to recover
+// if the index is damaged.
+func failedResult(err error) toolResult {
+	return errorResult(fmt.Sprintf("Tool execution failed: %s", store.AsCorrupt(err)))
 }
 
 // toolDef is one tools/list entry. InputSchema is raw JSON copied verbatim
@@ -516,7 +523,7 @@ func (h *toolHandlers) handleSearch(args map[string]any) toolResult {
 
 	results, err := h.backend.SearchNodes(queryStr, kinds, limit)
 	if err != nil {
-		return errorResult(fmt.Sprintf("Tool execution failed: %s", err))
+		return failedResult(err)
 	}
 	if len(results) == 0 {
 		return textResultOf(fmt.Sprintf("No results found for %q", queryStr))
@@ -567,7 +574,10 @@ func (h *toolHandlers) handleCallers(args map[string]any) toolResult {
 	}
 	limit := clamp(intArg(args, "limit", 20), 100)
 
-	allMatches := h.findAllSymbols(symbol)
+	allMatches, err := h.findAllSymbols(symbol)
+	if err != nil {
+		return failedResult(err)
+	}
 	if len(allMatches.nodes) == 0 {
 		return textResultOf(fmt.Sprintf("Symbol %q not found in the codebase", symbol))
 	}
@@ -577,7 +587,7 @@ func (h *toolHandlers) handleCallers(args map[string]any) toolResult {
 	for _, node := range allMatches.nodes {
 		callers, err := h.backend.GetCallers(node.ID)
 		if err != nil {
-			continue
+			return failedResult(err)
 		}
 		for _, c := range callers {
 			if _, ok := seen[c.Node.ID]; !ok {
@@ -602,7 +612,10 @@ func (h *toolHandlers) handleCallees(args map[string]any) toolResult {
 	}
 	limit := clamp(intArg(args, "limit", 20), 100)
 
-	allMatches := h.findAllSymbols(symbol)
+	allMatches, err := h.findAllSymbols(symbol)
+	if err != nil {
+		return failedResult(err)
+	}
 	if len(allMatches.nodes) == 0 {
 		return textResultOf(fmt.Sprintf("Symbol %q not found in the codebase", symbol))
 	}
@@ -612,7 +625,7 @@ func (h *toolHandlers) handleCallees(args map[string]any) toolResult {
 	for _, node := range allMatches.nodes {
 		callees, err := h.backend.GetCallees(node.ID)
 		if err != nil {
-			continue
+			return failedResult(err)
 		}
 		for _, c := range callees {
 			if _, ok := seen[c.Node.ID]; !ok {
@@ -637,7 +650,10 @@ func (h *toolHandlers) handleImpact(args map[string]any) toolResult {
 	}
 	depth := clamp(intArg(args, "depth", 2), 10)
 
-	allMatches := h.findAllSymbols(symbol)
+	allMatches, err := h.findAllSymbols(symbol)
+	if err != nil {
+		return failedResult(err)
+	}
 	if len(allMatches.nodes) == 0 {
 		return textResultOf(fmt.Sprintf("Symbol %q not found in the codebase", symbol))
 	}
@@ -647,7 +663,7 @@ func (h *toolHandlers) handleImpact(args map[string]any) toolResult {
 	for _, node := range allMatches.nodes {
 		impact, err := h.backend.GetImpactRadius(node.ID, depth)
 		if err != nil {
-			continue
+			return failedResult(err)
 		}
 		for _, n := range impact.Values() {
 			merged.Set(n)
@@ -773,12 +789,15 @@ func matchesSymbol(node model.Node, symbol string) bool {
 }
 
 // findSymbolMatches mirrors ToolHandler.findSymbolMatches.
-func (h *toolHandlers) findSymbolMatches(symbol string) []model.Node {
+func (h *toolHandlers) findSymbolMatches(symbol string) ([]model.Node, error) {
 	isQualified := reQualified.MatchString(symbol)
 
 	if !isQualified {
 		exact, err := h.backend.GetNodesByName(symbol)
-		if err == nil && len(exact) > 0 {
+		if err != nil {
+			return nil, err
+		}
+		if len(exact) > 0 {
 			out := append([]model.Node(nil), exact...)
 			sort.SliceStable(out, func(i, j int) bool {
 				gi, gj := 0, 0
@@ -790,27 +809,32 @@ func (h *toolHandlers) findSymbolMatches(symbol string) []model.Node {
 				}
 				return gi < gj
 			})
-			return out
+			return out, nil
 		}
 		fuzzy, err := h.backend.SearchNodes(symbol, nil, 10)
-		if err == nil && len(fuzzy) > 0 {
-			return []model.Node{fuzzy[0].Node}
+		if err != nil {
+			return nil, err
 		}
-		return nil
+		if len(fuzzy) > 0 {
+			return []model.Node{fuzzy[0].Node}, nil
+		}
+		return nil, nil
 	}
 
 	const limit = 50
 	results, err := h.backend.SearchNodes(symbol, nil, limit)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if len(results) == 0 {
 		if tail := lastQualifierPart(symbol); tail != "" && tail != symbol {
-			results, _ = h.backend.SearchNodes(tail, nil, limit)
+			if results, err = h.backend.SearchNodes(tail, nil, limit); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if len(results) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var exactMatches []model.Node
@@ -820,7 +844,7 @@ func (h *toolHandlers) findSymbolMatches(symbol string) []model.Node {
 		}
 	}
 	if len(exactMatches) == 0 {
-		return nil // qualified lookup must not fall back to a fuzzy hit
+		return nil, nil // qualified lookup must not fall back to a fuzzy hit
 	}
 	sort.SliceStable(exactMatches, func(i, j int) bool {
 		gi, gj := 0, 0
@@ -832,7 +856,7 @@ func (h *toolHandlers) findSymbolMatches(symbol string) []model.Node {
 		}
 		return gi < gj
 	})
-	return exactMatches
+	return exactMatches, nil
 }
 
 type symbolMatches struct {
@@ -841,18 +865,20 @@ type symbolMatches struct {
 }
 
 // findAllSymbols mirrors ToolHandler.findAllSymbols.
-func (h *toolHandlers) findAllSymbols(symbol string) symbolMatches {
+func (h *toolHandlers) findAllSymbols(symbol string) (symbolMatches, error) {
 	results, err := h.backend.SearchNodes(symbol, nil, 50)
 	if err != nil {
-		return symbolMatches{}
+		return symbolMatches{}, err
 	}
 	if len(results) == 0 && reQualified.MatchString(symbol) {
 		if tail := lastQualifierPart(symbol); tail != "" && tail != symbol {
-			results, _ = h.backend.SearchNodes(tail, nil, 50)
+			if results, err = h.backend.SearchNodes(tail, nil, 50); err != nil {
+				return symbolMatches{}, err
+			}
 		}
 	}
 	if len(results) == 0 {
-		return symbolMatches{}
+		return symbolMatches{}, nil
 	}
 
 	var exactMatches []model.SearchResult
@@ -867,7 +893,7 @@ func (h *toolHandlers) findAllSymbols(symbol string) symbolMatches {
 		if len(exactMatches) == 1 {
 			node = exactMatches[0].Node
 		}
-		return symbolMatches{nodes: []model.Node{node}}
+		return symbolMatches{nodes: []model.Node{node}}, nil
 	}
 
 	ranked := append([]model.SearchResult(nil), exactMatches...)
@@ -890,7 +916,7 @@ func (h *toolHandlers) findAllSymbols(symbol string) symbolMatches {
 	}
 	note := fmt.Sprintf("\n\n> **Note:** Aggregated results across %d symbols named %q: %s",
 		len(ranked), symbol, strings.Join(locations, ", "))
-	return symbolMatches{nodes: nodes, note: note}
+	return symbolMatches{nodes: nodes, note: note}, nil
 }
 
 // truncateOutput mirrors ToolHandler.truncateOutput.
@@ -924,9 +950,9 @@ type synthNote struct {
 // annotation (the only heuristic `calls` kind the Go resolver emits) is
 // derived from the edge target's location — the exact value upstream stores
 // in registeredAt for interface-impl edges.
-func (h *toolHandlers) synthEdgeNote(edge *model.Edge) *synthNote {
+func (h *toolHandlers) synthEdgeNote(edge *model.Edge) (*synthNote, error) {
 	if edge == nil || edge.Provenance != "heuristic" {
-		return nil
+		return nil, nil
 	}
 	m := edge.Metadata
 	registeredAt := ""
@@ -948,7 +974,11 @@ func (h *toolHandlers) synthEdgeNote(edge *model.Edge) *synthNote {
 
 	if synthesizedBy == "" && edge.Kind == model.EdgeCalls {
 		// Derive the interface-impl annotation (see doc comment above).
-		if target, err := h.backend.GetNodeByID(edge.Target); err == nil && target != nil {
+		target, err := h.backend.GetNodeByID(edge.Target)
+		if err != nil {
+			return nil, err
+		}
+		if target != nil {
 			registeredAt = fmt.Sprintf("%s:%d", target.FilePath, target.StartLine)
 			at = " @" + registeredAt
 		}
@@ -973,7 +1003,7 @@ func (h *toolHandlers) synthEdgeNote(edge *model.Edge) *synthNote {
 			label:        fmt.Sprintf("callback — registered via %s%s (dynamic dispatch)", via, field),
 			compact:      fmt.Sprintf("dynamic: callback via %s%s", via, at),
 			registeredAt: registeredAt,
-		}
+		}, nil
 	case "event-emitter":
 		ev := "an event"
 		if m != nil {
@@ -985,13 +1015,13 @@ func (h *toolHandlers) synthEdgeNote(edge *model.Edge) *synthNote {
 			label:        fmt.Sprintf("event %s — emit → handler (dynamic dispatch)", ev),
 			compact:      fmt.Sprintf("dynamic: event %s%s", ev, at),
 			registeredAt: registeredAt,
-		}
+		}, nil
 	case "react-render":
 		return &synthNote{
 			label:        "React re-render — `setState` re-runs render() (dynamic dispatch)",
 			compact:      "dynamic: React re-render via setState" + at,
 			registeredAt: registeredAt,
-		}
+		}, nil
 	case "jsx-render":
 		child := "a child component"
 		if m != nil {
@@ -1003,7 +1033,7 @@ func (h *toolHandlers) synthEdgeNote(edge *model.Edge) *synthNote {
 			label:        fmt.Sprintf("renders %s (JSX child — dynamic dispatch)", child),
 			compact:      fmt.Sprintf("dynamic: renders %s", child),
 			registeredAt: registeredAt,
-		}
+		}, nil
 	case "vue-handler":
 		ev := "a template event"
 		if m != nil {
@@ -1015,13 +1045,13 @@ func (h *toolHandlers) synthEdgeNote(edge *model.Edge) *synthNote {
 			label:        fmt.Sprintf("Vue template handler — bound to %s (dynamic dispatch)", ev),
 			compact:      fmt.Sprintf("dynamic: Vue %s handler", ev),
 			registeredAt: registeredAt,
-		}
+		}, nil
 	case "interface-impl":
 		return &synthNote{
 			label:        "interface/abstract dispatch — runs the implementation override (dynamic dispatch)",
 			compact:      "dynamic: interface → impl" + at,
 			registeredAt: registeredAt,
-		}
+		}, nil
 	case "closure-collection":
 		field := "a collection"
 		if m != nil {
@@ -1033,7 +1063,7 @@ func (h *toolHandlers) synthEdgeNote(edge *model.Edge) *synthNote {
 			label:        fmt.Sprintf("closure collection — runs handlers appended to %s (dynamic dispatch)", field),
 			compact:      fmt.Sprintf("dynamic: runs %s handlers%s", field, at),
 			registeredAt: registeredAt,
-		}
+		}, nil
 	}
-	return nil
+	return nil, nil
 }

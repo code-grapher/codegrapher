@@ -18,7 +18,10 @@ func TestFindAffectedTestsIncludesCoLocatedGoTests(t *testing.T) {
 		}
 	}
 
-	got, _ := findAffectedTests(s, []string{"internal/githubobserver/observer.go"}, 5, "")
+	got, _, err := findAffectedTests(s, []string{"internal/githubobserver/observer.go"}, 5, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !got["internal/githubobserver/observer_test.go"] {
 		t.Fatalf("same-package observer test missing: %v", got)
 	}

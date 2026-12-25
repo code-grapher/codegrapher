@@ -55,7 +55,10 @@ func (h *toolHandlers) handleNode(args map[string]any) toolResult {
 		return *errRes
 	}
 
-	matches := h.findSymbolMatches(symbol)
+	matches, err := h.findSymbolMatches(symbol)
+	if err != nil {
+		return failedResult(err)
+	}
 	if len(matches) == 0 {
 		return textResultOf(fmt.Sprintf("Symbol %q not found in the codebase", symbol))
 	}
@@ -105,7 +108,11 @@ func (h *toolHandlers) handleNode(args map[string]any) toolResult {
 	}
 
 	if len(matches) == 1 {
-		return textResultOf(truncateOutput(h.renderNodeSection(matches[0], includeCode)))
+		section, err := h.renderNodeSection(matches[0], includeCode)
+		if err != nil {
+			return failedResult(err)
+		}
+		return textResultOf(truncateOutput(section))
 	}
 
 	header := fmt.Sprintf("**%d definitions named %q**", len(matches), symbol)
@@ -128,7 +135,10 @@ func (h *toolHandlers) handleNode(args map[string]any) toolResult {
 			listed = append(listed, n)
 			continue
 		}
-		section := h.renderNodeSection(n, true)
+		section, err := h.renderNodeSection(n, true)
+		if err != nil {
+			return failedResult(err)
+		}
 		if len(rendered) == 0 || used+len(section) <= bodyBudget {
 			rendered = append(rendered, section)
 			used += len(section)
@@ -189,7 +199,10 @@ func (h *toolHandlers) handleFileView(fileArg string, offset, limit int, symbols
 	}
 	wantLower := strings.ToLower(normalize(fileArg))
 	allFiles, err := h.backend.GetFiles()
-	if err != nil || len(allFiles) == 0 {
+	if err != nil {
+		return failedResult(err)
+	}
+	if len(allFiles) == 0 {
 		return textResultOf("No files indexed. Run `codegrapher index` first.")
 	}
 
@@ -238,7 +251,10 @@ func (h *toolHandlers) handleFileView(fileArg string, offset, limit int, symbols
 	}
 
 	filePath := resolved.Path
-	rawNodes, _ := h.backend.GetNodesInFile(filePath)
+	rawNodes, err := h.backend.GetNodesInFile(filePath)
+	if err != nil {
+		return failedResult(err)
+	}
 	var nodes []model.Node
 	for _, n := range rawNodes {
 		if n.Kind != model.KindFile && n.Kind != model.KindImport && n.Kind != model.KindExport {
@@ -246,7 +262,10 @@ func (h *toolHandlers) handleFileView(fileArg string, offset, limit int, symbols
 		}
 	}
 	sort.SliceStable(nodes, func(i, j int) bool { return nodes[i].StartLine < nodes[j].StartLine })
-	dependents, _ := h.backend.GetFileDependents(filePath)
+	dependents, err := h.backend.GetFileDependents(filePath)
+	if err != nil {
+		return failedResult(err)
+	}
 
 	depSummary := "no other indexed file depends on it"
 	if len(dependents) > 0 {
@@ -375,25 +394,34 @@ func (h *toolHandlers) handleFileView(fileArg string, offset, limit int, symbols
 }
 
 // renderNodeSection mirrors renderNodeSection.
-func (h *toolHandlers) renderNodeSection(node model.Node, includeCode bool) string {
+func (h *toolHandlers) renderNodeSection(node model.Node, includeCode bool) (string, error) {
 	code := ""
 	outline := ""
+	var err error
 	if includeCode {
 		if containerNodeKinds[node.Kind] {
-			outline = h.buildContainerOutline(node)
+			if outline, err = h.buildContainerOutline(node); err != nil {
+				return "", err
+			}
 		}
 		if outline == "" {
-			code, _ = h.backend.GetCode(node.ID)
+			if code, err = h.backend.GetCode(node.ID); err != nil {
+				return "", err
+			}
 		}
 	}
-	return formatNodeDetails(node, code, outline) + h.formatTrail(node)
+	trail, err := h.formatTrail(node)
+	if err != nil {
+		return "", err
+	}
+	return formatNodeDetails(node, code, outline) + trail, nil
 }
 
 // buildContainerOutline mirrors buildContainerOutline.
-func (h *toolHandlers) buildContainerOutline(node model.Node) string {
+func (h *toolHandlers) buildContainerOutline(node model.Node) (string, error) {
 	children, err := h.backend.GetChildren(node.ID)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var filtered []model.Node
 	for _, c := range children {
@@ -403,7 +431,7 @@ func (h *toolHandlers) buildContainerOutline(node model.Node) string {
 	}
 	sort.SliceStable(filtered, func(i, j int) bool { return filtered[i].StartLine < filtered[j].StartLine })
 	if len(filtered) == 0 {
-		return ""
+		return "", nil
 	}
 	lines := []string{fmt.Sprintf("**Members (%d):**", len(filtered)), ""}
 	for _, c := range filtered {
@@ -417,7 +445,7 @@ func (h *toolHandlers) buildContainerOutline(node model.Node) string {
 		}
 		lines = append(lines, fmt.Sprintf("- %s (%s)%s%s", c.Name, c.Kind, loc, sig))
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), nil
 }
 
 // formatNodeDetails mirrors formatNodeDetails.
@@ -451,14 +479,18 @@ func formatNodeDetails(node model.Node, code, outline string) string {
 }
 
 // formatTrail mirrors formatTrail.
-func (h *toolHandlers) formatTrail(node model.Node) string {
+func (h *toolHandlers) formatTrail(node model.Node) (string, error) {
 	const trailCap = 12
-	fmtEntry := func(e NodeEdge) string {
+	fmtEntry := func(e NodeEdge) (string, error) {
 		base := fmt.Sprintf("%s (%s:%d)", e.Node.Name, e.Node.FilePath, e.Node.StartLine)
-		if synth := h.synthEdgeNote(&e.Edge); synth != nil {
-			return fmt.Sprintf("%s [%s]", base, synth.compact)
+		synth, err := h.synthEdgeNote(&e.Edge)
+		if err != nil {
+			return "", err
 		}
-		return base
+		if synth != nil {
+			return fmt.Sprintf("%s [%s]", base, synth.compact), nil
+		}
+		return base, nil
 	}
 	collect := func(edges []NodeEdge) []NodeEdge {
 		seen := map[string]struct{}{node.ID: {}}
@@ -472,12 +504,18 @@ func (h *toolHandlers) formatTrail(node model.Node) string {
 		}
 		return out
 	}
-	calleesRaw, _ := h.backend.GetCallees(node.ID)
-	callersRaw, _ := h.backend.GetCallers(node.ID)
+	calleesRaw, err := h.backend.GetCallees(node.ID)
+	if err != nil {
+		return "", err
+	}
+	callersRaw, err := h.backend.GetCallers(node.ID)
+	if err != nil {
+		return "", err
+	}
 	callees := collect(calleesRaw)
 	callers := collect(callersRaw)
 	if len(callees) == 0 && len(callers) == 0 {
-		return ""
+		return "", nil
 	}
 	lines := []string{"", "### Trail — codegraph_node any of these to follow it (no Read needed)"}
 	if len(callees) > 0 {
@@ -487,7 +525,9 @@ func (h *toolHandlers) formatTrail(node model.Node) string {
 		}
 		parts := make([]string, len(shown))
 		for i, e := range shown {
-			parts[i] = fmtEntry(e)
+			if parts[i], err = fmtEntry(e); err != nil {
+				return "", err
+			}
 		}
 		suffix := ""
 		if len(callees) > trailCap {
@@ -502,7 +542,9 @@ func (h *toolHandlers) formatTrail(node model.Node) string {
 		}
 		parts := make([]string, len(shown))
 		for i, e := range shown {
-			parts[i] = fmtEntry(e)
+			if parts[i], err = fmtEntry(e); err != nil {
+				return "", err
+			}
 		}
 		suffix := ""
 		if len(callers) > trailCap {
@@ -510,5 +552,5 @@ func (h *toolHandlers) formatTrail(node model.Node) string {
 		}
 		lines = append(lines, fmt.Sprintf("**Called by ←** %s%s", strings.Join(parts, ", "), suffix))
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, "\n"), nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/specscore/codegrapher/indexer"
 	"github.com/specscore/codegrapher/intelligence"
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
+	"github.com/specscore/codegrapher/store"
 )
 
 func (h *toolHandlers) showIntelligenceTools() bool {
@@ -129,7 +130,7 @@ func cciDisabledByEnv() bool {
 
 func marshalIntelligenceResult(val any, err error) toolResult {
 	if err != nil {
-		return errorResult(err.Error())
+		return errorResult(store.AsCorrupt(err).Error())
 	}
 	data, merr := json.MarshalIndent(val)
 	if merr != nil {

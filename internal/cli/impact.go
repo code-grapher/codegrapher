@@ -52,7 +52,7 @@ func newImpactCmd() *cobra.Command {
 			result, err := q.Impact(symbol, depth)
 			if err != nil {
 				printError(fmt.Sprintf("impact failed: %s", err))
-				os.Exit(1)
+				exitProcess(1)
 			}
 
 			if acrossRepos {

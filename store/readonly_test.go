@@ -437,7 +437,7 @@ func TestCorruptIndexIsReportedWithRebuildAdvice(t *testing.T) {
 			if !errors.Is(err, ErrCorrupt) {
 				t.Fatalf("err = %v, want ErrCorrupt", err)
 			}
-			if !strings.Contains(err.Error(), "codegrapher uninit") || !strings.Contains(err.Error(), "codegrapher init") {
+			if !strings.Contains(err.Error(), "codegrapher uninit --force") || !strings.Contains(err.Error(), "codegrapher init") {
 				t.Errorf("message lacks rebuild command: %q", err.Error())
 			}
 			var ce *CorruptError
@@ -515,7 +515,7 @@ func TestAsCorruptAndLooksCorrupt(t *testing.T) {
 	if !strings.Contains(withPath.Error(), "x.db") {
 		t.Errorf("message = %q", withPath.Error())
 	}
-	if !LooksCorrupt("file is not a database") || LooksCorrupt("no such table") {
+	if !LooksCorrupt("file is not a database") || LooksCorrupt("no such table") || LooksCorrupt("go.mod:1: malformed module path") {
 		t.Error("LooksCorrupt misclassifies")
 	}
 }

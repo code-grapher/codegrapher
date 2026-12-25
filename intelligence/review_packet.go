@@ -290,7 +290,11 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 		rawDiffs = mergeWorkingTreeDiffs(c.projectRoot, rawDiffs)
 	}
 
-	nodes, edges, files := c.snapshotAll()
+	nodes, edges, files, err := c.snapshotAll()
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	nodesByFile := make(map[string][]model.Node)
 	indexedFiles := make(map[string]bool, len(files))
 	for _, f := range files {
@@ -389,7 +393,12 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	}
 
 	if strings.TrimSpace(opts.Target) != "" {
-		if sym, serr := c.findBestSymbol(opts.Target); serr == nil && sym != nil {
+		sym, err := c.findBestSymbol(opts.Target)
+		if err != nil {
+			c.finishObservation(&obs, cacheKey, nil, false)
+			return nil, err
+		}
+		if sym != nil {
 			addTargetNode(*sym)
 		} else {
 			impactTargets = append(impactTargets, opts.Target)
@@ -481,7 +490,12 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 			depFiles[sym.FilePath] = struct{}{}
 		}
 		depNodeIDs = append(depNodeIDs, sym.ID)
-		evidence = append(evidence, c.evidenceForNode(sym))
+		ref, err := c.evidenceForNode(sym)
+		if err != nil {
+			c.finishObservation(&obs, cacheKey, nil, false)
+			return nil, err
+		}
+		evidence = append(evidence, ref)
 		localTargetIDs = append(localTargetIDs, sym.Name, sym.QualifiedName)
 
 		visited := map[string]bool{sym.ID: true}
@@ -550,7 +564,11 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 			}
 		}
 
-		openFlangeLinks, fedLinks, pinDiags := c.crossStoreOpenFlangeLinksDetailed(sym)
+		openFlangeLinks, fedLinks, pinDiags, err := c.crossStoreOpenFlangeLinksDetailed(sym)
+		if err != nil {
+			c.finishObservation(&obs, cacheKey, nil, false)
+			return nil, err
+		}
 		for _, st := range pinDiags {
 			addPinStatus(st)
 		}
@@ -822,9 +840,13 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	// The report's dependency hash and staleness describe the bytes this
 	// verdict was computed from, never a second read of the file; the format
 	// (disk/store suffix, IndexStale) is main's.
-	depHashes, depList, indexStale := c.resolveDependencyHashesCaptured(depFiles, map[string]*capturedDisk{
+	depHashes, depList, indexStale, err := c.resolveDependencyHashesCaptured(depFiles, map[string]*capturedDisk{
 		defaultReviewPacketReportPath: {data: reportData, err: reportErr},
 	})
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	if indexStale {
 		coverageBoundaries = appendUniqueString(coverageBoundaries, "Disk content differs from CodeGraph index for one or more dependency files; run `codegrapher sync` before relying on static graph edges.")
 	}
@@ -904,7 +926,11 @@ func (c *Compiler) GetReviewPacket(baseRef, headRef string, opts ReviewPacketOpt
 	}
 
 	finalizeNodeSize(node, pkt)
-	entry := c.buildCachedEntry(cacheKey, "GetReviewPacket", node, pkt)
+	entry, err := c.buildCachedEntry(cacheKey, "GetReviewPacket", node, pkt)
+	if err != nil {
+		c.finishObservation(&obs, cacheKey, nil, false)
+		return nil, err
+	}
 	cachedPut := false
 	if !indexStale && !hasUnverifiedPins(pinVerifications) && entry != nil && !skipCache {
 		c.remember(cacheKey, entry)

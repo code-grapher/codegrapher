@@ -55,7 +55,7 @@ func newCalleesCmd() *cobra.Command {
 			result, err := q.Callees(symbol)
 			if err != nil {
 				printError(fmt.Sprintf("callees failed: %s", err))
-				os.Exit(1)
+				exitProcess(1)
 			}
 
 			if acrossRepos {

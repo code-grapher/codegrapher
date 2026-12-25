@@ -1,20 +1,28 @@
 package mcp
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/specscore/codegrapher/indexer"
 	json "github.com/specscore/codegrapher/internal/jsoncompat"
+	"github.com/specscore/codegrapher/internal/storetest"
 	"github.com/specscore/codegrapher/model"
+	"github.com/specscore/codegrapher/store"
 )
 
 // indexedProject indexes a small module.
 func indexedProject(t *testing.T) (string, *indexer.Indexer) {
 	t.Helper()
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, content := range map[string]string{
 		"go.mod":  "module example.com/app\n\ngo 1.26\n",
 		"main.go": "package main\n\nfunc main() { Run() }\n\nfunc Run() {}\n",
@@ -44,16 +52,18 @@ func handlersFor(idx *indexer.Indexer) *toolHandlers {
 	return NewServer(NewMultiBackend(idx.Stores(), idx.ProjectRoot())).handlers
 }
 
-// Every tool needs arguments here, so that a new one cannot forget the warning.
-func TestEveryToolWarnsAboutIncompleteIndex(t *testing.T) {
-	t.Setenv("CODEGRAPH_NO_CCI", "1")
+// toolArguments gives arguments with which each tool finds something in
+// indexedProject. Every tool needs some here, so that a new one cannot forget
+// the warning about an incomplete index or hide the damage of a corrupt one.
+func toolArguments(t *testing.T, idx *indexer.Indexer) map[string]map[string]any {
+	t.Helper()
 	args := map[string]map[string]any{
 		"codegraph_search":             {"query": "Run"},
-		"codegraph_callers":            {"symbol": "main"},
-		"codegraph_callees":            {"symbol": "Run"},
+		"codegraph_callers":            {"symbol": "Run"},
+		"codegraph_callees":            {"symbol": "main"},
 		"codegraph_impact":             {"symbol": "Run"},
-		"codegraph_explore":            {"query": "Run"},
-		"codegraph_node":               {"symbol": "Run"},
+		"codegraph_explore":            {"query": "main Run"},
+		"codegraph_node":               {"symbol": "Run", "includeCode": true},
 		"codegraph_status":             {},
 		"codegraph_files":              {},
 		"codegraph_symbol_brief":       {"symbol": "Run"},
@@ -61,17 +71,39 @@ func TestEveryToolWarnsAboutIncompleteIndex(t *testing.T) {
 		"codegraph_architecture_brief": {},
 		"codegraph_change_impact":      {"target": "Run"},
 		"codegraph_task_context":       {"query": "Run"},
-		"codegraph_expand_context":     {"nodeId": "none"},
-		"codegraph_review_packet":      {"target": "Run"},
+		"codegraph_expand_context":     {"nodeId": nodeID(t, idx, "Run")},
+		"codegraph_review_packet":      {"target": "Run", "baseRef": "HEAD"},
 	}
+	for _, tool := range toolDefs {
+		if args[tool.Name] == nil {
+			t.Fatalf("no arguments for %s", tool.Name)
+		}
+	}
+	return args
+}
+
+func nodeID(t *testing.T, idx *indexer.Indexer, name string) string {
+	t.Helper()
+	for _, s := range idx.Stores() {
+		nodes, err := s.GetNodesByName(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(nodes) > 0 {
+			return nodes[0].ID
+		}
+	}
+	t.Fatalf("no node %s", name)
+	return ""
+}
+
+func TestEveryToolWarnsAboutIncompleteIndex(t *testing.T) {
+	t.Setenv("CODEGRAPH_NO_CCI", "1")
 	_, idx := indexedProject(t)
 	h := handlersFor(idx)
+	args := toolArguments(t, idx)
 	for _, tool := range toolDefs {
-		arguments, ok := args[tool.Name]
-		if !ok {
-			t.Errorf("no arguments for %s", tool.Name)
-			continue
-		}
+		arguments := args[tool.Name]
 		setUpdateMark(t, idx, "")
 		if text := h.execute(tool.Name, arguments).Content[0].Text; strings.Contains(text, "incomplete;") || strings.Contains(text, "indexWarning") {
 			t.Errorf("%s warns about a complete index:\n%s", tool.Name, text)
@@ -90,6 +122,74 @@ func TestEveryToolWarnsAboutIncompleteIndex(t *testing.T) {
 			}
 		}
 	}
+}
+
+// With a damaged table, a tool must either give the same answer as before or say
+// that the index is corrupt. It must never find less without a word.
+func TestEveryToolReportsDamagedTables(t *testing.T) {
+	t.Setenv("CODEGRAPH_NO_CCI", "1")
+	root, idx := indexedProject(t)
+	for _, args := range [][]string{{"init", "-q"}, {"add", "main.go"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	args := toolArguments(t, idx)
+	healthy := map[string]string{}
+	for _, tool := range toolDefs {
+		result := handlersFor(idx).execute(tool.Name, args[tool.Name])
+		if healthy[tool.Name] = answer(result); result.IsError {
+			t.Fatalf("%s: %s", tool.Name, healthy[tool.Name])
+		}
+	}
+	if err := idx.Close(); err != nil {
+		t.Fatal(err)
+	}
+	databases, err := filepath.Glob(filepath.Join(indexer.GetCodeGraphDir(root), "*.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	intact := map[string][]byte{}
+	for _, path := range databases {
+		if intact[path], err = os.ReadFile(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reported := map[string]bool{}
+	for _, table := range storetest.Tables {
+		for path, data := range intact {
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		storetest.DamageTable(t, table, databases...)
+		damaged, err := indexer.OpenReadOnly(root, indexer.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range toolDefs {
+			result := handlersFor(damaged).execute(tool.Name, args[tool.Name])
+			switch text := answer(result); {
+			case result.IsError && strings.Contains(text, store.RebuildAdvice):
+				reported[tool.Name] = true
+			case text != healthy[tool.Name]:
+				t.Errorf("%s hides the damage of %s:\n%s\ninstead of\n%s", tool.Name, table, text, healthy[tool.Name])
+			}
+		}
+		if err := damaged.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tool := range toolDefs {
+		if !reported[tool.Name] {
+			t.Errorf("%s reads none of the damaged tables", tool.Name)
+		}
+	}
+}
+
+// answer is the text of a result without what differs from call to call.
+func answer(r toolResult) string {
+	return regexp.MustCompile(`"(compiledAtMs|byteSize|tokenEstimate)": \d+`).ReplaceAllString(r.Content[0].Text, "")
 }
 
 // updatedDuringSearch is a backend whose index is updated by another process
@@ -156,5 +256,11 @@ func TestBriefOfIncompleteIndex(t *testing.T) {
 	}
 	if text := brief(there); !strings.Contains(text, cached) {
 		t.Errorf("a brief of a complete index is not cached:\n%s", text)
+	}
+}
+
+func TestToolOnCorruptIndexGetsRebuildAdvice(t *testing.T) {
+	if text := failedResult(errors.New("database disk image is malformed (11)")).Content[0].Text; !strings.Contains(text, store.RebuildAdvice) {
+		t.Errorf("no advice: %s", text)
 	}
 }
